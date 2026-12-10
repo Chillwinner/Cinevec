@@ -37,6 +37,8 @@ def _rewrite_v1_locators(obj: Any) -> Any:
             return "/api/v1/assets/" + obj[len("/api/assets/"):]
         if obj.startswith("/api/faces/"):
             return "/api/v1/faces/" + obj[len("/api/faces/"):]
+        if obj.startswith("/api/people/"):
+            return "/api/v1/people/" + obj[len("/api/people/"):]
         return obj
     if isinstance(obj, list):
         return [_rewrite_v1_locators(item) for item in obj]
@@ -61,6 +63,9 @@ class V1TextSearchIn(BaseModel):
     query: str
     top_n: int | None = None
     score_threshold: float | None = None
+    person_ids: list[str] | None = None
+    person_names: list[str] | None = None
+    kind: str | None = None
 
 
 class V1MetadataSearchIn(BaseModel):
@@ -73,6 +78,36 @@ def v1_health() -> dict:
     return {"status": "ok", "service": "pica", "api": "v1"}
 
 
+class V1ImportCheckIn(BaseModel):
+    ref_ids: list[str]
+
+
+@v1_router.post("/imports/check")
+def v1_imports_check(request: Request, body: V1ImportCheckIn) -> dict[str, Any]:
+    cleaned = list(dict.fromkeys(str(r or "").strip() for r in (body.ref_ids or []) if str(r or "").strip()))
+    if len(cleaned) > 500:
+        raise AppError("invalid", "单次批量判重最多支持 500 个 ref_id。")
+    metadata = _c(request).imports._metadata
+    found = metadata.find_assets_by_ref_ids(cleaned)
+    existing = {
+        rid: {
+            "asset_id": asset.id,
+            "status": asset.status,
+            "lifecycle": asset.lifecycle,
+            "searchable": asset.index_state == "ready" and int(asset.ready_version or 0) > 0,
+            "plugin_id": getattr(asset, "plugin_id", None),
+        }
+        for rid, asset in found.items()
+    }
+    missing = [rid for rid in cleaned if rid not in existing]
+    return {
+        "checked": len(cleaned),
+        "existing_count": len(existing),
+        "existing": existing,
+        "missing": missing,
+    }
+
+
 @v1_router.post("/imports", status_code=201)
 async def v1_imports(
     request: Request,
@@ -82,6 +117,9 @@ async def v1_imports(
     relative_paths: list[str] | None = Form(None),
     cover: UploadFile | None = File(None),
 ) -> dict:
+    identity = getattr(request.state, "identity", None)
+    raw_user = str(getattr(identity, "username", "") or "")
+    token_plugin_id = raw_user[len("plugin:") :].strip() if raw_user.startswith("plugin:") else None
     result = await ingest_multipart_upload(
         _c(request),
         files=files,
@@ -90,6 +128,7 @@ async def v1_imports(
         batch_id=batch_id,
         cover=cover,
         plugin=True,
+        default_plugin_id=token_plugin_id,
     )
     assets = result["assets"]
     jobs = result["jobs"]
@@ -256,7 +295,16 @@ def v1_search_text(request: Request, body: V1TextSearchIn) -> dict[str, Any]:
         overrides["top_n"] = body.top_n
     if body.score_threshold is not None:
         overrides["score_threshold"] = body.score_threshold
-    return _rewrite_v1_locators(_c(request).search.search(body.query, has_image=False, overrides=overrides or None))
+    return _rewrite_v1_locators(
+        _c(request).search.search(
+            body.query,
+            has_image=False,
+            overrides=overrides or None,
+            person_ids=body.person_ids,
+            person_names=body.person_names,
+            kind=body.kind,
+        )
+    )
 
 
 @v1_router.post("/search/image")
@@ -264,6 +312,9 @@ async def v1_search_image(
     request: Request,
     top_n: int | None = Form(None),
     score_threshold: float | None = Form(None),
+    person_ids: list[str] | None = Form(None),
+    person_names: list[str] | None = Form(None),
+    kind: str | None = Form(None),
     image: UploadFile = File(...),
 ) -> dict[str, Any]:
     data = await image.read()
@@ -275,7 +326,15 @@ async def v1_search_image(
     if score_threshold is not None:
         overrides["score_threshold"] = score_threshold
     return _rewrite_v1_locators(
-        _c(request).search.search("", has_image=True, image_bytes=data, overrides=overrides or None)
+        _c(request).search.search(
+            "",
+            has_image=True,
+            image_bytes=data,
+            overrides=overrides or None,
+            person_ids=person_ids,
+            person_names=person_names,
+            kind=kind,
+        )
     )
 
 
@@ -340,3 +399,35 @@ def v1_list_people(
     if svc is None:
         raise AppError("face_unavailable", "人脸服务尚未装配。")
     return _rewrite_v1_locators(svc.list_people(include_hidden=include_hidden, q=q, limit=limit, offset=offset))
+
+
+@v1_router.post("/people", status_code=201)
+async def v1_register_person(
+    request: Request,
+    name: str = Form(...),
+    avatar: UploadFile | None = File(None),
+) -> dict[str, Any]:
+    svc = getattr(_c(request), "faces", None)
+    if svc is None:
+        raise AppError("face_unavailable", "人脸服务尚未装配。")
+    avatar_bytes = await avatar.read() if avatar is not None else None
+    return _rewrite_v1_locators(svc.register_person(name=name, avatar_bytes=avatar_bytes or None))
+
+
+@v1_router.get("/people/{person_id}/avatar")
+def v1_person_avatar(request: Request, person_id: str):
+    svc = getattr(_c(request), "faces", None)
+    if svc is None:
+        raise AppError("face_unavailable", "人脸服务尚未装配。")
+    data, media_type = svc.avatar_bytes(person_id)
+    return Response(content=data, media_type=media_type)
+
+
+@v1_router.post("/assets/{asset_id}/people")
+def v1_bind_asset_people(request: Request, asset_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    svc = getattr(_c(request), "faces", None)
+    if svc is None:
+        raise AppError("face_unavailable", "人脸服务尚未装配。")
+    people = body.get("people") or body.get("cast") or []
+    items = svc.bind_people_to_asset(asset_id, list(people))
+    return _rewrite_v1_locators({"asset_id": asset_id, "people": items})

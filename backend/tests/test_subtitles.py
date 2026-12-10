@@ -88,7 +88,7 @@ def test_merge_keeps_cues_and_groups():
 
 def _app(tmp_path: Path, files: dict[str, Path]):
     store = LocalFileStore(tmp_path / "store", label="pytest-temp")
-    settings = Settings(sqlite_path=tmp_path / "db.sqlite", worker_enabled=True, worker_poll_seconds=0.05)
+    settings = Settings(_env_file=None, sqlite_path=tmp_path / "db.sqlite", worker_enabled=True, worker_poll_seconds=0.05)
     reader = FakeReader("ok", files=files)
     app = create_app(
         settings,

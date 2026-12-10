@@ -1,10 +1,48 @@
 from __future__ import annotations
 
+import mimetypes
+import os
+import tempfile
+import threading
 from pathlib import Path
 
 from app.domain.errors import ConflictError, DependencyError, NotConfiguredError
 from app.domain.models import Source
 from app.infra.redact import redact
+
+_S3_CLIENT_LOCK = threading.Lock()
+_S3_CLIENT_CACHE: dict[tuple[str, str, str, str], object] = {}
+
+
+def get_cached_s3_client(endpoint: str, region: str, access_key: str, secret_key: str):
+    key = (endpoint.strip(), (region or "us-east-1").strip(), access_key, secret_key)
+    cached = _S3_CLIENT_CACHE.get(key)
+    if cached is not None:
+        return cached
+    with _S3_CLIENT_LOCK:
+        cached = _S3_CLIENT_CACHE.get(key)
+        if cached is not None:
+            return cached
+        try:
+            import boto3
+            from botocore.config import Config
+        except ImportError as exc:
+            raise NotConfiguredError("未安装 boto3，无法写入 S3。") from exc
+        session = boto3.session.Session()
+        client = session.client(
+            "s3",
+            endpoint_url=key[0],
+            aws_access_key_id=key[2],
+            aws_secret_access_key=key[3],
+            region_name=key[1],
+            config=Config(
+                s3={"addressing_style": "path"},
+                signature_version="s3v4",
+                max_pool_connections=32,
+            ),
+        )
+        _S3_CLIENT_CACHE[key] = client
+        return client
 
 
 class UnconfiguredFileStore:
@@ -129,6 +167,61 @@ class LocalFileStore:
         return deleted
 
 
+class LocalDiskFileStore(LocalFileStore):
+    """生产可用的本地磁盘对象存储适配器（CINEVEC_STORAGE_BACKEND=local，免 MinIO 极简模式）。"""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root, label="local-disk")
+
+    def status_message(self) -> str:
+        return f"已启用本地磁盘存储（{self.root}），无需部署 MinIO/S3。"
+
+    def public_status(self) -> dict:
+        return {
+            "status": "ok" if self.available() else "unconfigured",
+            "backend": "local",
+            "root": str(self.root),
+            "message": self.status_message(),
+        }
+
+    def _path(self, key: str) -> Path:
+        safe = key.lstrip("/").replace("\\", "/")
+        root_resolved = self.root.resolve()
+        dest = (root_resolved / safe).resolve()
+        try:
+            dest.relative_to(root_resolved)
+        except ValueError as exc:
+            raise DependencyError("非法存储键") from exc
+        return dest
+
+    def put_bytes(self, key: str, data: bytes, content_type: str) -> str:
+        dest = self._path(key)
+        if dest.is_file():
+            self.skipped_existing += 1
+            return key
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(dest.parent))
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+            os.replace(tmp_name, dest)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        self.put_count += 1
+        return key
+
+    def head(self, key: str) -> dict:
+        dest = self._path(key)
+        if not dest.is_file():
+            raise DependencyError("对象不存在")
+        guessed = mimetypes.guess_type(dest.name)[0] or "application/octet-stream"
+        return {"size": dest.stat().st_size, "content_type": guessed}
+
+
 class S3FileStore:
     def __init__(self, source: Source, access_key: str | None, secret_key: str | None) -> None:
         self._source = source
@@ -151,20 +244,13 @@ class S3FileStore:
     def _client(self):
         if not self.available():
             raise NotConfiguredError("平台 S3/MinIO 未配置完整，无法写入预览。", code="filestore_unconfigured")
-        try:
-            import boto3
-            from botocore.config import Config
-        except ImportError as exc:
-            raise NotConfiguredError("未安装 boto3，无法写入 S3。") from exc
-        session = boto3.session.Session()
-        return session.client(
-            "s3",
-            endpoint_url=self._source.endpoint.strip(),
-            aws_access_key_id=self._access,
-            aws_secret_access_key=self._secret,
-            region_name=self._source.region or "us-east-1",
-            config=Config(s3={"addressing_style": "path"}, signature_version="s3v4"),
-        ), self._source.bucket.strip()
+        client = get_cached_s3_client(
+            self._source.endpoint.strip(),
+            self._source.region or "us-east-1",
+            str(self._access),
+            str(self._secret),
+        )
+        return client, self._source.bucket.strip()
 
     def exists(self, key: str) -> bool:
         client, bucket = self._client()
@@ -254,10 +340,18 @@ class S3FileStore:
         try:
             for i in range(0, len(keys), 1000):
                 chunk = keys[i : i + 1000]
-                resp = client.delete_objects(
-                    Bucket=bucket,
-                    Delete={"Objects": [{"Key": key} for key in chunk], "Quiet": True},
-                )
+                try:
+                    resp = client.delete_objects(
+                        Bucket=bucket,
+                        Delete={"Objects": [{"Key": key} for key in chunk], "Quiet": True},
+                    )
+                except Exception as exc:
+                    if "MissingContentMD5" not in str(exc):
+                        raise
+                    for key in chunk:
+                        client.delete_object(Bucket=bucket, Key=key)
+                    deleted.extend(chunk)
+                    continue
                 errors = resp.get("Errors") or []
                 if errors:
                     first = errors[0]

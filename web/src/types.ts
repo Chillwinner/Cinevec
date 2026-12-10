@@ -40,6 +40,7 @@ export type Asset = {
   display_name?: string;
   description?: string;
   cover_key?: string | null;
+  plugin_id?: string | null;
   external_ref?: Record<string, unknown> | null;
   source_url?: string | null;
   tags?: string[];

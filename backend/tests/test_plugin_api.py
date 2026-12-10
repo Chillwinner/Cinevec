@@ -386,3 +386,175 @@ def test_v1_enhancements_tags_display_name_ref_id_lifecycle_and_auth_locators(tm
         restored = client.patch(f"/api/v1/assets/{aid}", headers=headers, json={"lifecycle": "active"})
         assert restored.status_code == 200
         assert restored.json()["lifecycle"] == "active"
+
+
+def test_v1_people_register_avatar_and_import_multi_cast(tmp_path: Path):
+    encoder = MemoryEncoder(dim=8, text_map={"海边": [1, 0, 0, 0, 0, 0, 0, 0]})
+    index = MemoryVectorIndex(dim=8)
+    with TestClient(_app(tmp_path, encoder=encoder, index=index)) as client:
+        _platform(client)
+        token = _token(client)
+        headers = {"Authorization": f"Bearer {token}"}
+        media_bytes = write_png_pattern(None, "checker")
+        cover_bytes = write_png_pattern(None, "checker2")
+        avatar_a = write_png_pattern(None, "checker")
+        avatar_b = write_png_pattern(None, "checker2")
+
+        # 1. 插件先注册人物 A（带高清头像）
+        reg = client.post(
+            "/api/v1/people",
+            headers=headers,
+            data={"name": "角色A"},
+            files={"avatar": ("a.png", BytesIO(avatar_a), "image/png")},
+        )
+        assert reg.status_code == 201, reg.text
+        person_a = reg.json()
+        assert person_a["name"] == "角色A"
+        assert person_a["avatar_url"].startswith(f"/api/v1/people/{person_a['id']}/avatar")
+        av_resp = client.get(person_a["avatar_url"], headers=headers)
+        assert av_resp.status_code == 200
+        assert av_resp.content.startswith(b"\xff\xd8")
+
+        # 2. 插件导入完整影片（封面 + 描述 + 多角色 + 内联角色B头像）
+        meta = json.dumps(
+            [
+                {
+                    "relative_path": "movies/film01.png",
+                    "vectorize": True,
+                    "store_original": False,
+                    "source_url": "https://example.com/film/01",
+                    "display_name": "海边假日",
+                    "description": "完整测试片描述",
+                    "people": [
+                        {"name": "角色A"},
+                        {"name": "角色B", "avatar_relative_path": "avatars/b.png"},
+                    ],
+                }
+            ]
+        )
+        imported = client.post(
+            "/api/v1/imports",
+            headers=headers,
+            data={"meta": meta},
+            files=[
+                ("files", ("movies/film01.png", BytesIO(media_bytes), "image/png")),
+                ("files", ("avatars/b.png", BytesIO(avatar_b), "image/png")),
+                ("cover", ("cover.png", BytesIO(cover_bytes), "image/png")),
+            ],
+        )
+        assert imported.status_code == 201, imported.text
+        body = imported.json()
+        # 头像文件不应被当成独立资产入库
+        assert len(body["assets"]) == 1
+        aid = body["assets"][0]["id"]
+
+        # 人物列表应包含角色A和角色B，且均关联到该影片
+        people = client.get("/api/v1/people", headers=headers).json()["items"]
+        by_name = {p["name"]: p for p in people}
+        assert "角色A" in by_name and "角色B" in by_name
+        assert by_name["角色A"]["asset_count"] == 1
+        assert by_name["角色B"]["asset_count"] == 1
+        assert by_name["角色B"]["avatar_url"].startswith(f"/api/v1/people/{by_name['角色B']['id']}/avatar")
+
+        # 资产级人物与标签均已同步
+        af = client.get(f"/api/assets/{aid}/faces").json()
+        assert {p["name"] for p in af["people"]} == {"角色A", "角色B"}
+        md = client.get("/api/v1/search/metadata?q=角色B", headers=headers).json()
+        assert [it["id"] for it in md["items"]] == [aid]
+
+        # 写入向量后，无需扫出正脸也可直接按角色B + 画面语义混合检索
+        metadata = client.app.state.container.imports._metadata
+        metadata.update_asset(
+            aid, ready_version=1, version=1, index_state="ready", lifecycle="active"
+        )
+        space = getattr(client.app.state.container.search, "_current_space", None)
+        if space is not None and hasattr(metadata, "upsert_profile_state"):
+            metadata.upsert_profile_state(
+                asset_id=aid,
+                profile_id=space.profile_id,
+                indexed_content_version=1,
+                index_state="ready",
+                model_id=space.model_id,
+                model_version=space.model_version,
+                dim=space.dim,
+                preprocess_version=space.preprocess_version,
+            )
+        index.upsert_records(
+            "frame",
+            [
+                {
+                    "id": f"{aid}:1:frame:0",
+                    "vector": [1, 0, 0, 0, 0, 0, 0, 0],
+                    "asset_id": aid,
+                    "version": 1,
+                    "unit_index": 0,
+                    "time_seconds": 0.0,
+                    "preview_key": "",
+                }
+            ],
+        )
+        hybrid = client.post(
+            "/api/v1/search/text",
+            headers=headers,
+            json={"query": "海边", "person_names": ["角色B"]},
+        )
+        assert hybrid.status_code == 200, hybrid.text
+        assert [it["asset_id"] for it in hybrid.json()["items"]] == [aid]
+
+
+def test_v1_plugin_attribution_last_used_and_batch_check(tmp_path: Path):
+    with TestClient(_app(tmp_path)) as client:
+        _platform(client)
+        created = client.post("/api/settings/api-tokens", json={"name": "tg-crawler-bot"})
+        assert created.status_code == 201, created.text
+        token = created.json()["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # 刚创建时 last_used_at 应为空
+        listed_before = client.get("/api/settings/api-tokens").json()["items"]
+        assert listed_before[0]["last_used_at"] is None
+
+        # 调用 /api/v1/imports 导入一条带 ref_id 的外部资产
+        meta = json.dumps(
+            [
+                {
+                    "relative_path": "clip/a.png",
+                    "vectorize": True,
+                    "store_original": False,
+                    "ref_id": "tg-msg-1001",
+                    "source_url": "https://t.me/demo/1001",
+                }
+            ]
+        )
+        resp = client.post(
+            "/api/v1/imports",
+            headers=headers,
+            data={"meta": meta},
+            files=[("files", ("clip/a.png", BytesIO(b"png-bytes"), "image/png"))],
+        )
+        assert resp.status_code == 201, resp.text
+        asset = resp.json()["assets"][0]
+        assert asset["plugin_id"] == "tg-crawler-bot"
+
+        # 资产详情也透出 plugin_id
+        detail = client.get(f"/api/assets/{asset['id']}").json()
+        assert detail["plugin_id"] == "tg-crawler-bot"
+
+        # Token 的 last_used_at 已被更新
+        listed_after = client.get("/api/settings/api-tokens").json()["items"]
+        assert listed_after[0]["last_used_at"] is not None
+
+        # 批量去重接口 POST /api/v1/imports/check
+        check = client.post(
+            "/api/v1/imports/check",
+            headers=headers,
+            json={"ref_ids": ["tg-msg-1001", "tg-msg-9999", "tg-msg-1001"]},
+        )
+        assert check.status_code == 200, check.text
+        ck = check.json()
+        assert ck["checked"] == 2
+        assert ck["existing_count"] == 1
+        assert ck["missing"] == ["tg-msg-9999"]
+        assert "tg-msg-1001" in ck["existing"]
+        assert ck["existing"]["tg-msg-1001"]["asset_id"] == asset["id"]
+        assert ck["existing"]["tg-msg-1001"]["plugin_id"] == "tg-crawler-bot"

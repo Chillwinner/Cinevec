@@ -572,6 +572,40 @@ def init_db(conn: sqlite3.Connection) -> None:
             "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (13, ?)",
             (iso(),),
         )
+    if _current_version(conn) < 14:
+        _add_columns(
+            conn,
+            "people",
+            [
+                ("avatar_key", "TEXT"),
+            ],
+        )
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS asset_people (
+                asset_id TEXT NOT NULL,
+                person_id TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'plugin',
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (asset_id, person_id),
+                FOREIGN KEY(asset_id) REFERENCES assets(id),
+                FOREIGN KEY(person_id) REFERENCES people(id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_asset_people_person ON asset_people(person_id);
+            """
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (14, ?)",
+            (iso(),),
+        )
+    if _current_version(conn) < 15:
+        _add_columns(conn, "assets", [("plugin_id", "TEXT")])
+        _add_columns(conn, "api_tokens", [("last_used_at", "TEXT")])
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_plugin_id ON assets(plugin_id)")
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (15, ?)",
+            (iso(),),
+        )
     conn.commit()
 
 

@@ -263,6 +263,97 @@ def test_image_query_uses_visual_path_only(tmp_path: Path):
         assert resp.json()["items"][0]["hit_source"] == "visual"
 
 
+def test_text_query_skips_subtitle_recall(tmp_path: Path):
+    encoder = MemoryEncoder(dim=8, text_map={"台词": [1, 0, 0, 0, 0, 0, 0, 0]})
+    index = MemoryVectorIndex(dim=8)
+    app, _ = _app(tmp_path, encoder=encoder, index=index)
+    with TestClient(app) as client:
+        source_id = _source(client)
+        aid = client.post(
+            "/api/imports",
+            json={"source_id": source_id, "items": [{"object_key": "subonly.mp4", "vectorize": False}]},
+        ).json()["assets"][0]["id"]
+        client.app.state.container.imports._metadata.update_asset(
+            aid, ready_version=1, version=1, index_state="ready", lifecycle="active", kind="video"
+        )
+        index.upsert_records("subtitle", [{
+            "id": f"{aid}:1:subtitle:0",
+            "vector": [1, 0, 0, 0, 0, 0, 0, 0],
+            "asset_id": aid, "version": 1, "unit_index": 0, "time_seconds": 3.0, "preview_key": "",
+        }])
+        resp = client.post("/api/search", json={"query": "台词"})
+        assert resp.status_code == 200
+        assert resp.json()["items"] == []
+
+
+def test_hybrid_search_filters_by_person_id_and_name(tmp_path: Path):
+    encoder = MemoryEncoder(dim=8, text_map={"跑步": [1, 0, 0, 0, 0, 0, 0, 0]})
+    index = MemoryVectorIndex(dim=8)
+    app, _ = _app(tmp_path, encoder=encoder, index=index)
+    with TestClient(app) as client:
+        source_id = _source(client)
+        imported = client.post(
+            "/api/imports",
+            json={
+                "source_id": source_id,
+                "items": [
+                    {"object_key": "alice_run.mp4", "vectorize": False},
+                    {"object_key": "bob_run.mp4", "vectorize": False},
+                ],
+            },
+        ).json()["assets"]
+        a_alice, a_bob = imported[0]["id"], imported[1]["id"]
+        meta = client.app.state.container.imports._metadata
+        for aid in (a_alice, a_bob):
+            meta.update_asset(aid, ready_version=1, version=1, index_state="ready", lifecycle="active", kind="video")
+
+        now = "2026-12-08T00:00:00Z"
+        meta._conn.execute(
+            "INSERT INTO people(id, name, face_count, hidden, locked, created_at, updated_at) VALUES (?, ?, 1, 0, 0, ?, ?)",
+            ("p_alice", "张三", now, now),
+        )
+        meta._conn.execute(
+            "INSERT INTO people(id, name, face_count, hidden, locked, created_at, updated_at) VALUES (?, ?, 1, 0, 0, ?, ?)",
+            ("p_bob", "李四", now, now),
+        )
+        meta._conn.execute(
+            "INSERT INTO faces(id, asset_id, frame_index, time_seconds, bbox_json, det_score, embedding_blob, person_id, collection, created_at) VALUES (?, ?, 0, 2.0, '[]', 0.99, ?, ?, '', ?)",
+            ("f_alice", a_alice, b"\x00\x00\x00\x00", "p_alice", now),
+        )
+        meta._conn.execute(
+            "INSERT INTO faces(id, asset_id, frame_index, time_seconds, bbox_json, det_score, embedding_blob, person_id, collection, created_at) VALUES (?, ?, 0, 3.0, '[]', 0.99, ?, ?, '', ?)",
+            ("f_bob", a_bob, b"\x00\x00\x00\x00", "p_bob", now),
+        )
+        meta._conn.commit()
+
+        # 李四的画面向量分更高，但指定 person_ids=["p_alice"] 时只能返回张三的片段
+        index.upsert_records("frame", [
+            {
+                "id": f"{a_bob}:1:frame:0",
+                "vector": [1.0, 0, 0, 0, 0, 0, 0, 0],
+                "asset_id": a_bob, "version": 1, "unit_index": 0, "time_seconds": 3.0, "preview_key": "",
+            },
+            {
+                "id": f"{a_alice}:1:frame:0",
+                "vector": [0.85, 0.15, 0, 0, 0, 0, 0, 0],
+                "asset_id": a_alice, "version": 1, "unit_index": 0, "time_seconds": 2.0, "preview_key": "",
+            },
+        ])
+
+        res_id = client.post("/api/search", json={"query": "跑步", "person_ids": ["p_alice"]})
+        assert res_id.status_code == 200
+        assert [item["asset_id"] for item in res_id.json()["items"]] == [a_alice]
+        assert res_id.json()["filters"]["person_ids"] == ["p_alice"]
+
+        res_name = client.post("/api/search/text", json={"query": "跑步", "person_names": ["李四"]})
+        assert res_name.status_code == 200
+        assert [item["asset_id"] for item in res_name.json()["items"]] == [a_bob]
+
+        res_none = client.post("/api/search", json={"query": "跑步", "person_names": ["不存在的人"]})
+        assert res_none.status_code == 200
+        assert res_none.json()["items"] == []
+
+
 def test_unconfigured_delete_still_honest():
     result = UnconfiguredVectorIndex().delete_vectors(["a:1:frame:0"])
     assert result.succeeded is False

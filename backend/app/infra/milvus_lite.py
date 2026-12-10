@@ -40,6 +40,7 @@ class MilvusLiteIndex:
         self._lock = threading.RLock()
         self._probed = False
         self._probe_error: str | None = None
+        self._loaded_collections: set[str] = set()
 
     def available(self) -> bool:
         return bool(str(self._db_path).strip()) and self._dim is not None and int(self._dim) > 0
@@ -122,6 +123,14 @@ class MilvusLiteIndex:
                 self._probe_error = redact(str(getattr(exc, "message", exc)))
                 raise
 
+    def _ensure_loaded(self, client: Any, name: str) -> None:
+        if name in self._loaded_collections:
+            return
+        loader = getattr(client, "load_collection", None)
+        if callable(loader):
+            loader(name)
+        self._loaded_collections.add(name)
+
     def ensure_collection(self, modality: str) -> str:
         if not self._dim:
             raise NotConfiguredError("未配置向量维度，拒绝创建集合。")
@@ -129,6 +138,7 @@ class MilvusLiteIndex:
         with self._lock:
             client = self._ensure_client()
             if client.has_collection(name):
+                self._ensure_loaded(client, name)
                 return name
             if not self._auto_create:
                 raise NotConfiguredError(
@@ -136,36 +146,41 @@ class MilvusLiteIndex:
                     code="milvus_auto_create_disabled",
                 )
             dim = int(self._dim)
-            try:
-                from pymilvus import DataType
+            if hasattr(client, "create_schema"):
+                try:
+                    from pymilvus import DataType
 
-                schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
-                schema.add_field(field_name="id", datatype=DataType.VARCHAR, is_primary=True, max_length=128)
-                schema.add_field(field_name="vector", datatype=DataType.FLOAT_VECTOR, dim=dim)
-                schema.add_field(field_name="asset_id", datatype=DataType.VARCHAR, max_length=64)
-                schema.add_field(field_name="version", datatype=DataType.INT64)
-                schema.add_field(field_name="unit_index", datatype=DataType.INT64)
-                schema.add_field(field_name="time_seconds", datatype=DataType.FLOAT)
-                schema.add_field(field_name="preview_key", datatype=DataType.VARCHAR, max_length=512)
-                index_params = client.prepare_index_params()
-                index_params.add_index(
-                    field_name="vector",
-                    index_type="FLAT",
-                    metric_type="COSINE",
-                    index_name="vector_cosine",
-                )
-                client.create_collection(collection_name=name, schema=schema, index_params=index_params)
-            except ImportError:
-                # Fallback path for injected fake clients in unit tests without pymilvus installed
-                client.create_collection(
-                    collection_name=name,
-                    dimension=dim,
-                    primary_field_name="id",
-                    id_type="string",
-                    vector_field_name="vector",
-                    metric_type="COSINE",
-                    auto_id=False,
-                )
+                    schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
+                    schema.add_field(field_name="id", datatype=DataType.VARCHAR, is_primary=True, max_length=128)
+                    schema.add_field(field_name="vector", datatype=DataType.FLOAT_VECTOR, dim=dim)
+                    schema.add_field(field_name="asset_id", datatype=DataType.VARCHAR, max_length=64)
+                    schema.add_field(field_name="version", datatype=DataType.INT64)
+                    schema.add_field(field_name="unit_index", datatype=DataType.INT64)
+                    schema.add_field(field_name="time_seconds", datatype=DataType.FLOAT)
+                    schema.add_field(field_name="preview_key", datatype=DataType.VARCHAR, max_length=512)
+                    index_params = client.prepare_index_params()
+                    index_params.add_index(
+                        field_name="vector",
+                        index_type="FLAT",
+                        metric_type="COSINE",
+                        index_name="vector_cosine",
+                    )
+                    client.create_collection(collection_name=name, schema=schema, index_params=index_params)
+                    self._ensure_loaded(client, name)
+                    return name
+                except ImportError:
+                    pass
+            # Fallback path for injected fake clients in unit tests
+            client.create_collection(
+                collection_name=name,
+                dimension=dim,
+                primary_field_name="id",
+                id_type="string",
+                vector_field_name="vector",
+                metric_type="COSINE",
+                auto_id=False,
+            )
+            self._ensure_loaded(client, name)
             return name
 
     def upsert_records(self, modality: str, records: list[dict[str, Any]]) -> int:
@@ -217,7 +232,15 @@ class MilvusLiteIndex:
             kwargs["filter"] = filter_expr
         with self._lock:
             client = self._ensure_client()
-            rows = client.search(**kwargs) or []
+            try:
+                rows = client.search(**kwargs) or []
+            except Exception as exc:
+                if "released" in str(exc).lower() and hasattr(client, "load_collection"):
+                    self._loaded_collections.discard(name)
+                    self._ensure_loaded(client, name)
+                    rows = client.search(**kwargs) or []
+                else:
+                    raise
         if rows and isinstance(rows[0], list):
             rows = rows[0]
         hits = []

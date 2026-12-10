@@ -319,7 +319,11 @@ class PipelineService:
         dest = self._work_root / job.id / f"original{_suffix_for(asset.object_key, asset.kind)}"
         dest.parent.mkdir(parents=True, exist_ok=True)
         timing_start(ck, "download")
-        path = self._reader.download_readonly(source, access, secret, asset.object_key, dest)
+        if (source.endpoint or "").startswith("local://") and self._store is not None and self._store.available():
+            dest.write_bytes(self._store.get_bytes(asset.object_key))
+            path = dest
+        else:
+            path = self._reader.download_readonly(source, access, secret, asset.object_key, dest)
         timing_end(ck, "download")
         if dest.exists():
             try:

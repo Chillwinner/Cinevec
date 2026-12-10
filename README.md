@@ -2,10 +2,10 @@
 
 # CineVec
 
-### Self-Hosted Multimodal Media Search with a Cinema-Grade 3D Screening UI
+### Self-Hosted Zero-Retention Multimodal Video & Media Search Engine · Cinema-Grade 3D UI
 
 **Stop playing detective with `VID_20240819_final_FINAL2.mp4`.**
-Type a scene, drop a screenshot, or search a subtitle line — CineVec flies you straight to the exact video timestamp in a 3D WebGL screening room.
+Type a scene, press `Ctrl+V` to paste a screenshot, combine multiple people with a visual query, or search by face and tags — CineVec flies you straight to the exact video timestamp in a 3D WebGL screening room.
 
 **English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
 
@@ -23,11 +23,13 @@ Type a scene, drop a screenshot, or search a subtitle line — CineVec flies you
 
 ## What CineVec Does
 
-CineVec is a **self-hosted multimodal media archive & semantic search engine** built for video editors, collectors, and AI tinkerers who own way too many clips and screenshots to ever organize by hand.
+CineVec is a **self-hosted zero-retention multimodal video & media search engine** built for video editors, collectors, and power users who maintain massive media archives across local drives, S3 buckets, and external sources.
 
-- **Three Search Modalities in One Dock**: Natural-language visual search (*"redwood forest sunlight"*), image-to-frame drag-and-drop search, and instant lexical search across filenames, tags, and descriptions.
-- **Timestamp-Accurate Screening Room**: Video hits open directly at the matched keyframe second, complete with a keyframe filmstrip, custom covers, and inline `.srt/.vtt/.ass` subtitle cues.
-- **5-Language HUD & Interactive Walkthrough**: Web UI supports `EN / 中文 / 日本語 / 한국어 / ES` (defaults to English, remembers your choice in `localStorage`), plus a first-run configuration modal and spotlight button tour so newcomers know what every knob does on day one.
+- **Four Search Modes + Multi-Person Hybrid Search**: Natural-language visual search, image-to-frame search (with global `Ctrl+V` clipboard paste), face similarity search, and instant lexical search across filenames, tags, descriptions, and bound person names — plus **multi-person union filtering combined with visual semantics**.
+- **Cinema-Grade Viewing & Scrubbing**: Switch between **3D WebGL Cinema Corridor** and **Fast Grid View** (persisted in `localStorage`), **hover-scrub video cards** to preview keyframes without opening the player, and jump directly to matched timestamps.
+- **Privacy Shield & Boss Key**: One-click **Safe Blur** (`Alt+B`, hover-to-peek) and instant **Boss Key** (`Alt+P` or double `Esc`, mutes/pauses all media and swaps to a telemetry decoy screen).
+- **5-Language HUD & Compact Health Onboarding**: Native `EN / 中文 / 日本語 / 한국어 / ES` interface with a single-screen live service health & quick-start card.
+- **Performance Benchmarks**: See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for S3 pooling (~200× faster cover loads), micro-batch indexing, and RAM footprint measurements.
 
 ---
 
@@ -86,9 +88,9 @@ Most self-hosted galleries either force you to duplicate terabytes of video into
 
 ## Recommended Specs & Why EmbeddingGemma 2
 
-### Recommended Home-Lab Hardware (Core & Model Counted Separately)
+### Recommended Self-Hosting Hardware (Core & Model Counted Separately)
 
-CineVec is built for **home-server & NAS deployment** — with embedded **Milvus Lite** (no heavy cluster), the **core** and the **encoder model** are cleanly decoupled so you can run them together or on separate machines:
+CineVec is built for **lightweight self-hosting** — with embedded **Milvus Lite**, zero required config parameters, and optional local-disk storage (`CINEVEC_STORAGE_BACKEND=local`), the **core** and **encoder** scale independently (see verified numbers in [docs/BENCHMARKS.md](docs/BENCHMARKS.md)):
 
 | Component | CPU / Memory | Disk | Notes |
 | :--- | :--- | :--- | :--- |
@@ -130,7 +132,9 @@ Turn Telegram channels & groups into a searchable 3D archive without duplicating
 - **Album Caption & `#tag` Inheritance**: multi-file Telegram albums propagate captions and `#hashtags` to every sibling file so nothing hides from lexical search.
 - **Availability Watcher**: detects renamed/private/kicked chats or deleted messages, refreshing `source_url` or flagging `lifecycle="source_invalid"`.
 
-Building your own connector (Discord, Obsidian, Chrome clipper, NAS watcher)? Call `POST /api/v1/imports`, `GET /api/v1/batches/{id}`, `PATCH /api/v1/assets/{id}`, and `POST /api/v1/search/text|image|metadata`.
+Building your own connector (Discord, Obsidian, Chrome clipper, NAS watcher)? The `/api/v1/*` protocol covers the full ingestion lifecycle:
+- **Multi-Cast & Avatar Ingestion**: Register people with portrait avatars via `POST /api/v1/people` or attach covers, descriptions, and multi-cast lists directly in `POST /api/v1/imports`.
+- **Batch Deduplication & Attribution**: Check up to 500 `ref_id`s per call via `POST /api/v1/imports/check`; imported assets automatically record `plugin_id` from the caller's Bearer token and track `last_used_at`.
 
 ---
 
@@ -157,10 +161,10 @@ Notice that `backend` intentionally does **not** force `depends_on: encoder` —
 
 Business workflows in `backend/app/application/` never import Milvus, MinIO, Torch, or any specific model — they talk exclusively to `Protocol` interfaces in [`backend/app/domain/ports.py`](backend/app/domain/ports.py):
 
-- **Zero-code swaps via `.env`**:
-  - **Vector DB**: embedded **Milvus Lite** (`PICA_MILVUS_BACKEND=lite`) ↔ remote **Milvus REST v2** (`PICA_MILVUS_URI=http://...`)
-  - **Encoder Model**: **EmbeddingGemma 2** (`remote_http`, 768d) ↔ **Chinese-CLIP** (`remote_http` or `local_onnx`, 512d)
-  - **Object Storage**: MinIO, AWS S3, Cloudflare R2, Aliyun OSS, or any S3-compatible bucket
+- **Zero-code swaps via `.env` (`CINEVEC_*` prefix, backward-compatible with `PICA_*`)**:
+  - **Vector DB**: embedded **Milvus Lite** (`CINEVEC_VECTOR_BACKEND=milvus_lite`) ↔ remote **Milvus REST v2** (`CINEVEC_VECTOR_BACKEND=milvus_rest` + `CINEVEC_VECTOR_URI=http://...`)
+  - **Encoder Model**: preset-driven `CINEVEC_ENCODER_PRESET=embeddinggemma2` (768d) ↔ `chinese_clip` (512d) + `CINEVEC_ENCODER_URL`
+  - **Object Storage**: MinIO / AWS S3 / Cloudflare R2 / Aliyun OSS (`CINEVEC_STORAGE_BACKEND=s3`) ↔ zero-MinIO local disk (`CINEVEC_STORAGE_BACKEND=local`)
 - **Swap in Qdrant, pgvector, Weaviate, or a brand-new model** by implementing just one Port interface + registering it in [`backend/app/main.py`](backend/app/main.py):
 
 | Component | Port Interface (`backend/app/domain/ports.py`) | Reference Adapter (`backend/app/infra/`) | Wiring Factory (`backend/app/main.py`) |
@@ -286,6 +290,12 @@ cd web && npm run build && npm test
 ---
 
 ## Changelog
+
+### v1.2 (`2026-12-10`)
+- **UX & Privacy**: Added **Safe Blur** (`Alt+B`, hover-to-peek) and **Boss Key** (`Alt+P` / double `Esc`, mutes/pauses media and shows a telemetry decoy screen), **video card hover keyframe scrubbing**, global **`Ctrl+V` clipboard image search**, persisted 3D/Grid view preference, and a compact single-card onboarding & health check.
+- **Hybrid Search**: Added **multi-person union + visual semantic hybrid search** with Milvus `filter_expr` pushdown, removed unused subtitle recall from visual text search, and enabled lexical lookup by bound person names.
+- **Plugin API (`/api/v1/*`)**: Added multi-cast & portrait avatar ingestion (`POST /api/v1/people`, `GET /api/v1/people/{id}/avatar`, `POST /api/v1/assets/{id}/people`), batch deduplication (`POST /api/v1/imports/check`), automatic `plugin_id` attribution from Bearer tokens, and `api_tokens.last_used_at` tracking.
+- **Performance & Packaging**: Added thread-safe S3/MinIO client pooling (`backend/app/infra/file_store.py`) cutting local MinIO cover latency from ~2.6s to ~10ms (see [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)); introduced simplified `CINEVEC_*` presets, `LocalDiskFileStore`, and GHCR Docker publish workflow (`.github/workflows/docker-publish.yml`).
 
 ### v1.1 (`2026-11-23`)
 - **Performance**: Replaced per-frame encode-and-upsert loops with micro-batched visual indexing (`batch_size=32`, 4-way concurrent image encoding, batched Milvus upserts) in `backend/app/application/index_write_service.py`, eliminating dashboard stage oscillation and reducing remote write round-trips.

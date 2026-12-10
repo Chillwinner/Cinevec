@@ -18,21 +18,13 @@ class S3SourceReader:
             raise NotConfiguredError(
                 "该存储源的 Endpoint、Bucket 或密钥尚未配置完整，无法连接 S3/MinIO。"
             )
-        try:
-            import boto3
-            from botocore.config import Config
-        except ImportError as exc:
-            raise NotConfiguredError(
-                "本机未安装 boto3，无法探测 S3/MinIO。可在后端虚拟环境中安装依赖后再试。"
-            ) from exc
-        session = boto3.session.Session()
-        return session.client(
-            "s3",
-            endpoint_url=endpoint,
-            aws_access_key_id=access_key,
-            aws_secret_access_key=secret_key,
-            region_name=source.region or "us-east-1",
-            config=Config(s3={"addressing_style": "path"}, signature_version="s3v4"),
+        from app.infra.file_store import get_cached_s3_client
+
+        return get_cached_s3_client(
+            endpoint,
+            source.region or "us-east-1",
+            str(access_key),
+            str(secret_key),
         ), bucket
 
     def probe(self, source: Source, access_key: str | None, secret_key: str | None) -> None:

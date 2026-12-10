@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation, useOutlet } from "react-router-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { SignOut } from "@phosphor-icons/react";
+import { Eye, EyeSlash, ShieldCheck, SignOut } from "@phosphor-icons/react";
 import { useAuth } from "../AuthContext";
+import { usePrivacy } from "../PrivacyContext";
 import { api } from "../api";
 import { SUPPORTED_LANGS, useI18n, type Lang } from "../i18n";
 import { EASE } from "../motion";
@@ -16,6 +17,7 @@ export default function Layout() {
   const outlet = useOutlet();
   const location = useLocation();
   const { auth, username, ready: authReady, logout } = useAuth();
+  const { blurEnabled, toggleBlur, enterBossMode } = usePrivacy();
   const { lang, setLang, t } = useI18n();
 
   const links = [
@@ -89,7 +91,10 @@ export default function Layout() {
   const engineOnline = milvusReady && modelReady;
 
   return (
-    <div className={`cinema-shell${isCinemaHome ? " is-home" : " is-console"}`}>
+    <div
+      className={`cinema-shell${isCinemaHome ? " is-home" : " is-console"}`}
+      data-privacy={blurEnabled ? "blur" : undefined}
+    >
       <Preloader ready={authReady && systemReady} />
 
       {/* 浮动极简影院顶部导航栏 */}
@@ -140,6 +145,29 @@ export default function Layout() {
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            className={`cinema-about-btn${blurEnabled ? " active" : ""}`}
+            onClick={toggleBlur}
+            title={t("Privacy Safe Blur (Alt+B · Hover card to peek)", "隐私安全模糊 (Alt+B · 悬停单卡临时清晰)")}
+            aria-label={t("Privacy Safe Blur", "隐私安全模糊")}
+            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+          >
+            {blurEnabled ? <EyeSlash size={13} /> : <Eye size={13} />}
+            <span>{blurEnabled ? t("BLUR", "已模糊") : t("SAFE", "隐私")}</span>
+          </button>
+
+          <button
+            type="button"
+            className="cinema-about-btn"
+            onClick={enterBossMode}
+            title={t("Boss Key / Instant Decoy Screen (Alt+P or double Esc)", "老板键 / 一键伪装屏 (Alt+P 或双击 Esc)")}
+            aria-label={t("Boss Key", "老板键")}
+            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+          >
+            <ShieldCheck size={13} />
+          </button>
 
           <button
             type="button"

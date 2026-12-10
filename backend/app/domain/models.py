@@ -55,6 +55,7 @@ class Asset:
     external_ref: dict[str, Any] | None = None
     description: str = ""
     cover_key: str | None = None
+    plugin_id: str | None = None
 
 
 def asset_source_url(asset: Any) -> str | None:

@@ -8,8 +8,8 @@ from app.domain.ports import MetadataRepository
 from app.infra.object_keys import display_name_from_key
 
 LEXICAL_NOTES = [
-    "这是文件名、人工标签与描述信息的包含匹配，不调用 embedding，不与语义搜索融合。",
-    "同一资产同时命中文件名、标签和描述时合并，并标明匹配依据。",
+    "这是文件名、人工标签、描述信息与已命名人物的包含匹配，不调用 embedding，不与语义搜索融合。",
+    "同一资产同时命中文件名、标签、描述或人物时合并，并标明匹配依据。",
     "当前不做错别字容错或语义理解；排序为：多字段命中优先，其次文件名命中，然后按对象键。",
     "标签仅文件级，不支持时间段标签。",
 ]
@@ -32,6 +32,7 @@ class LexicalSearchService:
             asset = row["asset"]
             view = self._lifecycle.asset_view(asset)
             view["tags"] = list(row.get("tags") or [])
+            view["people"] = list(row.get("people") or [])
             view["matched_on"] = list(row.get("matched_on") or [])
             view["filename"] = display_name_from_key(getattr(asset, "display_name", None) or asset.object_key)
             view["origin"] = getattr(asset, "origin", "external")

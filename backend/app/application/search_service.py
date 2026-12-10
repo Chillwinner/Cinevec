@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from typing import Any
 
@@ -70,6 +69,9 @@ class SearchService:
         has_image: bool = False,
         image_bytes: bytes | None = None,
         overrides: dict[str, Any] | None = None,
+        person_ids: list[str] | None = None,
+        person_names: list[str] | None = None,
+        kind: str | None = None,
     ) -> dict[str, Any]:
         if self._jobs is not None:
             self._jobs.set_query_priority(True)
@@ -94,37 +96,44 @@ class SearchService:
                 raise NotConfiguredError("元数据仓储尚未装配，拒绝检索。", code="search_unconfigured")
 
             settings = self._merge_settings(overrides)
-            assets = {a.id: a for a in self._metadata.list_assets()}
-            # 画面查询：仅 frame 路；文字：frame + subtitle，画面优先
+            all_assets = {a.id: a for a in self._metadata.list_assets()}
+            assets, filter_expr, active_person_ids, short_circuit = self._apply_asset_filters(
+                all_assets,
+                person_ids=person_ids,
+                person_names=person_names,
+                kind=kind,
+            )
+
+            # 画面查询与文本语义查询均只查 frame 路，不再检索 subtitle 向量
             visual_hits: list[FrameHit] = []
             subtitle_hits: list[FrameHit] = []
-            if image_bytes:
-                qvec = self._encoder.encode_image(image_bytes)
-                visual_hits = self._recall("frame", qvec, settings, assets)
-            else:
-                encode_task = getattr(self._encoder, "encode_text_for_task", None)
-                qvec = encode_task(text, role="query") if callable(encode_task) else self._encoder.encode_text(text)
-                sub_enc = self._subtitle_encoder
-                if sub_enc is not None and sub_enc.available():
-                    with ThreadPoolExecutor(max_workers=2) as pool:
-                        f_visual = pool.submit(self._recall, "frame", qvec, settings, assets)
-                        svec = sub_enc.encode_text(text)
-                        f_sub = pool.submit(self._recall, "subtitle", svec, settings, assets)
-                        visual_hits = f_visual.result()
-                        subtitle_hits = f_sub.result()
+            if not short_circuit:
+                if image_bytes:
+                    qvec = self._encoder.encode_image(image_bytes)
                 else:
-                    visual_hits = self._recall("frame", qvec, settings, assets)
+                    encode_task = getattr(self._encoder, "encode_text_for_task", None)
+                    qvec = encode_task(text, role="query") if callable(encode_task) else self._encoder.encode_text(text)
+                visual_hits = self._recall("frame", qvec, settings, assets, filter_expr=filter_expr)
 
-            excerpts = self._excerpts(subtitle_hits)
-            for asset in assets.values():
-                frames = self._metadata.list_frames(asset.id) if hasattr(self._metadata, "list_frames") else []
-                kept = [f for f in frames if f.get("kept") and f.get("preview_key")]
-                if kept:
-                    setattr(asset, "preview_frames", kept)
+            excerpts: dict[str, str] = {}
+            hit_asset_ids = {hit.asset_id for hit in visual_hits}
+            if hasattr(self._metadata, "list_frames"):
+                for aid in hit_asset_ids:
+                    asset = assets.get(aid)
+                    if asset is None:
+                        continue
+                    frames = self._metadata.list_frames(aid)
+                    kept = [f for f in frames if f.get("kept") and f.get("preview_key")]
+                    if kept:
+                        setattr(asset, "preview_frames", kept)
             results = aggregate_hits(visual_hits, subtitle_hits, assets, settings, excerpts)
             items = [self._with_provenance(item, assets[item.asset_id]) for item in results]
             return {
                 "items": items,
+                "filters": {
+                    "person_ids": active_person_ids,
+                    "kind": kind if kind in {"image", "video"} else None,
+                },
                 "metric": settings.metric,
                 "score_meaning": SCORE_MEANING,
                 "reranker": False,
@@ -254,7 +263,56 @@ class SearchService:
             raise AppError("invalid", "过采样因子须为正，扫描上限不得小于 TopN")
         return settings
 
-    def _recall(self, modality: str, vector: list[float], settings: SearchSettings, assets_by_id: dict) -> list[FrameHit]:
+    def _apply_asset_filters(
+        self,
+        all_assets: dict[str, Any],
+        *,
+        person_ids: list[str] | None = None,
+        person_names: list[str] | None = None,
+        kind: str | None = None,
+    ) -> tuple[dict[str, Any], str | None, list[str], bool]:
+        target_pids = [str(p).strip() for p in (person_ids or []) if str(p or "").strip()]
+        raw_names = [str(n).strip() for n in (person_names or []) if str(n or "").strip()]
+        if raw_names:
+            resolver = getattr(self._metadata, "resolve_person_ids_by_names", None)
+            if callable(resolver):
+                resolved = resolver(raw_names)
+                for pid in resolved:
+                    if pid not in target_pids:
+                        target_pids.append(pid)
+            if not target_pids:
+                return {}, None, [], True
+
+        filtered = dict(all_assets)
+        has_person_filter = bool(target_pids or raw_names)
+        if target_pids:
+            lister = getattr(self._metadata, "list_asset_ids_by_people", None)
+            if callable(lister):
+                allowed_ids = set(lister(target_pids))
+                filtered = {aid: a for aid, a in filtered.items() if aid in allowed_ids}
+        if kind in {"image", "video"}:
+            filtered = {aid: a for aid, a in filtered.items() if getattr(a, "kind", None) == kind}
+
+        if (has_person_filter or kind in {"image", "video"}) and not filtered:
+            return {}, None, target_pids, True
+
+        filter_expr: str | None = None
+        if (has_person_filter or kind in {"image", "video"}) and 0 < len(filtered) <= 1000:
+            import json as _json
+
+            safe_ids = [aid for aid in sorted(filtered.keys())]
+            filter_expr = "asset_id in " + _json.dumps(safe_ids, ensure_ascii=False)
+        return filtered, filter_expr, target_pids, False
+
+    def _recall(
+        self,
+        modality: str,
+        vector: list[float],
+        settings: SearchSettings,
+        assets_by_id: dict,
+        *,
+        filter_expr: str | None = None,
+    ) -> list[FrameHit]:
         hits: list[FrameHit] = []
         offset = 0
         passing: set[str] = set()
@@ -265,7 +323,7 @@ class SearchService:
             limit = min(take, settings.max_scan - scanned)
             if limit <= 0:
                 break
-            raw = self._index.search(modality, vector, limit=limit, offset=offset)
+            raw = self._index.search(modality, vector, limit=limit, offset=offset, filter_expr=filter_expr)
             if not raw:
                 break
             scanned += len(raw)

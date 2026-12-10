@@ -156,8 +156,11 @@ def _seed_asset_with_preview(
     return asset
 
 
-def test_face_disabled_by_default_and_gated(tmp_path: Path):
-    settings = Settings(sqlite_path=tmp_path / "db.sqlite", worker_enabled=False)
+def test_face_enabled_by_default_and_gated_when_disabled(tmp_path: Path):
+    default_settings = Settings(sqlite_path=tmp_path / "default.sqlite", worker_enabled=False)
+    assert default_settings.face_enabled is True
+
+    settings = Settings(sqlite_path=tmp_path / "db.sqlite", worker_enabled=False, face_enabled=False)
     assert settings.face_enabled is False
 
     app = create_app(

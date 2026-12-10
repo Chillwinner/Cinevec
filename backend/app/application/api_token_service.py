@@ -26,6 +26,7 @@ def token_public(row: dict[str, Any]) -> dict[str, Any]:
         "name": row["name"],
         "token_prefix": row["token_prefix"],
         "created_at": row["created_at"],
+        "last_used_at": row.get("last_used_at"),
         "revoked_at": row.get("revoked_at"),
     }
 
@@ -63,6 +64,12 @@ class ApiTokenService:
         for row in candidates:
             stored = row.get("token_hash") or ""
             if hmac.compare_digest(stored, digest):
+                touch = getattr(self._metadata, "touch_api_token", None)
+                if callable(touch):
+                    try:
+                        touch(row["id"])
+                    except Exception:
+                        pass
                 return Identity(
                     id=row["id"],
                     username=f"plugin:{row.get('name') or 'token'}",

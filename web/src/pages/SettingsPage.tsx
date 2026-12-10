@@ -5,8 +5,10 @@ import {
   CheckCircle,
   Clock,
   CloudArrowUp,
+  Copy,
   Key,
   Lock,
+  MagnifyingGlass,
   Rows,
   SlidersHorizontal,
   Timer,
@@ -27,6 +29,60 @@ const emptyFace: FaceSettings = {
   min_face_px: 24,
   sync_person_tags: true,
 };
+
+const samplingPresets = [
+  {
+    key: "compact",
+    interval: 8,
+    labelEn: "Space Saver (8s)",
+    labelZh: "省空间（每 8 秒 1 帧）",
+    hintEn: "Fewer frames & fastest indexing for huge video libraries.",
+    hintZh: "抽帧更少、入库最快，适合超大视频库。",
+  },
+  {
+    key: "balanced",
+    interval: 5,
+    labelEn: "Balanced (5s · Recommended)",
+    labelZh: "标准推荐（每 5 秒 1 帧）",
+    hintEn: "Best balance of recall accuracy and storage footprint.",
+    hintZh: "找画面精度与空间占用的默认黄金平衡。",
+  },
+  {
+    key: "detailed",
+    interval: 2,
+    labelEn: "High Precision (2s)",
+    labelZh: "精细定位（每 2 秒 1 帧）",
+    hintEn: "Captures short cuts & fast scenes with higher frame count.",
+    hintZh: "不错过短镜头与快速画面，占用稍高。",
+  },
+] as const;
+
+const searchStrictnessPresets = [
+  {
+    key: "relaxed",
+    threshold: null as number | null,
+    labelEn: "Relaxed (All Top N)",
+    labelZh: "宽松（不过滤）",
+    hintEn: "Returns all top ranked matches without score cutoff.",
+    hintZh: "按相似度排序返回全部 Top N，适合模糊回忆搜片。",
+  },
+  {
+    key: "balanced",
+    threshold: 0.25,
+    labelEn: "Standard (0.25)",
+    labelZh: "标准（推荐）",
+    hintEn: "Filters obvious noise while keeping broad visual matches.",
+    hintZh: "过滤明显不相关画面，日常搜索更干净。",
+  },
+  {
+    key: "strict",
+    threshold: 0.35,
+    labelEn: "Strict (0.35)",
+    labelZh: "严格（高精度）",
+    hintEn: "Only returns high-confidence visual matches.",
+    hintZh: "只保留高置信度画面，精确找特定镜头。",
+  },
+] as const;
 
 const modeDefs: { value: SampleSettings["mode"]; labelEn: string; labelZh: string; hintEn: string; hintZh: string; icon: ReactNode }[] = [
   { value: "interval_seconds", labelEn: "Interval (sec)", labelZh: "按时间间隔", hintEn: "Default: 1 frame every 5s.", hintZh: "默认每 5 秒取 1 帧。", icon: <Clock size={17} /> },
@@ -99,7 +155,7 @@ export default function SettingsPage() {
   const [confirmChoice, setConfirmChoice] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
-  const [apiTokens, setApiTokens] = useState<{ id: string; name: string; token_prefix: string; created_at: string }[]>([]);
+  const [apiTokens, setApiTokens] = useState<{ id: string; name: string; token_prefix: string; created_at: string; last_used_at?: string | null }[]>([]);
   const [tokenName, setTokenName] = useState("plugin");
   const [freshToken, setFreshToken] = useState<string | null>(null);
 
@@ -214,22 +270,30 @@ export default function SettingsPage() {
           [t("Local SQLite", "本机数据库"), status.sqlite],
           [t("FFmpeg Sampler", "抽帧工具"), status.ffmpeg ?? settings?.ffmpeg],
           [t("Preview Store", "预览存放"), status.file_store ?? settings?.file_store],
-          [t("Object Storage", "网盘"), status.minio_s3],
-          [t("Milvus Vector DB", "检索库"), status.milvus],
-          [t("Vision Model", "看图模型"), status.embedding_model],
-          [t("Subtitle Encoder", "字幕模型"), status.subtitle_encoder],
+          [t("Object Storage", "存储后端"), status.minio_s3],
+          [t("Vector DB", "向量库"), status.milvus],
+          [t("Vision Model", "多模态模型"), status.embedding_model],
           [t("Face Recognition", "人脸识别"), status.face_recognition],
           [t("Authentication", "登录"), status.auth],
         ] as const
       ).filter((item) => item[1])
     : [];
 
+  function copyPluginSnippet(token: string) {
+    const snippet = `CINEVEC_URL=${window.location.origin}\nCINEVEC_TOKEN=${token}`;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(snippet).then(() => {
+        setNotice(t("Plugin connection snippet copied to clipboard.", "已复制插件连接配置（URL + Token）。"));
+      });
+    }
+  }
+
   return (
     <div>
       <PageHead
         eyebrow="SETTINGS"
         title={t("Settings", "设置")}
-        desc={t("Adjust video sampling, storage buckets, upload limits, and authentication. Advanced model and fusion parameters are collapsed below.", "日常只改取样和网盘。模型和检索公式收在「高级」里，其中不少还没拍板。")}
+        desc={t("Only everyday presets are shown here. Fine-grained thresholds, upload limits, and component diagnostics are folded under Advanced.", "日常只需点选预设与接入插件；底层数值阈值、组件状态与自定义参数已全部收进下方「高级设置」。")}
       />
 
       <AnimatePresence>
@@ -248,23 +312,48 @@ export default function SettingsPage() {
       {draft && settings ? (
         <Panel
           icon={<Timer size={17} />}
-          title={t("Video Sampling", "视频怎么取样")}
-          hint={t("Extracts keyframes without re-encoding video. Large intervals may skip brief shots.", "只抽帧，不剪片子。间隔太大可能漏掉短镜头。")}
+          title={t("Video Sampling Density", "视频抽帧密度")}
+          hint={t("Pick a preset for newly imported videos. Existing videos are not re-sampled automatically.", "新导入视频的抽帧密度预设；已经处理完的视频不会自动重抽。")}
           delay={0.04}
         >
           <div className="mode-grid">
-            {modeDefs.map((mode) => {
-              const active = draft.mode === mode.value;
+            {samplingPresets.map((preset) => {
+              const active = draft.mode === "interval_seconds" && Number(draft.interval_seconds) === preset.interval;
               return (
                 <button
-                  key={mode.value}
+                  key={preset.key}
                   type="button"
                   className={`mode-card${active ? " active" : ""}`}
-                  onClick={() => field("mode", mode.value)}
+                  onClick={() => {
+                    const nextSample: SampleSettings = {
+                      ...draft,
+                      mode: "interval_seconds",
+                      interval_seconds: preset.interval,
+                    };
+                    setDraft(nextSample);
+                    setBusy(true);
+                    setNotice(null);
+                    setError(null);
+                    void api
+                      .putSettings({
+                        sample: nextSample,
+                        subtitle_merge: settings.subtitle_merge,
+                        refresh: settings.refresh,
+                        lifecycle: settings.lifecycle,
+                        upload: settings.upload,
+                      })
+                      .then((next) => {
+                        setSettings(next);
+                        setDraft(next.sample);
+                        setNotice(t("Sampling density saved.", "抽帧密度预设已保存。"));
+                      })
+                      .catch((err) => setError(err instanceof Error ? err.message : t("Save failed", "保存失败")))
+                      .finally(() => setBusy(false));
+                  }}
                 >
-                  <span className="mode-icon">{mode.icon}</span>
-                  <strong>{t(mode.labelEn, mode.labelZh)}</strong>
-                  <span className="mode-hint">{t(mode.hintEn, mode.hintZh)}</span>
+                  <span className="mode-icon"><Clock size={17} /></span>
+                  <strong>{t(preset.labelEn, preset.labelZh)}</strong>
+                  <span className="mode-hint">{t(preset.hintEn, preset.hintZh)}</span>
                   <AnimatePresence>
                     {active ? (
                       <motion.span
@@ -282,99 +371,65 @@ export default function SettingsPage() {
               );
             })}
           </div>
-
-          <div className="sample-row">
-            <AnimatePresence mode="wait" initial={false}>
-              {draft.mode === "interval_seconds" ? (
-                <motion.label
-                  key="interval"
-                  className="field"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <span>{t("Interval (seconds)", "间隔（秒）")}</span>
-                  <input className="input" type="number" min={0.1} step={0.1} value={draft.interval_seconds} onChange={(event) => field("interval_seconds", Number(event.target.value))} />
-                </motion.label>
-              ) : null}
-              {draft.mode === "uniform_total" ? (
-                <motion.label
-                  key="uniform"
-                  className="field"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <span>{t("Total frames", "总共抽几帧")}</span>
-                  <input className="input" type="number" min={1} step={1} value={draft.uniform_total} onChange={(event) => field("uniform_total", Number(event.target.value))} />
-                </motion.label>
-              ) : null}
-              {draft.mode === "frames_per_minute" ? (
-                <motion.label
-                  key="per-minute"
-                  className="field"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <span>{t("Frames per minute", "每分钟帧数")}</span>
-                  <input className="input" type="number" min={0.1} step={0.1} value={draft.frames_per_minute} onChange={(event) => field("frames_per_minute", Number(event.target.value))} />
-                </motion.label>
-              ) : null}
-            </AnimatePresence>
-            <button type="button" className="btn primary" disabled={busy} onClick={() => void saveSample()}>{t("Save Sampling", "保存取样")}</button>
-          </div>
+          {draft.mode !== "interval_seconds" || !samplingPresets.some((p) => p.interval === Number(draft.interval_seconds)) ? (
+            <p className="hint" style={{ marginTop: 10 }}>
+              {t("Custom sampling active (editable under Advanced Settings).", "当前正在使用自定义抽帧参数（可在下方「高级设置」中修改）。")}
+            </p>
+          ) : null}
         </Panel>
       ) : null}
 
       {settings ? (
         <Panel
-          icon={<CloudArrowUp size={17} />}
-          title={t("Upload Queue Limit", "传输队列限制")}
-          hint={t("Prevents web UI or plugins from saturating local temp disk in one batch (1 to 500).", "防止网页端或外部插件一次性上传过多文件占满本地临时磁盘。可在 1 到 500 之间调整。")}
+          icon={<MagnifyingGlass size={17} />}
+          title={t("Search Strictness", "搜索严格度")}
+          hint={t("Controls how aggressively low-confidence matches are filtered out during visual semantic search.", "控制画面语义搜索时对低相关结果的过滤强度，无需手动猜小数阈值。")}
           delay={0.07}
         >
-          <div className="sample-row">
-            <label className="field">
-              <span>{t("Max files per upload (max_upload_files)", "单次最多上传文件数（max_upload_files）")}</span>
-              <input
-                className="input"
-                type="number"
-                min={1}
-                max={500}
-                step={1}
-                value={settings.upload?.max_upload_files ?? 20}
-                onChange={(event) =>
-                  setSettings({
-                    ...settings,
-                    upload: { max_upload_files: Math.max(1, Math.min(500, Number(event.target.value) || 20)) },
-                  })
-                }
-              />
-            </label>
-            <button
-              type="button"
-              className="btn primary"
-              disabled={busy}
-              onClick={() => {
-                setBusy(true);
-                setNotice(null);
-                setError(null);
-                void api
-                  .putSettings({ upload: { max_upload_files: settings.upload?.max_upload_files ?? 20 } })
-                  .then((next) => {
-                    setSettings(next);
-                    setNotice(t("Upload queue limit saved.", "传输队列限制已保存。"));
-                  })
-                  .catch((err) => setError(err instanceof Error ? err.message : t("Save failed", "保存失败")))
-                  .finally(() => setBusy(false));
-              }}
-            >
-              {t("Save Limit", "保存传输限制")}
-            </button>
+          <div className="mode-grid">
+            {searchStrictnessPresets.map((preset) => {
+              const cur = settings.search?.score_threshold ?? null;
+              const active = preset.threshold === null ? cur === null : cur !== null && Math.abs(cur - preset.threshold) < 0.005;
+              return (
+                <button
+                  key={preset.key}
+                  type="button"
+                  className={`mode-card${active ? " active" : ""}`}
+                  disabled={busy}
+                  onClick={() => {
+                    const nextSearch = { ...(settings.search ?? emptySearch), score_threshold: preset.threshold };
+                    setBusy(true);
+                    setNotice(null);
+                    setError(null);
+                    void api
+                      .putSettings({ search: nextSearch })
+                      .then((next) => {
+                        setSettings(next);
+                        setNotice(t("Search strictness saved.", "搜索严格度已保存。"));
+                      })
+                      .catch((err) => setError(err instanceof Error ? err.message : t("Save failed", "保存失败")))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  <span className="mode-icon"><MagnifyingGlass size={17} /></span>
+                  <strong>{t(preset.labelEn, preset.labelZh)}</strong>
+                  <span className="mode-hint">{t(preset.hintEn, preset.hintZh)}</span>
+                  <AnimatePresence>
+                    {active ? (
+                      <motion.span
+                        className="mode-check"
+                        initial={{ scale: 0, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        exit={{ scale: 0, opacity: 0 }}
+                        transition={softSpring}
+                      >
+                        <CheckCircle size={18} weight="fill" />
+                      </motion.span>
+                    ) : null}
+                  </AnimatePresence>
+                </button>
+              );
+            })}
           </div>
         </Panel>
       ) : null}
@@ -521,8 +576,14 @@ export default function SettingsPage() {
         delay={0.2}
       >
         {freshToken ? (
-          <Banner kind="info" title={t("Copy now", "请立刻复制")}>
-            <code className="token-once">{freshToken}</code>
+          <Banner kind="info" title={t("Copy now (shown once)", "请立刻复制（仅显示一次）")}>
+            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+              <code className="token-once">{freshToken}</code>
+              <button type="button" className="btn" onClick={() => copyPluginSnippet(freshToken)}>
+                <Copy size={14} />
+                <span>{t("Copy URL + Token", "一键复制连接配置")}</span>
+              </button>
+            </div>
           </Banner>
         ) : null}
         {apiTokens.length === 0 ? (
@@ -533,7 +594,10 @@ export default function SettingsPage() {
               <article className="source-row" key={item.id}>
                 <div className="grow">
                   <strong>{item.name}</strong>
-                  <p className="hint">{item.token_prefix}… · {item.created_at}</p>
+                  <p className="hint">
+                    {item.token_prefix}… · {item.created_at}
+                    {item.last_used_at ? ` · ${t("Last used", "最近使用")}: ${item.last_used_at}` : ""}
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -584,8 +648,8 @@ export default function SettingsPage() {
           icon={<Users size={17} />}
           title={t("Face Recognition & People Clustering", "人脸识别与人物聚类")}
           hint={t(
-            "Disabled by default (0 extra memory). Enable here or via PICA_FACE_ENABLED=true. Person names automatically sync to asset tags.",
-            "默认关闭（0 额外内存）。开启后自动检测人脸并按相似度聚类，人物起名后会自动写入资产标签。",
+            "Enabled by default. Automatically detects faces and clusters people in background jobs; person names sync to asset tags.",
+            "默认开启。导入后自动在后台低优先级队列检测人脸并聚类，人物起名后自动同步至资产标签。",
           )}
           delay={0.22}
         >
@@ -620,7 +684,7 @@ export default function SettingsPage() {
                   })
                 }
               />
-              <span>{t("Enable Face Recognition (off by default)", "开启人脸识别（默认关闭）")}</span>
+              <span>{t("Enable Face Recognition (on by default)", "开启人脸识别（默认开启）")}</span>
             </label>
 
             <label className="check-row">
@@ -635,27 +699,6 @@ export default function SettingsPage() {
                 }
               />
               <span>{t("Sync person names to asset tags", "人物命名自动同步至资产标签")}</span>
-            </label>
-
-            <label className="field">
-              <span>{t("Clustering threshold (0.20–0.85)", "人脸聚类阈值 (0.20–0.85)")}</span>
-              <input
-                className="input"
-                type="number"
-                step={0.01}
-                min={0.2}
-                max={0.85}
-                value={settings.face?.cluster_threshold ?? 0.40}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    face: {
-                      ...(settings.face ?? emptyFace),
-                      cluster_threshold: Number(e.target.value) || 0.40,
-                    },
-                  })
-                }
-              />
             </label>
           </div>
 
@@ -734,7 +777,7 @@ export default function SettingsPage() {
 
       <button type="button" className="advanced-toggle" onClick={() => setShowAdvanced((value) => !value)}>
         <SlidersHorizontal size={16} />
-        <span>{showAdvanced ? t("Hide Advanced Settings", "收起高级设置") : t("Show Advanced: Models, Vector DB, Filters & Fusion", "显示高级：模型、检索库、重建与阈值")}</span>
+        <span>{showAdvanced ? t("Hide Advanced Settings", "收起高级设置") : t("Show Advanced: Diagnostics, Custom Sampling & Fine Thresholds", "显示高级设置：组件状态、自定义抽帧与精细阈值")}</span>
         <motion.span animate={{ rotate: showAdvanced ? 180 : 0 }} transition={softSpring}>
           <CaretDown size={14} />
         </motion.span>
@@ -781,9 +824,35 @@ export default function SettingsPage() {
 
             {draft && settings ? (
               <div className="panel flat">
-                <h3>{t("Frame Filter & Preview Thresholds", "过滤与预览阈值（未拍板）")}</h3>
-                <p className="hint">{settings.provisional_note}</p>
+                <h3>{t("Custom Video Sampling & Frame Filter Thresholds", "自定义抽帧模式与帧过滤阈值")}</h3>
+                <p className="hint">{t("Fine-tune sampling modes, black/blur/duplicate frame filtering, and preview quality.", "精细调整抽帧方式、黑帧/模糊/重复帧过滤阈值与预览图尺寸质量。")}</p>
+                <div className="mode-grid" style={{ marginBottom: 12 }}>
+                  {modeDefs.map((mode) => {
+                    const active = draft.mode === mode.value;
+                    return (
+                      <button
+                        key={mode.value}
+                        type="button"
+                        className={`mode-card${active ? " active" : ""}`}
+                        onClick={() => field("mode", mode.value)}
+                      >
+                        <span className="mode-icon">{mode.icon}</span>
+                        <strong>{t(mode.labelEn, mode.labelZh)}</strong>
+                        <span className="mode-hint">{t(mode.hintEn, mode.hintZh)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
                 <div className="settings-grid">
+                  {draft.mode === "interval_seconds" ? (
+                    <label className="field"><span>{t("Interval (seconds)", "间隔（秒）")}</span><input className="input" type="number" min={0.1} step={0.1} value={draft.interval_seconds} onChange={(event) => field("interval_seconds", Number(event.target.value))} /></label>
+                  ) : null}
+                  {draft.mode === "uniform_total" ? (
+                    <label className="field"><span>{t("Total frames", "总共抽几帧")}</span><input className="input" type="number" min={1} step={1} value={draft.uniform_total} onChange={(event) => field("uniform_total", Number(event.target.value))} /></label>
+                  ) : null}
+                  {draft.mode === "frames_per_minute" ? (
+                    <label className="field"><span>{t("Frames per minute", "每分钟帧数")}</span><input className="input" type="number" min={0.1} step={0.1} value={draft.frames_per_minute} onChange={(event) => field("frames_per_minute", Number(event.target.value))} /></label>
+                  ) : null}
                   <label className="field"><span>{t("Black frame max mean", "全黑判定")}</span><input className="input" type="number" value={draft.black_max_mean} onChange={(event) => field("black_max_mean", Number(event.target.value))} /></label>
                   <label className="field"><span>{t("White frame min mean", "全白判定")}</span><input className="input" type="number" value={draft.white_min_mean} onChange={(event) => field("white_min_mean", Number(event.target.value))} /></label>
                   <label className="field"><span>{t("Blur max Laplacian var", "严重模糊")}</span><input className="input" type="number" value={draft.blur_max_laplacian_var} onChange={(event) => field("blur_max_laplacian_var", Number(event.target.value))} /></label>
@@ -792,15 +861,15 @@ export default function SettingsPage() {
                   <label className="field"><span>{t("Preview quality", "预览质量")}</span><input className="input" type="number" value={draft.preview_quality} onChange={(event) => field("preview_quality", Number(event.target.value))} /></label>
                 </div>
                 <div className="panel-actions">
-                  <button type="button" className="btn" disabled={busy} onClick={() => void saveSample()}>{t("Save All", "一并保存")}</button>
+                  <button type="button" className="btn" disabled={busy} onClick={() => void saveSample()}>{t("Save Sampling & Filters", "保存抽帧与过滤阈值")}</button>
                 </div>
               </div>
             ) : null}
 
             {settings ? (
               <div className="panel flat">
-                <h3>{t("Search Fusion & Thresholds", "检索融合 / 阈值（未拍板）")}</h3>
-                <p className="hint">{t("Visual-first by default. Top N applies separately to images and videos. Leave threshold empty to disable.", "默认画面优先。条数是图片一套、视频一套，互不占名额。RRF 留在这里可以试。相关阈值空着就是关。")}</p>
+                <h3>{t("Fine Search, Upload & Face Thresholds", "精细检索、上传上限与人脸聚类阈值")}</h3>
+                <p className="hint">{t("Visual semantic search returns unified image/video results. Leave score threshold empty to disable cutoff.", "画面语义搜索按相似度统一排序图片与视频；相关阈值留空即为关闭。")}</p>
                 <div className="settings-grid">
                   <label className="field"><span>{t("Top N", "返回条数")}</span>
                     <input
@@ -811,16 +880,6 @@ export default function SettingsPage() {
                       onChange={(event) => setSettings({ ...settings, search: { ...(settings.search ?? emptySearch), top_n: Number(event.target.value) } })}
                     />
                   </label>
-                  <label className="field"><span>{t("Fusion", "融合")}</span>
-                    <select
-                      className="input"
-                      value={settings.search?.fusion ?? "visual_first"}
-                      onChange={(event) => setSettings({ ...settings, search: { ...(settings.search ?? emptySearch), fusion: event.target.value as "visual_first" | "rrf" } })}
-                    >
-                      <option value="visual_first">{t("Visual first", "画面优先")}</option>
-                      <option value="rrf">{t("RRF (experimental)", "RRF（候选）")}</option>
-                    </select>
-                  </label>
                   <label className="field"><span>{t("Score threshold (empty = off)", "相关阈值（空为关闭）")}</span>
                     <input
                       className="input"
@@ -830,16 +889,73 @@ export default function SettingsPage() {
                       onChange={(event) => setSettings({ ...settings, search: { ...(settings.search ?? emptySearch), score_threshold: event.target.value === "" ? null : Number(event.target.value) } })}
                     />
                   </label>
+                  <label className="field"><span>{t("Max files per upload (1–500)", "单次最多上传文件数 (1–500)")}</span>
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      max={500}
+                      step={1}
+                      value={settings.upload?.max_upload_files ?? 20}
+                      onChange={(event) =>
+                        setSettings({
+                          ...settings,
+                          upload: { max_upload_files: Math.max(1, Math.min(500, Number(event.target.value) || 20)) },
+                        })
+                      }
+                    />
+                  </label>
+                  <label className="field"><span>{t("Face cluster threshold (0.20–0.85)", "人脸聚类阈值 (0.20–0.85)")}</span>
+                    <input
+                      className="input"
+                      type="number"
+                      step={0.01}
+                      min={0.2}
+                      max={0.85}
+                      value={settings.face?.cluster_threshold ?? 0.40}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          face: {
+                            ...(settings.face ?? emptyFace),
+                            cluster_threshold: Number(e.target.value) || 0.40,
+                          },
+                        })
+                      }
+                    />
+                  </label>
                 </div>
                 <div className="panel-actions">
-                  <button type="button" className="btn" disabled={busy} onClick={() => void api.putSettings({ search: settings.search }).then(setSettings)}>{t("Save Search Settings", "保存检索设置")}</button>
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => {
+                      setBusy(true);
+                      setError(null);
+                      void api
+                        .putSettings({
+                          search: settings.search,
+                          upload: { max_upload_files: settings.upload?.max_upload_files ?? 20 },
+                          face: settings.face ?? emptyFace,
+                        })
+                        .then((next) => {
+                          setSettings(next);
+                          setNotice(t("Advanced thresholds saved.", "高级参数已保存。"));
+                        })
+                        .catch((err) => setError(err instanceof Error ? err.message : t("Save failed", "保存失败")))
+                        .finally(() => setBusy(false));
+                    }}
+                  >
+                    {t("Save Advanced Thresholds", "保存高级参数")}
+                  </button>
                 </div>
               </div>
             ) : null}
 
             {settings ? (
               <div className="panel flat">
-                <h3>{t("Source Refresh", "来源刷新（未拍板）")}</h3>
+                <h3>{t("Source Refresh", "来源定时巡检")}</h3>
                 <label className="check-row" style={{ marginBottom: 12 }}>
                   <input
                     type="checkbox"

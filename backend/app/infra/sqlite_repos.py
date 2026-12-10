@@ -68,6 +68,7 @@ def _asset_from_row(row: sqlite3.Row) -> Asset:
         external_ref=_parse_json_obj(_row_val(row, "external_ref")),
         description=_row_val(row, "description", "") or "",
         cover_key=_row_val(row, "cover_key"),
+        plugin_id=_row_val(row, "plugin_id"),
     )
 
 
@@ -246,10 +247,10 @@ class SqliteMetadataRepository:
                     id, source_id, object_key, kind, vectorize, status,
                     lifecycle, index_state, version, ready_version, size, etag, last_modified,
                     excluded, source_deleted, vector_purge_status, vector_purge_message,
-                    origin, display_name, external_ref, description, cover_key,
+                    origin, display_name, external_ref, description, cover_key, plugin_id,
                     created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(source_id, object_key) DO UPDATE SET
                     kind=excluded.kind,
                     vectorize=excluded.vectorize,
@@ -262,6 +263,7 @@ class SqliteMetadataRepository:
                     external_ref=COALESCE(excluded.external_ref, assets.external_ref),
                     description=CASE WHEN excluded.description != '' THEN excluded.description ELSE assets.description END,
                     cover_key=COALESCE(excluded.cover_key, assets.cover_key),
+                    plugin_id=COALESCE(excluded.plugin_id, assets.plugin_id),
                     updated_at=excluded.updated_at
                 """,
                 (
@@ -287,6 +289,7 @@ class SqliteMetadataRepository:
                     _dump_json_obj(asset.external_ref),
                     asset.description or "",
                     asset.cover_key,
+                    asset.plugin_id,
                     ts,
                     ts,
                 ),
@@ -628,7 +631,7 @@ class SqliteMetadataRepository:
 
     def search_lexical(self, query: str, source_id: str | None = None) -> list[dict[str, Any]]:
         like = self._like_contains(query.strip())
-        params: list[Any] = [like, like, like, like]
+        params: list[Any] = [like, like, like, like, like, like]
         source_sql = ""
         if source_id:
             source_sql = "AND a.source_id = ?"
@@ -648,17 +651,53 @@ class SqliteMetadataRepository:
                     SELECT 1 FROM asset_tags x
                     WHERE x.asset_id = a.id AND x.tag LIKE ? ESCAPE char(92)
                 )
+                OR EXISTS (
+                    SELECT 1 FROM faces f
+                    JOIN people p ON p.id = f.person_id
+                    WHERE f.asset_id = a.id
+                      AND COALESCE(p.hidden, 0) = 0
+                      AND IFNULL(p.name, '') LIKE ? ESCAPE char(92)
+                )
+                OR EXISTS (
+                    SELECT 1 FROM asset_people ap
+                    JOIN people p ON p.id = ap.person_id
+                    WHERE ap.asset_id = a.id
+                      AND COALESCE(p.hidden, 0) = 0
+                      AND IFNULL(p.name, '') LIKE ? ESCAPE char(92)
+                )
               )
             {source_sql}
             GROUP BY a.id
             """,
             params,
         ).fetchall()
+        asset_ids = [row["id"] for row in rows]
+        people_by_asset: dict[str, list[str]] = {}
+        if asset_ids:
+            placeholders = ",".join("?" for _ in asset_ids)
+            person_rows = self._conn.execute(
+                f"""
+                SELECT DISTINCT links.asset_id, p.name
+                FROM (
+                    SELECT asset_id, person_id FROM faces WHERE asset_id IN ({placeholders})
+                    UNION
+                    SELECT asset_id, person_id FROM asset_people WHERE asset_id IN ({placeholders})
+                ) links
+                JOIN people p ON p.id = links.person_id
+                WHERE COALESCE(p.hidden, 0) = 0
+                  AND IFNULL(p.name, '') <> ''
+                ORDER BY p.name
+                """,
+                (*asset_ids, *asset_ids),
+            ).fetchall()
+            for prow in person_rows:
+                people_by_asset.setdefault(prow["asset_id"], []).append(prow["name"])
         needle = query.strip().lower()
         items: list[dict[str, Any]] = []
         for row in rows:
             asset = _asset_from_row(row)
             tags = [part for part in (row["tag_blob"] or "").split("\x1f") if part]
+            people = people_by_asset.get(asset.id, [])
             matched: list[str] = []
             key = (asset.object_key or "").lower()
             name = (asset.display_name or display_name_from_key(asset.object_key)).lower()
@@ -669,7 +708,9 @@ class SqliteMetadataRepository:
                 matched.append("tag")
             if needle in desc:
                 matched.append("description")
-            items.append({"asset": asset, "tags": tags, "matched_on": matched})
+            if any(needle in person_name.lower() for person_name in people):
+                matched.append("person")
+            items.append({"asset": asset, "tags": tags, "people": people, "matched_on": matched})
         items.sort(
             key=lambda item: (
                 0 if len(item["matched_on"]) >= 2 else 1 if "filename" in item["matched_on"] else 2,
@@ -1441,6 +1482,36 @@ class SqliteMetadataRepository:
         ).fetchall()
         return [dict(row) for row in rows]
 
+    def touch_api_token(self, token_id: str) -> None:
+        self._conn.execute("UPDATE api_tokens SET last_used_at = ? WHERE id = ?", (iso(), token_id))
+        self._conn.commit()
+
+    def find_assets_by_ref_ids(self, ref_ids: list[str]) -> dict[str, Asset]:
+        cleaned = [str(r or "").strip() for r in ref_ids if str(r or "").strip()]
+        if not cleaned:
+            return {}
+        target_set = set(cleaned)
+        plugin_keys = [f"plugin/{r}" for r in target_set]
+        placeholders = ",".join("?" for _ in plugin_keys)
+        rows = self._conn.execute(
+            f"""
+            SELECT * FROM assets
+            WHERE COALESCE(excluded, 0) = 0
+              AND (object_key IN ({placeholders}) OR external_ref IS NOT NULL)
+            """,
+            tuple(plugin_keys),
+        ).fetchall()
+        found: dict[str, Asset] = {}
+        for row in rows:
+            asset = _asset_from_row(row)
+            ref = asset.external_ref if isinstance(asset.external_ref, dict) else {}
+            rid = str(ref.get("ref_id") or "").strip()
+            if not rid and (asset.object_key or "").startswith("plugin/"):
+                rid = asset.object_key[len("plugin/") :]
+            if rid in target_set and rid not in found:
+                found[rid] = asset
+        return found
+
     def revoke_api_token(self, token_id: str) -> dict[str, Any]:
         row = self.get_api_token(token_id)
         if row is None:
@@ -1556,6 +1627,7 @@ class SqliteMetadataRepository:
         person_id: str | None = None,
         name: str | None = None,
         cover_face_id: str | None = None,
+        avatar_key: str | None = None,
         centroid_blob: bytes | None = None,
         face_count: int = 0,
         hidden: bool = False,
@@ -1566,13 +1638,14 @@ class SqliteMetadataRepository:
         self._conn.execute(
             """
             INSERT INTO people(
-                id, name, cover_face_id, centroid_blob, face_count, hidden, locked, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                id, name, cover_face_id, avatar_key, centroid_blob, face_count, hidden, locked, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 pid,
                 name,
                 cover_face_id,
+                avatar_key,
                 centroid_blob,
                 int(face_count),
                 1 if hidden else 0,
@@ -1590,6 +1663,30 @@ class SqliteMetadataRepository:
         row = self._conn.execute("SELECT * FROM people WHERE id = ?", (person_id,)).fetchone()
         return self._person_from_row(row) if row else None
 
+    def find_person_by_name(self, name: str) -> dict[str, Any] | None:
+        cleaned = (name or "").strip()
+        if not cleaned:
+            return None
+        row = self._conn.execute(
+            "SELECT * FROM people WHERE TRIM(IFNULL(name, '')) = ? ORDER BY created_at ASC LIMIT 1",
+            (cleaned,),
+        ).fetchone()
+        return self._person_from_row(row) if row else None
+
+    def link_asset_person(self, asset_id: str, person_id: str, source: str = "plugin") -> None:
+        self._conn.execute(
+            """
+            INSERT OR IGNORE INTO asset_people(asset_id, person_id, source, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (asset_id, person_id, source, iso()),
+        )
+        self._conn.commit()
+
+    def unlink_asset_people(self, asset_id: str) -> None:
+        self._conn.execute("DELETE FROM asset_people WHERE asset_id = ?", (asset_id,))
+        self._conn.commit()
+
     def list_people(
         self,
         *,
@@ -1598,7 +1695,10 @@ class SqliteMetadataRepository:
         limit: int = 100,
         offset: int = 0,
     ) -> list[dict[str, Any]]:
-        clauses = ["face_count > 0"]
+        clauses = [
+            "(face_count > 0 OR TRIM(IFNULL(name, '')) != '' OR IFNULL(avatar_key, '') != '' "
+            "OR EXISTS (SELECT 1 FROM asset_people ap WHERE ap.person_id = people.id))"
+        ]
         params: list[Any] = []
         if not include_hidden:
             clauses.append("hidden = 0")
@@ -1618,7 +1718,10 @@ class SqliteMetadataRepository:
         return [self._person_from_row(r) for r in rows]
 
     def count_people(self, *, include_hidden: bool = False, q: str | None = None) -> int:
-        clauses = ["face_count > 0"]
+        clauses = [
+            "(face_count > 0 OR TRIM(IFNULL(name, '')) != '' OR IFNULL(avatar_key, '') != '' "
+            "OR EXISTS (SELECT 1 FROM asset_people ap WHERE ap.person_id = people.id))"
+        ]
         params: list[Any] = []
         if not include_hidden:
             clauses.append("hidden = 0")
@@ -1633,7 +1736,7 @@ class SqliteMetadataRepository:
         if self.get_person(person_id) is None:
             return None
         updates: dict[str, Any] = {}
-        for col in ("name", "cover_face_id", "centroid_blob", "face_count"):
+        for col in ("name", "cover_face_id", "avatar_key", "centroid_blob", "face_count"):
             if col in fields:
                 updates[col] = fields[col]
         if "hidden" in fields:
@@ -1650,6 +1753,7 @@ class SqliteMetadataRepository:
 
     def delete_person(self, person_id: str) -> None:
         self._conn.execute("UPDATE faces SET person_id = NULL WHERE person_id = ?", (person_id,))
+        self._conn.execute("DELETE FROM asset_people WHERE person_id = ?", (person_id,))
         self._conn.execute("DELETE FROM people WHERE id = ?", (person_id,))
         self._conn.commit()
 
@@ -1659,9 +1763,16 @@ class SqliteMetadataRepository:
             return None
         faces = self.list_faces_by_person(person_id, exclude_excluded_assets=True)
         if not faces:
-            if not person.get("locked") and not (person.get("name") or "").strip():
+            has_cast = (
+                self._conn.execute("SELECT 1 FROM asset_people WHERE person_id = ? LIMIT 1", (person_id,)).fetchone()
+                is not None
+            )
+            if not person.get("locked") and not (person.get("name") or "").strip() and not person.get("avatar_key") and not has_cast:
                 self.delete_person(person_id)
                 return None
+            # 若通过插件上传了参考头像并提取了基准向量，保留 centroid_blob 供后续自动聚类
+            if person.get("avatar_key") and person.get("centroid_blob"):
+                return self.update_person(person_id, face_count=0, cover_face_id=None)
             return self.update_person(person_id, face_count=0, centroid_blob=None, cover_face_id=None)
         face_ids = {f["id"] for f in faces}
         cover_id = person.get("cover_face_id")
@@ -1680,41 +1791,48 @@ class SqliteMetadataRepository:
     def list_asset_ids_by_person(self, person_id: str) -> list[str]:
         rows = self._conn.execute(
             """
-            SELECT DISTINCT f.asset_id
-            FROM faces f
-            JOIN assets a ON a.id = f.asset_id
-            WHERE f.person_id = ? AND COALESCE(a.excluded, 0) = 0
+            SELECT DISTINCT a.id AS asset_id
+            FROM assets a
+            WHERE COALESCE(a.excluded, 0) = 0
+              AND (
+                EXISTS (SELECT 1 FROM faces f WHERE f.asset_id = a.id AND f.person_id = ?)
+                OR EXISTS (SELECT 1 FROM asset_people ap WHERE ap.asset_id = a.id AND ap.person_id = ?)
+              )
             ORDER BY a.updated_at DESC
             """,
-            (person_id,),
+            (person_id, person_id),
         ).fetchall()
         return [str(r["asset_id"]) for r in rows]
 
     def count_distinct_assets_by_person(self, person_id: str) -> int:
         row = self._conn.execute(
             """
-            SELECT COUNT(DISTINCT f.asset_id) AS cnt
-            FROM faces f
-            JOIN assets a ON a.id = f.asset_id
-            WHERE f.person_id = ? AND COALESCE(a.excluded, 0) = 0
+            SELECT COUNT(DISTINCT a.id) AS cnt
+            FROM assets a
+            WHERE COALESCE(a.excluded, 0) = 0
+              AND (
+                EXISTS (SELECT 1 FROM faces f WHERE f.asset_id = a.id AND f.person_id = ?)
+                OR EXISTS (SELECT 1 FROM asset_people ap WHERE ap.asset_id = a.id AND ap.person_id = ?)
+              )
             """,
-            (person_id,),
+            (person_id, person_id),
         ).fetchone()
         return int(row["cnt"]) if row else 0
 
     def list_people_for_asset(self, asset_id: str) -> list[dict[str, Any]]:
         rows = self._conn.execute(
             """
-            SELECT p.*, COUNT(f.id) AS matched_faces, MAX(f.det_score) AS max_det_score,
+            SELECT p.*,
+                   COALESCE((SELECT COUNT(f.id) FROM faces f WHERE f.asset_id = ? AND f.person_id = p.id), 0) AS matched_faces,
+                   COALESCE((SELECT MAX(f.det_score) FROM faces f WHERE f.asset_id = ? AND f.person_id = p.id), 0) AS max_det_score,
                    (SELECT f2.id FROM faces f2 WHERE f2.asset_id = ? AND f2.person_id = p.id ORDER BY f2.det_score DESC LIMIT 1) AS asset_face_id,
-                   (SELECT f2.time_seconds FROM faces f2 WHERE f2.asset_id = ? AND f2.person_id = p.id ORDER BY f2.det_score DESC LIMIT 1) AS best_time_seconds
-            FROM faces f
-            JOIN people p ON p.id = f.person_id
-            WHERE f.asset_id = ?
-            GROUP BY p.id
-            ORDER BY matched_faces DESC, max_det_score DESC
+                   COALESCE((SELECT f2.time_seconds FROM faces f2 WHERE f2.asset_id = ? AND f2.person_id = p.id ORDER BY f2.det_score DESC LIMIT 1), 0) AS best_time_seconds
+            FROM people p
+            WHERE EXISTS (SELECT 1 FROM faces f WHERE f.asset_id = ? AND f.person_id = p.id)
+               OR EXISTS (SELECT 1 FROM asset_people ap WHERE ap.asset_id = ? AND ap.person_id = p.id)
+            ORDER BY matched_faces DESC, max_det_score DESC, p.created_at ASC
             """,
-            (asset_id, asset_id, asset_id),
+            (asset_id, asset_id, asset_id, asset_id, asset_id, asset_id),
         ).fetchall()
         out = []
         for r in rows:
@@ -1727,16 +1845,53 @@ class SqliteMetadataRepository:
         if not target:
             return False
         sql = """
-            SELECT 1 FROM faces f
-            JOIN people p ON p.id = f.person_id
-            WHERE f.asset_id = ? AND TRIM(IFNULL(p.name, '')) = ?
+            SELECT 1 FROM people p
+            WHERE TRIM(IFNULL(p.name, '')) = ?
+              AND (
+                EXISTS (SELECT 1 FROM faces f WHERE f.asset_id = ? AND f.person_id = p.id)
+                OR EXISTS (SELECT 1 FROM asset_people ap WHERE ap.asset_id = ? AND ap.person_id = p.id)
+              )
         """
-        params: list[Any] = [asset_id, target]
+        params: list[Any] = [target, asset_id, asset_id]
         if exclude_person_id:
             sql += " AND p.id != ?"
             params.append(exclude_person_id)
         sql += " LIMIT 1"
         return self._conn.execute(sql, tuple(params)).fetchone() is not None
+
+    def resolve_person_ids_by_names(self, names: list[str]) -> list[str]:
+        cleaned = [str(n or "").strip() for n in names if str(n or "").strip()]
+        if not cleaned:
+            return []
+        placeholders = ",".join("?" for _ in cleaned)
+        rows = self._conn.execute(
+            f"""
+            SELECT id FROM people
+            WHERE hidden = 0 AND TRIM(IFNULL(name, '')) IN ({placeholders})
+            """,
+            tuple(cleaned),
+        ).fetchall()
+        return [str(r["id"]) for r in rows]
+
+    def list_asset_ids_by_people(self, person_ids: list[str]) -> set[str]:
+        cleaned = [str(pid or "").strip() for pid in person_ids if str(pid or "").strip()]
+        if not cleaned:
+            return set()
+        placeholders = ",".join("?" for _ in cleaned)
+        rows = self._conn.execute(
+            f"""
+            SELECT DISTINCT links.asset_id
+            FROM (
+                SELECT asset_id, person_id FROM faces WHERE person_id IN ({placeholders})
+                UNION
+                SELECT asset_id, person_id FROM asset_people WHERE person_id IN ({placeholders})
+            ) links
+            JOIN people p ON p.id = links.person_id
+            WHERE COALESCE(p.hidden, 0) = 0
+            """,
+            tuple(cleaned + cleaned),
+        ).fetchall()
+        return {str(r["asset_id"]) for r in rows}
 
 
 EMBED_LANE_STAGES = (

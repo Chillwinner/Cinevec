@@ -483,6 +483,7 @@ class LifecycleService:
             "display_name": getattr(asset, "display_name", None) or asset.object_key,
             "description": getattr(asset, "description", "") or "",
             "cover_key": getattr(asset, "cover_key", None),
+            "plugin_id": getattr(asset, "plugin_id", None),
             "external_ref": getattr(asset, "external_ref", None),
             "source_url": (
                 (getattr(asset, "external_ref", None) or {}).get("source_url")
