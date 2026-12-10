@@ -198,12 +198,19 @@ export const api = {
   deleteJob: (id: string) => request<{ ok: boolean }>(`/api/jobs/${id}`, { method: "DELETE" }),
   search: (query: string, extra?: Record<string, unknown>) =>
     request<SearchResponse>("/api/search", { method: "POST", body: JSON.stringify({ query, has_image: false, ...(extra ?? {}) }) }),
-  searchImage: async (image: File, extra?: { query?: string; top_n?: number; score_threshold?: number | null }) => {
+  searchImage: async (
+    image: File,
+    extra?: { query?: string; top_n?: number; score_threshold?: number | null; person_ids?: string[]; kind?: string | null },
+  ) => {
     const body = new FormData();
     body.append("image", image, image.name || "query.jpg");
     if (extra?.query) body.append("query", extra.query);
     if (extra?.top_n != null) body.append("top_n", String(extra.top_n));
     if (extra?.score_threshold != null) body.append("score_threshold", String(extra.score_threshold));
+    if (extra?.kind) body.append("kind", extra.kind);
+    for (const pid of extra?.person_ids ?? []) {
+      body.append("person_ids", pid);
+    }
     return postFormData<SearchResponse>("/api/search/image", body);
   },
   searchFace: async (image: File, extra?: { face_index?: number | null; top_n?: number; score_threshold?: number | null }) => {
@@ -293,7 +300,7 @@ export const api = {
   setupAuth: (body: Record<string, unknown>) =>
     request<{ ok: boolean; auth: AuthPublicStatus }>("/api/auth/setup", { method: "POST", body: JSON.stringify(body) }),
   apiTokens: () =>
-    request<{ items: { id: string; name: string; token_prefix: string; created_at: string; revoked_at: string | null }[] }>(
+    request<{ items: { id: string; name: string; token_prefix: string; created_at: string; last_used_at?: string | null; revoked_at: string | null }[] }>(
       "/api/settings/api-tokens",
     ),
   createApiToken: (name?: string) =>

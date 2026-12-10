@@ -33,11 +33,12 @@ import CinemaCarousel, { type CinemaCarouselHandle, type CinemaSlideItem } from 
 import ScreeningRoom, { type ScreeningTarget } from "../cinema/ScreeningRoom";
 import AddFlow from "../components/AddFlow";
 import { AnimatedNumber, Banner, Empty, Segmented } from "../components/ui";
+import { formatScrubTime, useVideoScrub } from "../components/useVideoScrub";
 import { EASE, spring } from "../motion";
-import type { Asset, DetectedFaceChoice, LexicalHit, SearchHit, SearchResponse, SystemStatus } from "../types";
+import type { Asset, DetectedFaceChoice, LexicalHit, PersonSummary, SearchHit, SearchResponse, SystemStatus } from "../types";
 
 type Mode = "semantic" | "face" | "lexical";
-type HitFilter = "all" | "image" | "video" | "subtitle";
+type HitFilter = "all" | "image" | "video";
 type ViewMode = "cinema" | "grid";
 
 function getSourceLabel(lang: Lang, key: string) {
@@ -132,11 +133,29 @@ function RotatingPlaceholder({ examples }: { examples: string[] }) {
   );
 }
 
+const VIEW_MODE_STORAGE_KEY = "cinevec_view_mode";
+
 export default function SearchPage() {
   const { lang, t } = useI18n();
   const carouselRef = useRef<CinemaCarouselHandle | null>(null);
 
-  const [viewMode, setViewMode] = useState<ViewMode>("cinema");
+  const [viewMode, setViewModeState] = useState<ViewMode>(() => {
+    try {
+      const saved = window.localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+      if (saved === "grid" || saved === "cinema") return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return "cinema";
+  });
+  const setViewMode = useCallback((next: ViewMode) => {
+    setViewModeState(next);
+    try {
+      window.localStorage.setItem(VIEW_MODE_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [mode, setMode] = useState<Mode>("semantic");
   const [query, setQuery] = useState("");
   const [topN, setTopN] = useState(20);
@@ -155,6 +174,10 @@ export default function SearchPage() {
   const [detectedFaces, setDetectedFaces] = useState<DetectedFaceChoice[]>([]);
   const [selectedFaceIndex, setSelectedFaceIndex] = useState<number | null>(null);
   const [faceMessage, setFaceMessage] = useState<string | null>(null);
+  const [peopleList, setPeopleList] = useState<PersonSummary[]>([]);
+  const [selectedPersonIds, setSelectedPersonIds] = useState<string[]>([]);
+  const [personPickerOpen, setPersonPickerOpen] = useState(false);
+  const [personFilterQuery, setPersonFilterQuery] = useState("");
 
   const [libraryTotal, setLibraryTotal] = useState<number | null>(null);
   const [indexedTotal, setIndexedTotal] = useState<number | null>(null);
@@ -177,6 +200,10 @@ export default function SearchPage() {
         if (s.search?.top_n) setTopN(s.search.top_n);
       })
       .catch(() => undefined);
+    void api
+      .people({ limit: 100 })
+      .then((data) => setPeopleList(data.items || []))
+      .catch(() => setPeopleList([]));
     void api.assets({ limit: 1 }).then((data) => setLibraryTotal(data.total)).catch(() => setLibraryTotal(null));
     void api.assets({ limit: 1, indexed: true }).then((data) => setIndexedTotal(data.total)).catch(() => setIndexedTotal(null));
     void api.assets({ limit: 1, pending: true }).then((data) => setPendingTotal(data.total)).catch(() => setPendingTotal(0));
@@ -193,6 +220,29 @@ export default function SearchPage() {
   useEffect(() => {
     loadBootstrap();
   }, [loadBootstrap]);
+
+  // 全局 Ctrl+V 粘贴图片直接搜画面或切人脸搜
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const items = event.clipboardData?.items;
+      if (!items) return;
+      for (const item of Array.from(items)) {
+        if (item.type.startsWith("image/")) {
+          const blob = item.getAsFile();
+          if (!blob) continue;
+          event.preventDefault();
+          const ext = blob.type.split("/")[1] || "png";
+          const file = new File([blob], `clipboard-${Date.now()}.${ext}`, { type: blob.type });
+          setPickedImage(file);
+          setMode((cur) => (cur === "lexical" ? "semantic" : cur));
+          setError(null);
+          break;
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, []);
 
   const milvusReady = ["ok", "configured"].includes(status?.milvus.status || "");
   const modelReady =
@@ -228,6 +278,25 @@ export default function SearchPage() {
     setPickedImage(event.target.files?.[0] ?? null);
   }
 
+  const selectedPeople = useMemo(() => {
+    const idSet = new Set(selectedPersonIds);
+    return peopleList.filter((p) => idSet.has(p.id));
+  }, [peopleList, selectedPersonIds]);
+
+  function togglePersonSelection(pid: string) {
+    setSelectedPersonIds((prev) =>
+      prev.includes(pid) ? prev.filter((id) => id !== pid) : [...prev, pid],
+    );
+  }
+
+  const filteredPeople = useMemo(() => {
+    const q = personFilterQuery.trim().toLowerCase();
+    if (!q) return peopleList;
+    return peopleList.filter(
+      (p) => (p.name || "").toLowerCase().includes(q) || p.display_name.toLowerCase().includes(q),
+    );
+  }, [peopleList, personFilterQuery]);
+
   const extra = {
     top_n: topN,
     score_threshold: (() => {
@@ -235,6 +304,7 @@ export default function SearchPage() {
       if (threshold.trim() === "" || Number.isNaN(n) || n <= 0) return null;
       return n;
     })(),
+    ...(selectedPersonIds.length > 0 ? { person_ids: selectedPersonIds } : {}),
   };
 
   async function onSubmit(event: FormEvent) {
@@ -242,6 +312,7 @@ export default function SearchPage() {
     if (!canSubmit) return;
     setBusy(true);
     setTuneOpen(false);
+    setPersonPickerOpen(false);
     resetResults();
     try {
       if (mode === "semantic") {
@@ -322,10 +393,7 @@ export default function SearchPage() {
   const visibleHits = useMemo(() => {
     const items = result?.items || [];
     if (hitFilter === "all") return items;
-    if (hitFilter === "image" || hitFilter === "video") return items.filter((item) => item.kind === hitFilter);
-    return items.filter(
-      (item) => item.hit_source === "subtitle" || item.hit_method === "subtitle_only" || Boolean(item.subtitle_excerpt),
-    );
+    return items.filter((item) => item.kind === hitFilter);
   }, [result, hitFilter]);
 
   // 将当前视图数据（语义检索结果 / 词法匹配 / 馆藏展映）统一映射为 3D 轮播与放映室靶点
@@ -504,7 +572,6 @@ export default function SearchPage() {
                   { value: "all", label: t("All", "全部") },
                   { value: "image", label: t("Images", "图片") },
                   { value: "video", label: t("Videos", "视频") },
-                  { value: "subtitle", label: t("Subtitles", "有字幕") },
                 ]}
               />
             </div>
@@ -723,6 +790,95 @@ export default function SearchPage() {
         ) : null}
 
         <AnimatePresence>
+          {personPickerOpen && mode === "semantic" ? (
+            <motion.div
+              className="person-picker-popover"
+              initial={{ opacity: 0, y: 10, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.97 }}
+              transition={{ duration: 0.18, ease: EASE }}
+            >
+              <div className="person-picker-head">
+                <label className="person-picker-search">
+                  <MagnifyingGlass size={14} />
+                  <input
+                    autoFocus
+                    value={personFilterQuery}
+                    onChange={(e) => setPersonFilterQuery(e.target.value)}
+                    placeholder={t("Search person by name...", "输入人物名字模糊查找...")}
+                  />
+                  {personFilterQuery ? (
+                    <button
+                      type="button"
+                      className="dock-icon-btn"
+                      onClick={() => setPersonFilterQuery("")}
+                      aria-label={t("Clear filter", "清空筛选")}
+                    >
+                      <X size={13} />
+                    </button>
+                  ) : null}
+                </label>
+                {selectedPersonIds.length > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      style={{ height: 34, padding: "0 10px", fontSize: 12 }}
+                      onClick={() => setSelectedPersonIds([])}
+                    >
+                      {t(`Clear (${selectedPersonIds.length})`, `清空 (${selectedPersonIds.length})`)}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn primary"
+                      style={{ height: 34, padding: "0 12px", fontSize: 12 }}
+                      onClick={() => setPersonPickerOpen(false)}
+                    >
+                      {t("Done", "完成")}
+                    </button>
+                  </>
+                ) : null}
+              </div>
+              <div className="person-picker-list">
+                {filteredPeople.length === 0 ? (
+                  <span className="dock-tune-hint" style={{ gridColumn: "1 / -1", padding: "6px 2px" }}>
+                    {peopleList.length === 0
+                      ? t("No clustered people yet. Import photos or videos with faces first.", "暂无已聚类人物，导入含人脸的图片或视频后即可在此按头像选择。")
+                      : t("No matching people found.", "没有匹配的人物。")}
+                  </span>
+                ) : (
+                  filteredPeople.map((p) => {
+                    const isSelected = selectedPersonIds.includes(p.id);
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className={`person-picker-item${isSelected ? " active" : ""}`}
+                        onClick={() => togglePersonSelection(p.id)}
+                      >
+                        {p.avatar_url ? (
+                          <img className="person-picker-avatar" src={authorizedMediaUrl(p.avatar_url)} alt={p.display_name} />
+                        ) : (
+                          <span className="person-picker-avatar">
+                            <User size={16} />
+                          </span>
+                        )}
+                        <span className="person-picker-meta">
+                          <span className="person-picker-name">{p.display_name}</span>
+                          <span className="person-picker-count">
+                            {p.asset_count} {t("items", "条素材")}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+
+        <AnimatePresence>
           {tuneOpen && mode !== "lexical" ? (
             <motion.div
               className="director-tune-popover"
@@ -759,6 +915,36 @@ export default function SearchPage() {
             </motion.div>
           ) : null}
         </AnimatePresence>
+
+        {mode === "semantic" && selectedPeople.length > 0 && !personPickerOpen ? (
+          <div className="selected-people-bar" role="region" aria-label={t("Selected people", "已选人物")}>
+            {selectedPeople.map((p) => (
+              <span key={p.id} className="person-filter-chip">
+                {p.avatar_url ? (
+                  <img src={authorizedMediaUrl(p.avatar_url)} alt="" />
+                ) : (
+                  <User size={13} />
+                )}
+                <span>{p.display_name}</span>
+                <button
+                  type="button"
+                  onClick={() => togglePersonSelection(p.id)}
+                  aria-label={t("Remove person filter", "移除人物过滤")}
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+            <button
+              type="button"
+              className="person-filter-chip"
+              onClick={() => setSelectedPersonIds([])}
+              style={{ cursor: "pointer", opacity: 0.78 }}
+            >
+              <span>{t("Clear all", "清空")}</span>
+            </button>
+          </div>
+        ) : null}
 
         <form className="director-dock" onSubmit={onSubmit} onPointerMove={spotlight}>
           <div className="dock-mode-tabs" data-tour="search-modes" role="tablist" aria-label={t("Search mode", "检索模式")}>
@@ -843,10 +1029,18 @@ export default function SearchPage() {
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder={imageFile ? t("Optional: add text to refine...", "可选：补充文字描述...") : undefined}
+                  placeholder={
+                    imageFile
+                      ? t("Optional: add text to refine...", "可选：补充文字描述...")
+                      : selectedPeople.length === 1
+                        ? t(`What is ${selectedPeople[0].display_name} doing?`, `输入「${selectedPeople[0].display_name}」在做什么...`)
+                        : selectedPeople.length > 1
+                          ? t(`Searching across ${selectedPeople.length} selected people...`, `已选 ${selectedPeople.length} 个人物（并集），输入画面描述...`)
+                          : undefined
+                  }
                   aria-label={t("Visual scene description", "画面语义描述")}
                 />
-                {!query && !imageFile ? (
+                {!query && !imageFile && selectedPeople.length === 0 ? (
                   <RotatingPlaceholder examples={SEARCH_EXAMPLES[lang].text} />
                 ) : null}
               </div>
@@ -906,6 +1100,24 @@ export default function SearchPage() {
           )}
 
           <div className="dock-actions">
+            {mode === "semantic" ? (
+              <button
+                type="button"
+                className={`dock-icon-btn${selectedPersonIds.length > 0 || personPickerOpen ? " active" : ""}`}
+                onClick={() => {
+                  setTuneOpen(false);
+                  const next = !personPickerOpen;
+                  setPersonPickerOpen(next);
+                  if (next) {
+                    void api.people({ limit: 100 }).then((data) => setPeopleList(data.items || [])).catch(() => undefined);
+                  }
+                }}
+                title={t("Filter by people (multi-select union)", "多选人物过滤（并集）")}
+                aria-label={t("Filter by people", "多选人物过滤")}
+              >
+                <User size={16} />
+              </button>
+            ) : null}
             {mode !== "lexical" ? (
               <button
                 type="button"
@@ -991,6 +1203,7 @@ function LexicalHitCard({
   const [coverFailed, setCoverFailed] = useState(false);
   const cover = item.cover_locator || `/api/previews/${item.id}/frames/0`;
   const tags = item.tags ?? [];
+  const scrub = useVideoScrub(item.id, item.kind === "video");
 
   return (
     <motion.article
@@ -1009,6 +1222,9 @@ function LexicalHitCard({
         type="button"
         className="hit-media"
         onClick={() => onOpen(assetToTarget(item))}
+        onMouseEnter={scrub.onMouseEnter}
+        onMouseMove={scrub.onMouseMove}
+        onMouseLeave={scrub.onMouseLeave}
       >
         {coverFailed ? (
           <span className="hit-fallback">
@@ -1016,8 +1232,16 @@ function LexicalHitCard({
             {item.cover_status === "pending" ? t("Processing", "还在处理") : t("No preview", "无预览")}
           </span>
         ) : (
-          <img src={authorizedMediaUrl(cover)} alt="" loading="lazy" onError={() => setCoverFailed(true)} />
+          <img src={scrub.activeSrc || authorizedMediaUrl(cover)} alt="" loading="lazy" onError={() => setCoverFailed(true)} />
         )}
+        {scrub.scrubbing && scrub.activeTime !== null ? (
+          <>
+            <span className="scrub-time-pill">{formatScrubTime(scrub.activeTime)}</span>
+            <span className="scrub-progress">
+              <span className="scrub-progress-fill" style={{ width: `${scrub.progressPct}%` }} />
+            </span>
+          </>
+        ) : null}
         <span className="hit-kind">
           {item.kind === "video" ? <FilmStrip size={13} /> : <ImageSquare size={13} />}
           {item.kind === "video" ? t("Video", "视频") : t("Image", "图片")}
@@ -1067,6 +1291,7 @@ function SearchHitCard({
   const method = getSourceLabel(lang, item.hit_method || item.hit_source);
   const cover = item.previews[0]?.locator;
   const fill = scoreFill(item.score);
+  const scrub = useVideoScrub(item.asset_id, item.kind === "video");
 
   return (
     <motion.article
@@ -1085,15 +1310,26 @@ function SearchHitCard({
         type="button"
         className="hit-media"
         onClick={() => onOpen(hitToTarget(item))}
+        onMouseEnter={scrub.onMouseEnter}
+        onMouseMove={scrub.onMouseMove}
+        onMouseLeave={scrub.onMouseLeave}
       >
         {cover ? (
-          <img src={authorizedMediaUrl(cover)} alt="" loading="lazy" />
+          <img src={scrub.activeSrc || authorizedMediaUrl(cover)} alt="" loading="lazy" />
         ) : (
           <span className="hit-fallback">
             <ImageSquare size={22} />
             {t("No preview", "无预览")}
           </span>
         )}
+        {scrub.scrubbing && scrub.activeTime !== null ? (
+          <>
+            <span className="scrub-time-pill">{formatScrubTime(scrub.activeTime)}</span>
+            <span className="scrub-progress">
+              <span className="scrub-progress-fill" style={{ width: `${scrub.progressPct}%` }} />
+            </span>
+          </>
+        ) : null}
         <span className="hit-kind">
           {item.kind === "video" ? <FilmStrip size={13} /> : <ImageSquare size={13} />}
           {item.kind === "video" ? t("Video", "视频") : t("Image", "图片")}

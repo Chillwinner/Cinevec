@@ -1,18 +1,18 @@
 # =============================================================================
-# CineVec 模块化一键部署编排文件（Docker Compose）
-# 五大解耦积木：minio + minio-init + encoder (EmbeddingGemma 2) + backend + web
+# CineVec 模块化一键部署编排文件（Docker Compose · 0 必填参数开箱即用）
+# 默认内置积木：SQLite + Milvus Lite + MinIO + EmbeddingGemma 2 + 3D 前端
 #
-# 如何按需自定义拼装：
-#   - 自备外置/宿主机模型（如 Mac Apple Silicon 原生跑 MPS 或远端 GPU 服务）：
-#     1) 在 .env 中改 PICA_CLIP_HTTP_BASE_URL=http://host.docker.internal:8001
-#     2) 注释掉下方 `encoder:` 服务，或仅启动其余服务：
-#        docker compose up -d minio minio-init backend web
-#   - 启用 NVIDIA GPU 加速：
-#        docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
-#   - 换用外部 Milvus REST v2 集群：
-#     在 .env 中设置 PICA_MILVUS_BACKEND=rest 与 PICA_MILVUS_URI=http://your-milvus:19530
-#   - 换用外部 S3 / R2 / OSS / 现有 MinIO：
-#     注释掉 `minio:` / `minio-init:` 与 backend.depends_on，并在 .env 填入外部 PICA_S3_*
+# 4 种常见自定义拼装方式（均无需改业务代码）：
+#   1) NVIDIA GPU 加速：
+#      docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+#   2) 外置显卡机 / Mac MPS 模型（跳过内置 encoder）：
+#      在 .env 改 CINEVEC_ENCODER_URL=http://host.docker.internal:8001
+#      docker compose up -d minio minio-init backend web
+#   3) 换用独立 Milvus REST v2 集群：
+#      在 .env 改 CINEVEC_VECTOR_BACKEND=milvus_rest 与 CINEVEC_VECTOR_URI=http://your-milvus:19530
+#   4) 免 MinIO 纯本地磁盘存储，或自备外部 S3 / R2 / OSS：
+#      设 CINEVEC_STORAGE_BACKEND=local（或填外部 CINEVEC_S3_*），仅起 backend + web（+ encoder）：
+#      docker compose up -d --no-deps encoder backend web
 # =============================================================================
 
 services:
@@ -43,7 +43,7 @@ services:
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
-      MINIO_BUCKET: ${PICA_S3_BUCKET:-cinevec-media}
+      MINIO_BUCKET: ${CINEVEC_S3_BUCKET:-${PICA_S3_BUCKET:-cinevec-media}}
     entrypoint: >
       /bin/sh -c "
       mc alias set local http://minio:9000 \"$MINIO_ROOT_USER\" \"$MINIO_ROOT_PASSWORD\" &&
@@ -86,50 +86,42 @@ services:
       context: ./backend
       dockerfile: Dockerfile
       args:
-        INSTALL_FACE: ${PICA_FACE_INSTALL:-false}
+        INSTALL_FACE: ${PICA_FACE_INSTALL:-true}
     depends_on:
       minio-init:
         condition: service_completed_successfully
     environment:
-      PICA_HOST: 0.0.0.0
-      PICA_PORT: 8008
-      PICA_SQLITE_PATH: data/pica.db
-      PICA_WORK_DIR: data/work
-      PICA_WORKER_ENABLED: "true"
-      # 默认内置 Milvus Lite 单文件向量库；改 PICA_MILVUS_BACKEND=rest 可无缝切换远端集群
-      PICA_MILVUS_BACKEND: ${PICA_MILVUS_BACKEND:-lite}
-      PICA_MILVUS_LITE_PATH: ${PICA_MILVUS_LITE_PATH:-data/milvus_lite.db}
-      PICA_MILVUS_URI: ${PICA_MILVUS_URI:-}
-      # 自动连接并初始化平台存储桶（使用外部 S3 时可按需改为 false 并在前端登记）
-      PICA_AUTO_INIT_PLATFORM_STORAGE: ${PICA_AUTO_INIT_PLATFORM_STORAGE:-true}
-      PICA_S3_ENDPOINT: ${PICA_S3_ENDPOINT:-http://minio:9000}
-      PICA_S3_REGION: ${PICA_S3_REGION:-us-east-1}
-      PICA_S3_BUCKET: ${PICA_S3_BUCKET:-cinevec-media}
-      PICA_S3_ACCESS_KEY: ${PICA_S3_ACCESS_KEY:-${MINIO_ROOT_USER:-minioadmin}}
-      PICA_S3_SECRET_KEY: ${PICA_S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-minioadmin}}
-      # 默认指向 Compose 内置 EmbeddingGemma 2 容器；换自备模型时只需修改此处地址与契约参数
-      PICA_ENCODER_BACKEND: ${PICA_ENCODER_BACKEND:-remote_http}
-      PICA_CLIP_HTTP_BASE_URL: ${PICA_CLIP_HTTP_BASE_URL:-http://encoder:8001}
-      PICA_CLIP_HTTP_TIMEOUT_SECONDS: ${PICA_CLIP_HTTP_TIMEOUT_SECONDS:-60}
-      PICA_MODEL_FAMILY: ${PICA_MODEL_FAMILY:-embeddinggemma2}
-      PICA_MODEL_ARCHITECTURE: ${PICA_MODEL_ARCHITECTURE:-google/embeddinggemma-2}
-      PICA_MODEL_ID: ${PICA_MODEL_ID:-embeddinggemma-2}
-      PICA_MODEL_VERSION: ${PICA_MODEL_VERSION:-v1}
-      PICA_MODEL_DIM: ${PICA_MODEL_DIM:-768}
-      PICA_PREPROCESS_VERSION: ${PICA_PREPROCESS_VERSION:-full_frame_passthrough_v1}
-      PICA_ENCODER_CONTRACT_STATUS: ${PICA_ENCODER_CONTRACT_STATUS:-verified}
-      PICA_TASK_PREFIX_APPLIED_BY: ${PICA_TASK_PREFIX_APPLIED_BY:-server}
-      PICA_SAMPLE_INTERVAL_SECONDS: ${PICA_SAMPLE_INTERVAL_SECONDS:-5.0}
-      PICA_MAX_UPLOAD_FILES: ${PICA_MAX_UPLOAD_FILES:-20}
-      PICA_AUTH_ENABLED: ${PICA_AUTH_ENABLED:-false}
-      PICA_JWT_SECRET: ${PICA_JWT_SECRET:-}
-      # 可选人脸识别与人物聚类（默认关闭，按需开启）
-      PICA_FACE_ENABLED: ${PICA_FACE_ENABLED:-false}
-      PICA_FACE_BACKEND: ${PICA_FACE_BACKEND:-local_insightface}
-      PICA_FACE_MODEL: ${PICA_FACE_MODEL:-buffalo_sc}
-      PICA_FACE_CLUSTER_THRESHOLD: ${PICA_FACE_CLUSTER_THRESHOLD:-0.40}
-      PICA_FACE_HTTP_BASE_URL: ${PICA_FACE_HTTP_BASE_URL:-}
-      PICA_FACE_CACHE_DIR: ${PICA_FACE_CACHE_DIR:-data/models/insightface}
+      CINEVEC_HOST: 0.0.0.0
+      CINEVEC_PORT: 8008
+      CINEVEC_SQLITE_PATH: data/pica.db
+      CINEVEC_WORK_DIR: data/work
+      CINEVEC_WORKER_ENABLED: "true"
+      # 1. 向量库：默认内置 Milvus Lite，改 CINEVEC_VECTOR_BACKEND=milvus_rest 无缝切换集群
+      CINEVEC_VECTOR_BACKEND: ${CINEVEC_VECTOR_BACKEND:-${PICA_MILVUS_BACKEND:-milvus_lite}}
+      CINEVEC_MILVUS_LITE_PATH: ${CINEVEC_MILVUS_LITE_PATH:-${PICA_MILVUS_LITE_PATH:-data/milvus_lite.db}}
+      CINEVEC_VECTOR_URI: ${CINEVEC_VECTOR_URI:-${PICA_MILVUS_URI:-}}
+      CINEVEC_VECTOR_TOKEN: ${CINEVEC_VECTOR_TOKEN:-${PICA_MILVUS_TOKEN:-}}
+      # 2. 对象存储：默认 s3（自动接内置 MinIO）；改 local 可免 MinIO 直接存本地卷
+      CINEVEC_STORAGE_BACKEND: ${CINEVEC_STORAGE_BACKEND:-s3}
+      CINEVEC_STORAGE_LOCAL_DIR: ${CINEVEC_STORAGE_LOCAL_DIR:-data/store}
+      CINEVEC_AUTO_INIT_PLATFORM_STORAGE: ${CINEVEC_AUTO_INIT_PLATFORM_STORAGE:-${PICA_AUTO_INIT_PLATFORM_STORAGE:-true}}
+      CINEVEC_S3_ENDPOINT: ${CINEVEC_S3_ENDPOINT:-${PICA_S3_ENDPOINT:-http://minio:9000}}
+      CINEVEC_S3_REGION: ${CINEVEC_S3_REGION:-${PICA_S3_REGION:-us-east-1}}
+      CINEVEC_S3_BUCKET: ${CINEVEC_S3_BUCKET:-${PICA_S3_BUCKET:-cinevec-media}}
+      CINEVEC_S3_ACCESS_KEY: ${CINEVEC_S3_ACCESS_KEY:-${PICA_S3_ACCESS_KEY:-${MINIO_ROOT_USER:-minioadmin}}}
+      CINEVEC_S3_SECRET_KEY: ${CINEVEC_S3_SECRET_KEY:-${PICA_S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-minioadmin}}}
+      # 3. 编码模型：预设自动展开家族/维度/预处理/前缀契约，只需改 PRESET 或 URL
+      CINEVEC_ENCODER_PRESET: ${CINEVEC_ENCODER_PRESET:-embeddinggemma2}
+      CINEVEC_ENCODER_URL: ${CINEVEC_ENCODER_URL:-${PICA_CLIP_HTTP_BASE_URL:-http://encoder:8001}}
+      CINEVEC_CLIP_HTTP_TIMEOUT_SECONDS: ${CINEVEC_CLIP_HTTP_TIMEOUT_SECONDS:-${PICA_CLIP_HTTP_TIMEOUT_SECONDS:-60}}
+      # 4. 可选功能
+      CINEVEC_AUTH_ENABLED: ${CINEVEC_AUTH_ENABLED:-${PICA_AUTH_ENABLED:-false}}
+      CINEVEC_JWT_SECRET: ${CINEVEC_JWT_SECRET:-${PICA_JWT_SECRET:-}}
+      CINEVEC_FACE_ENABLED: ${CINEVEC_FACE_ENABLED:-${PICA_FACE_ENABLED:-true}}
+      CINEVEC_FACE_BACKEND: ${CINEVEC_FACE_BACKEND:-${PICA_FACE_BACKEND:-local_insightface}}
+      CINEVEC_FACE_MODEL: ${CINEVEC_FACE_MODEL:-${PICA_FACE_MODEL:-buffalo_sc}}
+      CINEVEC_FACE_HTTP_BASE_URL: ${CINEVEC_FACE_HTTP_BASE_URL:-${PICA_FACE_HTTP_BASE_URL:-}}
+      CINEVEC_FACE_CACHE_DIR: ${CINEVEC_FACE_CACHE_DIR:-${PICA_FACE_CACHE_DIR:-data/models/insightface}}
     ports:
       - "${CINEVEC_API_PORT:-8008}:8008"
     volumes:

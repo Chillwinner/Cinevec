@@ -23,7 +23,7 @@ class DetectedFace:
 
 @dataclass
 class FaceSettings:
-    enabled: bool = False
+    enabled: bool = True
     cluster_threshold: float = 0.40
     det_threshold: float = 0.55
     min_face_px: int = 24

@@ -95,6 +95,7 @@ def asset_out(a: Asset, tags: list[str] | None = None) -> dict:
         "display_name": getattr(a, "display_name", None) or a.object_key.rsplit("/", 1)[-1],
         "description": getattr(a, "description", "") or "",
         "cover_key": getattr(a, "cover_key", None),
+        "plugin_id": getattr(a, "plugin_id", None),
         "external_ref": getattr(a, "external_ref", None),
         "source_url": asset_source_url(a),
         "tags": list(tags or []),
@@ -167,6 +168,9 @@ class SearchIn(BaseModel):
     fusion: str | None = None
     subtitle_agg: str | None = None
     score_threshold: float | None = None
+    person_ids: list[str] | None = None
+    person_names: list[str] | None = None
+    kind: str | None = None
 
 
 class TagIn(BaseModel):
@@ -305,7 +309,11 @@ def status(request: Request) -> dict:
     view = _c(request).app_settings.public_view()
     data["sample_interval_seconds"] = view["sample"]["interval_seconds"]
     data["ffmpeg"] = {"status": view["ffmpeg"]["status"], "message": view["ffmpeg"]["message"]}
-    data["file_store"] = {"status": view["file_store"]["status"], "message": view["file_store"]["message"]}
+    data["file_store"] = {
+        **(data.get("file_store") or {}),
+        "status": view["file_store"]["status"],
+        "message": view["file_store"]["message"],
+    }
     data["model"] = view.get("model")
     return data
 
@@ -658,12 +666,26 @@ def _search_overrides(body: SearchIn) -> dict:
 
 @router.post("/search")
 def search(request: Request, body: SearchIn) -> dict:
-    return _c(request).search.search(body.query, has_image=body.has_image, overrides=_search_overrides(body))
+    return _c(request).search.search(
+        body.query,
+        has_image=body.has_image,
+        overrides=_search_overrides(body),
+        person_ids=body.person_ids,
+        person_names=body.person_names,
+        kind=body.kind,
+    )
 
 
 @router.post("/search/text")
 def search_text(request: Request, body: SearchIn) -> dict:
-    return _c(request).search.search(body.query, has_image=False, overrides=_search_overrides(body))
+    return _c(request).search.search(
+        body.query,
+        has_image=False,
+        overrides=_search_overrides(body),
+        person_ids=body.person_ids,
+        person_names=body.person_names,
+        kind=body.kind,
+    )
 
 
 @router.post("/search/image")
@@ -673,6 +695,9 @@ async def search_image(
     top_n: int | None = None,
     image: UploadFile = File(...),
     score_threshold: float | None = Form(None),
+    person_ids: list[str] | None = Form(None),
+    person_names: list[str] | None = Form(None),
+    kind: str | None = Form(None),
 ) -> dict:
     data = await image.read()
     if not data:
@@ -682,7 +707,15 @@ async def search_image(
         overrides["top_n"] = top_n
     if score_threshold is not None:
         overrides["score_threshold"] = score_threshold
-    return _c(request).search.search(query, has_image=True, image_bytes=data, overrides=overrides or None)
+    return _c(request).search.search(
+        query,
+        has_image=True,
+        image_bytes=data,
+        overrides=overrides or None,
+        person_ids=person_ids,
+        person_names=person_names,
+        kind=kind,
+    )
 
 
 @router.get("/previews/{asset_id}/{kind}/{unit_index}")
@@ -992,7 +1025,7 @@ async def search_face(
 @router.get("/faces/{face_id}/crop")
 def face_crop(request: Request, face_id: str):
     data, media_type = _require_face_svc(request).crop_bytes(face_id)
-    return Response(content=data, media_type=media_type)
+    return Response(content=data, media_type=media_type, headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.get("/assets/{asset_id}/faces")
@@ -1019,6 +1052,29 @@ def list_people(
 @router.get("/people/{person_id}")
 def get_person(request: Request, person_id: str) -> dict:
     return _require_face_svc(request).get_person(person_id)
+
+
+@router.get("/people/{person_id}/avatar")
+def person_avatar(request: Request, person_id: str):
+    data, media_type = _require_face_svc(request).avatar_bytes(person_id)
+    return Response(content=data, media_type=media_type, headers={"Cache-Control": "private, max-age=300"})
+
+
+@router.post("/people", status_code=201)
+async def create_or_update_person(
+    request: Request,
+    name: str = Form(...),
+    avatar: UploadFile | None = File(None),
+) -> dict:
+    avatar_bytes = await avatar.read() if avatar is not None else None
+    return _require_face_svc(request).register_person(name=name, avatar_bytes=avatar_bytes or None)
+
+
+@router.post("/assets/{asset_id}/people")
+def bind_asset_people(request: Request, asset_id: str, body: dict) -> dict:
+    people = body.get("people") or body.get("cast") or []
+    items = _require_face_svc(request).bind_people_to_asset(asset_id, list(people))
+    return {"asset_id": asset_id, "people": items}
 
 
 @router.get("/people/{person_id}/assets")

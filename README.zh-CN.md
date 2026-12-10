@@ -2,10 +2,10 @@
 
 # CineVec
 
-### 自托管多模态媒资检索平台 · 影院级 3D 放映室 UI
+### 自托管零留存多模态视频与媒资检索引擎 · 影院级 3D 放映室 UI
 
 **别再跟 `VID_20240819_最终版_真最终版2.mp4` 玩捉迷藏了。**
-输入一句画面描述、拖入一张参考图，或者搜一句台词——CineVec 直接在 3D WebGL 影院走廊里带你精准空降到视频对应的那一秒。
+输入一句画面描述、按 `Ctrl+V` 贴入一张截图、按人物多选限定再搜动作，或者用人脸/关键词检索——CineVec 直接在 3D WebGL 影院走廊里带你精准空降到视频对应的那一秒。
 
 [English](README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
 
@@ -23,11 +23,13 @@
 
 ## 它能做什么
 
-**CineVec** 是一个面向剪辑师、素材收藏党和自托管玩家的**多模态图片/视频语义检索中枢**，专治“硬盘和群里存了上万条素材，真要用时死活翻不到”的顽疾。
+**CineVec** 是一个面向剪辑师、重度视频收藏者与自托管玩家的**零原片留存多模态视频/媒资检索引擎**，专治“硬盘、网盘和群里存了上万条素材，真要用时死活翻不到”的顽疾。
 
-- **三合一导演搜索栏**：自然语言以文搜画面（如“雨里亮着灯的街”）、直接拖图以图搜镜头、以及按文件名/标签/描述文案的毫秒级模糊检索。
-- **时间戳直跳放映室**：点开命中的视频直接定位到对应关键帧秒数，配套关键帧胶片条、自定义封面与 `.srt/.vtt/.ass` 字幕时间轴。
-- **五语界面 + 首次启动交互引导**：Web 端原生支持 `English / 简体中文 / 日本語 / 한국어 / Español`（默认英文，`localStorage` 自动记住上次语言），首次启动自动弹出配置体检大弹窗与贴边聚光灯气泡教程，新人也能一眼上手。
+- **四合一导演搜索栏 + 多人物混合检索**：支持**文本语义搜画面**、**以图搜镜头**（支持全局 `Ctrl+V` 直接粘贴剪贴板截图）、**人脸相似度搜图**、以及**文件名 / 标签 / 描述 / 人物名**的毫秒级模糊检索；支持**多选人物（并集过滤）+ 画面语义混合搜索**。
+- **影院级交互体验**：支持 **3D WebGL 影院走廊** 与 **高速网格视图**（`localStorage` 自动记住偏好），视频卡片支持**鼠标悬停左右划动预览关键帧**，点开即刻空降命中秒数。
+- **隐私盾与老板键**：顶部一键切换 **Safe Blur 隐私模糊**（`Alt+B`，悬停清晰预览），以及 **老板键**（`Alt+P` 或连按两次 `Esc`，瞬间静音暂停所有视频并切至系统监控伪装页）。
+- **五语界面 + 极简启动体检**：Web 端原生支持 `English / 简体中文 / 日本語 / 한국어 / Español`，首次启动展示单屏服务健康状态与快捷指引卡片。
+- **性能与资源基准**：详见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)（含 S3 连接池 200× 封面加速、微批索引与内存占用实测）。
 
 ---
 
@@ -86,9 +88,9 @@
 
 ## 推荐配置与为什么默认选 `EmbeddingGemma 2`
 
-### 家庭部署推荐配置（本体与模型分开计算）
+### 轻量自托管推荐配置（本体与模型分开计算）
 
-CineVec 主打轻量家庭部署——内置 **Milvus Lite** 单文件向量库，无需起沉重的集群；**本体**与**模型**完全解耦，资源分开计算：
+CineVec 主打极简轻量自托管——内置 **Milvus Lite** 单文件向量库、默认 0 必填参数开箱即用，支持免 MinIO 纯本地卷存储；**本体**与**模型**完全解耦，资源分开计算（完整实测见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)）：
 
 | 组件 | CPU / 内存占用 | 磁盘建议 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -130,7 +132,9 @@ CineVec 本体只专注做好「多模态检索与媒资中枢」，所有外部
 - **相册整组文案与 `#标签` 继承**：解决 Telegram 一条相册发多图只把文案挂在第 1 张的痛点，自动广播给同组所有文件，搜标签和模糊搜话里的词一条不漏。
 - **定时存活巡检**：自动探测群改名、公开群转私密、被踢出或单条消息被删，自动刷新跳转链接或回写 `source_invalid` 状态。
 
-你也可以照着 `/api/v1/*` 轻松写出自己的 Discord / Obsidian / 浏览器收藏夹 / NAS 监听插件，完全无需修改 CineVec 本体代码。
+你也可以照着 `/api/v1/*` 轻松写出自己的 Discord / Obsidian / 浏览器收藏夹 / NAS 监听插件，完全无需修改 CineVec 本体代码：
+- **完整片源多角色与头像入库**：支持 `POST /api/v1/people` 注册角色与定妆头像，或在 `POST /api/v1/imports` 中一次提交封面、描述与多位角色（自动关联至 `asset_people` 并支持混合检索）。
+- **批量增量去重与来源归属**：提供 `POST /api/v1/imports/check`（单次最多查询 500 个 `ref_id`），入库资产自动记录对应插件 Token 名称（`plugin_id`）及 Token 最近活跃时间（`last_used_at`）。
 
 ---
 
@@ -155,10 +159,10 @@ CineVec 在**容器服务层**与**后端代码层**做了彻底的双向解耦�
 
 业务编排层（`backend/app/application/`）只面向 [`backend/app/domain/ports.py`](backend/app/domain/ports.py) 中定义的 `Protocol` 接口编程，不直接 `import` Milvus、MinIO 或 PyTorch：
 
-- **开箱支持零代码切换（改 `.env` 即可）**：
-  - **向量库**：内置 `Milvus Lite`（`PICA_MILVUS_BACKEND=lite`）↔ 远端 `Milvus REST v2`（`PICA_MILVUS_URI=http://...`）
-  - **编码模型**：`EmbeddingGemma 2`（HTTP，768 维）↔ `Chinese-CLIP`（HTTP 或本地 ONNX，512 维）
-  - **对象存储**：MinIO / AWS S3 / Cloudflare R2 / 阿里云 OSS（任意 S3 兼容协议）
+- **开箱支持零代码切换（改 `.env` 即可，支持 `CINEVEC_*` 新前缀并兼容 `PICA_*`）**：
+  - **向量库**：内置 `Milvus Lite`（`CINEVEC_VECTOR_BACKEND=milvus_lite`）↔ 远端 `Milvus REST v2`（`CINEVEC_VECTOR_BACKEND=milvus_rest` + `CINEVEC_VECTOR_URI=http://...`）
+  - **编码模型**：预设一键展开 `CINEVEC_ENCODER_PRESET=embeddinggemma2`（768 维）↔ `chinese_clip`（512 维），配合 `CINEVEC_ENCODER_URL` 指定模型地址
+  - **对象存储**：MinIO / AWS S3 / Cloudflare R2 / 阿里云 OSS（`CINEVEC_STORAGE_BACKEND=s3`）↔ 免 MinIO 纯本地卷（`CINEVEC_STORAGE_BACKEND=local`）
 - **想换成 Qdrant、pgvector、Weaviate 或自研模型？** 只需实现对应 `Protocol` 并在 [`backend/app/main.py`](backend/app/main.py) 的工厂函数里接上即可（共 2 处，流水线与 3D 前端一行不用改）：
 
 | 要替换的组件 | 需实现的接口（`backend/app/domain/ports.py`） | 参考实现（`backend/app/infra/`） | 装配入口（`backend/app/main.py`） |
@@ -284,6 +288,12 @@ cd web && npm run build && npm test
 ---
 
 ## 更新日志
+
+### v1.2（`2026-12-10`）
+- **体验升级（隐私盾与老板键）**：新增顶部一键 **Safe Blur 隐私模糊**（`Alt+B`，悬停清晰预览）与 **老板键**（`Alt+P` / 双击 `Esc`，静音暂停媒体并切至系统遥测伪装页）；视频卡片新增**鼠标悬停关键帧预览**；支持全局 **`Ctrl+V` 剪贴板贴图搜画面**；自动记住 3D / 网格视图偏好；精简首次启动引导为单屏服务健康与快捷卡片。
+- **检索升级（多人物并集 + 画面语义混合检索）**：支持在导演搜索栏多选人物（并集关系）并结合自然语言/以图搜图进行 Milvus `filter_expr` 下推混合检索；移除文本语义搜索中的无效字幕召回，关键词检索支持按人物绑定名查询。
+- **插件协议升级（多角色/头像 + 批量去重 + 来源归属）**：新增 `POST /api/v1/people`、`GET /api/v1/people/{id}/avatar`、`POST /api/v1/assets/{id}/people` 与 `POST /api/v1/imports/check`（批量去重）；`POST /api/v1/imports` 自动按 Bearer Token 写入资产 `plugin_id` 并追踪 Token `last_used_at`。
+- **架构与性能升级（200× 封面加载加速 & 0 必填参数）**：为 S3/MinIO 增加线程安全连接池（[`backend/app/infra/file_store.py`](backend/app/infra/file_store.py)），本地 MinIO 封面加载耗时由 ~2.6s 降至 ~10ms（详测见 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md)）；推出精简版 `CINEVEC_*` 配置体系、编码器预设与免 MinIO `LocalDiskFileStore`；新增 GHCR 镜像自动构建工作流（[`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml)）。
 
 ### v1.1（`2026-11-23`）
 - **优化**：将逐帧“编码-写库”循环重构为微批流水线（`batch_size=32`、图像 4 并发编码、批量写入 Milvus，见 [`backend/app/application/index_write_service.py`](backend/app/application/index_write_service.py)），大幅减少跨网往返并消除看板阶段在「向量编码」与「写入索引」之间的来回跳动。

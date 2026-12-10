@@ -57,6 +57,7 @@ class UploadService:
         work_root: Path | None = None,
         max_files_getter=None,
         tags=None,
+        faces=None,
     ) -> None:
         self._metadata = metadata
         self._store = file_store
@@ -64,6 +65,7 @@ class UploadService:
         self._work_root = Path(work_root) if work_root else None
         self._max_files_getter = max_files_getter
         self._tags = tags
+        self._faces = faces
 
     def set_asset_cover(self, asset_id: str, cover_bytes: bytes) -> Any:
         asset = self._metadata.get_asset(asset_id)
@@ -104,6 +106,7 @@ class UploadService:
         batch_id: str | None = None,
         plugin: bool = False,
         cover_blobs: dict[str, bytes] | None = None,
+        default_plugin_id: str | None = None,
     ) -> dict[str, Any]:
         platform = self._metadata.get_platform_storage()
         if platform is None:
@@ -120,6 +123,7 @@ class UploadService:
         meta_items = list(items or [])
         meta_by_rel: dict[str, dict] = {}
         cover_rels: set[str] = set()
+        avatar_rels: set[str] = set()
         for item in meta_items:
             if not isinstance(item, dict):
                 continue
@@ -127,12 +131,22 @@ class UploadService:
             meta_by_rel[rel] = item
             if _truthy(item.get("is_cover"), False):
                 cover_rels.add(rel)
+            if _truthy(item.get("is_avatar"), False):
+                avatar_rels.add(rel)
             cov = str(item.get("cover_relative_path") or "").strip()
             if cov:
                 cover_rels.add(sanitize_relative_path(cov))
+            raw_people = item.get("people") or item.get("cast")
+            if isinstance(raw_people, list):
+                for pspec in raw_people:
+                    if isinstance(pspec, dict):
+                        av = str(pspec.get("avatar_relative_path") or pspec.get("avatar_path") or "").strip()
+                        if av:
+                            avatar_rels.add(sanitize_relative_path(av))
 
         primary_files: list[dict[str, Any]] = []
         cover_bytes_by_rel: dict[str, bytes] = dict(cover_blobs or {})
+        avatar_bytes_by_rel: dict[str, bytes] = {}
         for entry in file_list:
             filename = entry.get("filename") or ""
             relative = sanitize_relative_path(entry.get("relative_path") or filename, fallback_name=filename)
@@ -140,6 +154,11 @@ class UploadService:
                 stream = entry.get("stream")
                 if stream is not None:
                     cover_bytes_by_rel[relative] = stream.read()
+                continue
+            if relative in avatar_rels or _truthy(entry.get("is_avatar"), False):
+                stream = entry.get("stream")
+                if stream is not None:
+                    avatar_bytes_by_rel[relative] = stream.read()
                 continue
             primary_files.append(entry)
 
@@ -171,6 +190,7 @@ class UploadService:
         local_spools: list[dict[str, Any]] = []
         pending_covers: list[tuple[str, bytes]] = []
         pending_tags: list[tuple[str, list[str]]] = []
+        pending_people: list[tuple[str, list[Any]]] = []
         for entry in primary_files:
             filename = entry.get("filename") or ""
             relative = sanitize_relative_path(entry.get("relative_path") or filename, fallback_name=filename)
@@ -219,6 +239,20 @@ class UploadService:
                 cleaned_tags = [str(t).strip() for t in raw_tags if str(t).strip()]
                 if cleaned_tags:
                     pending_tags.append((key, cleaned_tags))
+            raw_people = item_meta.get("people") or item_meta.get("cast")
+            if isinstance(raw_people, list) and raw_people:
+                normalized_people: list[Any] = []
+                for pspec in raw_people:
+                    if isinstance(pspec, dict):
+                        copied = dict(pspec)
+                        av = str(copied.get("avatar_relative_path") or copied.get("avatar_path") or "").strip()
+                        if av:
+                            copied["avatar_relative_path"] = sanitize_relative_path(av)
+                        normalized_people.append(copied)
+                    elif isinstance(pspec, str) and pspec.strip():
+                        normalized_people.append(pspec.strip())
+                if normalized_people:
+                    pending_people.append((key, normalized_people))
             cov_rel = str(item_meta.get("cover_relative_path") or "").strip()
             if cov_rel:
                 cov_norm = sanitize_relative_path(cov_rel)
@@ -229,6 +263,7 @@ class UploadService:
             elif relative in cover_bytes_by_rel:
                 pending_covers.append((key, cover_bytes_by_rel[relative]))
 
+            plugin_id = str(item_meta.get("plugin_id") or default_plugin_id or "").strip() or None
             row: dict[str, Any] = {
                 "object_key": key,
                 "vectorize": vectorize,
@@ -238,6 +273,7 @@ class UploadService:
                 "batch_id": batch_id,
                 "subtitle_relative_path": item_meta.get("subtitle_relative_path"),
                 "description": description,
+                "plugin_id": plugin_id,
             }
             if ref:
                 row["external_ref"] = ref
@@ -279,6 +315,16 @@ class UploadService:
                     updated_map[target.id] = self.set_asset_cover(target.id, cov_blob)
             if updated_map:
                 assets = [updated_map.get(a.id, a) for a in assets]
+        if pending_people and self._faces is not None:
+            by_key = {a.object_key: a for a in assets}
+            for obj_key, people_specs in pending_people:
+                target = by_key.get(obj_key)
+                if target is not None:
+                    self._faces.bind_people_to_asset(
+                        target.id,
+                        people_specs,
+                        avatar_blobs=avatar_bytes_by_rel,
+                    )
         return {
             "batch_id": batch_id,
             "prefix": f"originals/{batch_id}/" if any(item.get("origin") == "hosted" for item in import_items) else None,

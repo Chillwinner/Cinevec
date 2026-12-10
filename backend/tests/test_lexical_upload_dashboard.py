@@ -256,3 +256,60 @@ def test_upload_limit_auto_cover_and_delete_by_asset(tmp_path: Path):
         for col in index.collections.values():
             assert not any(row.get("asset_id") == aid for row in col["rows"].values())
         assert client.get("/api/search/metadata?q=棋盘测试").json()["items"] == []
+
+
+def test_lexical_search_matches_bound_person_name(tmp_path: Path):
+    with TestClient(_app(tmp_path)) as client:
+        src = client.post(
+            "/api/sources",
+            json={
+                "name": "s",
+                "endpoint": "http://x",
+                "bucket": "b",
+                "access_key": "k",
+                "secret_key": "s",
+            },
+        ).json()["id"]
+        imported = client.post(
+            "/api/imports",
+            json={
+                "source_id": src,
+                "items": [
+                    {"object_key": "IMG_0001.jpg", "vectorize": False},
+                    {"object_key": "IMG_0002.jpg", "vectorize": False},
+                ],
+            },
+        ).json()["assets"]
+        a1, a2 = imported[0]["id"], imported[1]["id"]
+        meta = client.app.state.container.imports._metadata
+        now = "2026-12-04T00:00:00Z"
+        meta._conn.execute(
+            "INSERT INTO people(id, name, face_count, hidden, locked, created_at, updated_at) VALUES (?, ?, 1, 0, 0, ?, ?)",
+            ("p1", "张三", now, now),
+        )
+        meta._conn.execute(
+            "INSERT INTO people(id, name, face_count, hidden, locked, created_at, updated_at) VALUES (?, ?, 1, 1, 0, ?, ?)",
+            ("p2", "隐藏人物", now, now),
+        )
+        meta._conn.execute(
+            "INSERT INTO faces(id, asset_id, frame_index, time_seconds, bbox_json, det_score, embedding_blob, person_id, collection, created_at) VALUES (?, ?, 0, 0, '[]', 0.99, ?, ?, '', ?)",
+            ("f1", a1, b"\x00\x00\x00\x00", "p1", now),
+        )
+        meta._conn.execute(
+            "INSERT INTO faces(id, asset_id, frame_index, time_seconds, bbox_json, det_score, embedding_blob, person_id, collection, created_at) VALUES (?, ?, 0, 0, '[]', 0.99, ?, ?, '', ?)",
+            ("f2", a2, b"\x00\x00\x00\x00", "p2", now),
+        )
+        meta._conn.commit()
+
+        res = client.post("/api/search/lexical", json={"query": "张三"})
+        assert res.status_code == 200
+        items = res.json()["items"]
+        assert len(items) == 1
+        assert items[0]["id"] == a1
+        assert "person" in items[0]["matched_on"]
+        assert items[0]["people"] == ["张三"]
+
+        # 隐藏人物不应被关键词搜索命中
+        hidden_res = client.post("/api/search/lexical", json={"query": "隐藏人物"})
+        assert hidden_res.status_code == 200
+        assert hidden_res.json()["items"] == []

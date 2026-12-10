@@ -372,15 +372,22 @@ class FaceService:
 
     def _person_out(self, p: dict[str, Any], index_num: int | None = None) -> dict[str, Any]:
         cover_id = p.get("cover_face_id")
+        avatar_key = (p.get("avatar_key") or "").strip() or None
         asset_count = self._metadata.count_distinct_assets_by_person(p["id"])
         name = (p.get("name") or "").strip() or None
         fallback_num = index_num if index_num is not None else 1
+        avatar_url = (
+            f"/api/people/{p['id']}/avatar"
+            if avatar_key
+            else (f"/api/faces/{cover_id}/crop" if cover_id else None)
+        )
         return {
             "id": p["id"],
             "name": name,
             "display_name": name or f"人物 #{fallback_num}",
             "cover_face_id": cover_id,
-            "avatar_url": f"/api/faces/{cover_id}/crop" if cover_id else None,
+            "avatar_url": avatar_url,
+            "has_reference_vector": bool(p.get("centroid_blob")),
             "face_count": int(p.get("face_count") or 0),
             "asset_count": asset_count,
             "hidden": bool(p.get("hidden")),
@@ -388,6 +395,140 @@ class FaceService:
             "created_at": p.get("created_at"),
             "updated_at": p.get("updated_at"),
         }
+
+    def _normalize_avatar_jpeg(self, raw: bytes, max_edge: int = 512) -> bytes:
+        from io import BytesIO
+        from PIL import Image, ImageOps
+
+        try:
+            with Image.open(BytesIO(raw)) as img:
+                rgb = ImageOps.exif_transpose(img).convert("RGB")
+                rgb.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+                out = BytesIO()
+                rgb.save(out, format="JPEG", quality=88)
+                return out.getvalue()
+        except Exception as exc:
+            raise AppError("invalid", f"无法解析人物头像图片：{exc}") from exc
+
+    def register_person(
+        self,
+        *,
+        name: str,
+        avatar_bytes: bytes | None = None,
+        overwrite_avatar: bool = True,
+    ) -> dict[str, Any]:
+        clean_name = (name or "").strip()
+        if not clean_name:
+            raise AppError("invalid", "人物名称不能为空。")
+        existing = self._metadata.find_person_by_name(clean_name)
+        created = False
+        if existing is None:
+            person = self._metadata.create_person(name=clean_name, locked=True)
+            created = True
+        else:
+            person = existing
+            if not person.get("locked"):
+                person = self._metadata.update_person(person["id"], locked=True) or person
+
+        embedding_extracted = False
+        if avatar_bytes:
+            if self._store is None or not self._store.available():
+                raise NotConfiguredError("存储后端未就绪，无法保存人物头像。", code="filestore_unconfigured")
+            should_write = overwrite_avatar or not (person.get("avatar_key") or "").strip()
+            if should_write:
+                jpeg = self._normalize_avatar_jpeg(avatar_bytes)
+                avatar_key = f"avatars/{person['id']}.jpg"
+                old_key = (person.get("avatar_key") or "").strip()
+                if old_key and old_key == avatar_key:
+                    try:
+                        self._store.delete_object(old_key)
+                    except Exception:
+                        pass
+                self._store.put_bytes(avatar_key, jpeg, "image/jpeg")
+                updates: dict[str, Any] = {"avatar_key": avatar_key, "locked": True}
+                # 若人脸识别器可用，自动提取高清头像的 512 维基准向量，供后续野生片段自动聚类
+                if self._recognizer is not None and self._recognizer.available():
+                    try:
+                        detected = self._recognizer.detect_and_encode(avatar_bytes)
+                        if detected:
+                            best = max(detected, key=lambda d: float(d.det_score or 0.0))
+                            if best.embedding:
+                                updates["centroid_blob"] = encode_vector_blob(best.embedding)
+                                embedding_extracted = True
+                    except Exception:
+                        pass
+                person = self._metadata.update_person(person["id"], **updates) or person
+
+        out = self._person_out(person)
+        out["created"] = created
+        out["embedding_extracted"] = embedding_extracted
+        return out
+
+    def bind_people_to_asset(
+        self,
+        asset_id: str,
+        people_specs: list[Any],
+        *,
+        avatar_blobs: dict[str, bytes] | None = None,
+    ) -> list[dict[str, Any]]:
+        asset = self._metadata.get_asset(asset_id)
+        if asset is None:
+            raise NotFoundError("资源不存在")
+        sync = bool(self.get_settings().sync_person_tags)
+        blobs = avatar_blobs or {}
+        bound: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for spec in people_specs or []:
+            person: dict[str, Any] | None = None
+            if isinstance(spec, str):
+                clean = spec.strip()
+                if not clean:
+                    continue
+                person_view = self.register_person(name=clean, avatar_bytes=None, overwrite_avatar=False)
+                person = self._metadata.get_person(person_view["id"])
+            elif isinstance(spec, dict):
+                pid = str(spec.get("person_id") or spec.get("id") or "").strip()
+                pname = str(spec.get("name") or "").strip()
+                avatar_rel = str(spec.get("avatar_relative_path") or spec.get("avatar_path") or "").strip()
+                avatar_data = blobs.get(avatar_rel) if avatar_rel else None
+                if pid:
+                    person = self._metadata.get_person(pid)
+                    if person is None:
+                        raise NotFoundError(f"人物不存在：{pid}")
+                    if avatar_data:
+                        self.register_person(name=person.get("name") or pname or pid, avatar_bytes=avatar_data)
+                        person = self._metadata.get_person(pid)
+                elif pname:
+                    person_view = self.register_person(
+                        name=pname,
+                        avatar_bytes=avatar_data,
+                        overwrite_avatar=bool(avatar_data),
+                    )
+                    person = self._metadata.get_person(person_view["id"])
+            if person is None or person["id"] in seen_ids:
+                continue
+            seen_ids.add(person["id"])
+            self._metadata.link_asset_person(asset_id, person["id"], source="plugin")
+            pname_final = (person.get("name") or "").strip()
+            if pname_final and sync:
+                self._metadata.add_tag(asset_id, pname_final)
+            bound.append(self._person_out(person))
+        return bound
+
+    def avatar_bytes(self, person_id: str) -> tuple[bytes, str]:
+        person = self._metadata.get_person(person_id)
+        if person is None:
+            raise NotFoundError("人物不存在")
+        avatar_key = (person.get("avatar_key") or "").strip()
+        if avatar_key and self._store is not None and self._store.available():
+            try:
+                return self._store.get_bytes(avatar_key), "image/jpeg"
+            except Exception:
+                pass
+        cover_id = person.get("cover_face_id")
+        if cover_id:
+            return self.crop_bytes(cover_id)
+        raise NotFoundError("人物头像不存在")
 
     def list_people(
         self,
@@ -587,9 +728,15 @@ class FaceService:
                 "id": p["id"],
                 "name": (p.get("name") or "").strip() or None,
                 "display_name": (p.get("name") or "").strip() or f"人物 #{idx + 1}",
-                "avatar_url": f"/api/faces/{p.get('asset_face_id') or p.get('cover_face_id')}/crop"
-                if (p.get("asset_face_id") or p.get("cover_face_id"))
-                else None,
+                "avatar_url": (
+                    f"/api/people/{p['id']}/avatar"
+                    if (p.get("avatar_key") or "").strip()
+                    else (
+                        f"/api/faces/{p.get('asset_face_id') or p.get('cover_face_id')}/crop"
+                        if (p.get("asset_face_id") or p.get("cover_face_id"))
+                        else None
+                    )
+                ),
                 "matched_faces": int(p.get("matched_faces") or 1),
                 "best_time_seconds": float(p.get("best_time_seconds") or 0.0),
                 "hidden": bool(p.get("hidden")),

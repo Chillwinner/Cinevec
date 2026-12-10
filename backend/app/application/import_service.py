@@ -54,6 +54,7 @@ class ImportService:
             external_ref = item.get("external_ref") if isinstance(item.get("external_ref"), dict) else None
             description = str(item.get("description") or "").strip()
             cover_key = str(item.get("cover_key") or "").strip() or None
+            plugin_id = str(item.get("plugin_id") or "").strip() or None
             asset = self._metadata.upsert_asset(
                 Asset(
                     id=str(uuid.uuid4()),
@@ -69,6 +70,7 @@ class ImportService:
                     external_ref=external_ref,
                     description=description,
                     cover_key=cover_key,
+                    plugin_id=plugin_id,
                 )
             )
             assets.append(asset)

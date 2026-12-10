@@ -36,6 +36,7 @@ async def ingest_multipart_upload(
     batch_id: str | None = None,
     cover: UploadFile | None = None,
     plugin: bool = False,
+    default_plugin_id: str | None = None,
 ) -> dict[str, Any]:
     uploads = container.uploads
     if uploads is None:
@@ -72,7 +73,14 @@ async def ingest_multipart_upload(
             else:
                 cov_name = sanitize_relative_path(cover.filename or "cover.jpg", fallback_name="cover.jpg")
                 cover_blobs[cov_name] = cov_bytes
-    return uploads.ingest(entries, items=meta_items, batch_id=batch_id, plugin=plugin, cover_blobs=cover_blobs or None)
+    return uploads.ingest(
+        entries,
+        items=meta_items,
+        batch_id=batch_id,
+        plugin=plugin,
+        cover_blobs=cover_blobs or None,
+        default_plugin_id=default_plugin_id,
+    )
 
 
 def apply_asset_patch(container: Container, asset_id: str, payload: dict[str, Any]) -> tuple[Asset, list[str]]:

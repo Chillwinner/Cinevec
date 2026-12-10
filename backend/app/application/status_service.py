@@ -39,19 +39,31 @@ class StatusService:
             if self._sample_interval is not None
             else self._settings.sample_interval_seconds
         )
+        storage_backend = (getattr(self._settings, "storage_backend", "s3") or "s3").strip().lower()
+        minio_s3_status = (
+            {
+                "status": "ok",
+                "backend": "local",
+                "message": f"当前已切换本地磁盘存储（{self._settings.storage_local_dir}），无需部署 MinIO/S3。",
+            }
+            if storage_backend == "local"
+            else {
+                "status": "unconfigured"
+                if not (self._settings.s3_endpoint and self._settings.s3_bucket)
+                else "configured_env",
+                "backend": "s3",
+                "message": "默认使用已登记的存储源配置。全局环境变量未提供时，以各存储源为准。未配置时不会假装已接通。",
+            }
+        )
         return {
             "sqlite": {
                 "status": "ok",
                 "message": f"业务与任务库可用：{self._sqlite_path}",
             },
-            "minio_s3": {
-                "status": "unconfigured"
-                if not (self._settings.s3_endpoint and self._settings.s3_bucket)
-                else "configured_env",
-                "message": "默认使用已登记的存储源配置。全局环境变量未提供时，以各存储源为准。未配置时不会假装已接通。",
-            },
+            "minio_s3": minio_s3_status,
             "file_store": {
                 "status": "ok" if store and store.available() else "unconfigured",
+                "backend": storage_backend,
                 "message": store.status_message() if store else "预览存储尚未装配。",
             },
             "ffmpeg": {

@@ -32,7 +32,12 @@ from app.infra.auth import DefaultAuthorizationPolicy
 from app.infra.config import Settings
 from app.infra.db import connect, init_db
 from app.infra.face_insightface import FaceHttpRecognizer, InsightFaceLocalRecognizer
-from app.infra.file_store import PlatformResolvingFileStore, S3FileStore, UnconfiguredFileStore
+from app.infra.file_store import (
+    LocalDiskFileStore,
+    PlatformResolvingFileStore,
+    S3FileStore,
+    UnconfiguredFileStore,
+)
 from app.infra.s3_reader import S3SourceReader
 from app.infra.sampler import FFmpegFrameSampler
 from app.infra.sqlite_repos import SqliteMetadataRepository, SqliteTaskRepository
@@ -80,32 +85,39 @@ def _milvus_token(settings: Settings) -> str | None:
     return token or None
 
 
-def build_vector_index(settings: Settings, override=None):
-    if override is not None:
-        return override
-    backend_kind = (settings.milvus_backend or "").strip().lower()
+def _build_milvus_lite_index(
+    settings: Settings,
+    *,
+    model_id: str,
+    model_version: str,
+    dim: int | None,
+    preprocess_version: str,
+    auto_create: bool,
+):
     uri = (settings.milvus_uri or "").strip()
-    is_lite = backend_kind == "lite" or (
-        bool(uri) and not uri.startswith(("http://", "https://")) and uri.endswith(".db")
+    lite_raw = Path(uri) if (uri and not uri.startswith(("http://", "https://"))) else settings.milvus_lite_path
+    lite_path = _resolve_under_backend(lite_raw)
+    return MilvusLiteIndex(
+        lite_path,
+        profile=settings.vector_profile or "default",
+        model_id=model_id,
+        model_version=model_version,
+        dim=dim,
+        preprocess_version=preprocess_version,
+        auto_create=auto_create,
     )
-    space = space_from_settings(settings)
-    family = normalize_family(settings.model_family)
-    contract = (settings.encoder_contract_status or "").strip()
-    auto_create = True
-    if family == FAMILY_EMBEDDINGGEMMA2 and contract != "verified":
-        auto_create = False
-    if is_lite:
-        lite_raw = Path(uri) if (uri and not uri.startswith(("http://", "https://"))) else settings.milvus_lite_path
-        lite_path = _resolve_under_backend(lite_raw)
-        return MilvusLiteIndex(
-            lite_path,
-            profile=settings.vector_profile or "default",
-            model_id=settings.model_id or "unset",
-            model_version=settings.model_version or "unset",
-            dim=settings.model_dim,
-            preprocess_version=(space.preprocess_version if space else (settings.preprocess_version or "")),
-            auto_create=auto_create,
-        )
+
+
+def _build_milvus_rest_index(
+    settings: Settings,
+    *,
+    model_id: str,
+    model_version: str,
+    dim: int | None,
+    preprocess_version: str,
+    auto_create: bool,
+):
+    uri = (settings.milvus_uri or "").strip()
     if not uri:
         return UnconfiguredVectorIndex()
     return MilvusRestIndex(
@@ -113,6 +125,50 @@ def build_vector_index(settings: Settings, override=None):
         token=_milvus_token(settings),
         db_name=settings.milvus_db,
         profile=settings.vector_profile or "default",
+        model_id=model_id,
+        model_version=model_version,
+        dim=dim,
+        preprocess_version=preprocess_version,
+        auto_create=auto_create,
+    )
+
+
+# 可插拔向量库注册表：默认内置 milvus_lite，改 CINEVEC_VECTOR_BACKEND 可无缝切换 milvus_rest 或新增驱动（如 Qdrant / pgvector）
+VECTOR_BACKEND_FACTORIES = {
+    "milvus_lite": _build_milvus_lite_index,
+    "milvus_rest": _build_milvus_rest_index,
+}
+
+
+def _resolve_vector_driver(settings: Settings) -> str:
+    backend_kind = settings.resolved_vector_backend()
+    uri = (settings.milvus_uri or "").strip()
+    if backend_kind in VECTOR_BACKEND_FACTORIES:
+        return backend_kind
+    if bool(uri) and not uri.startswith(("http://", "https://")) and uri.endswith(".db"):
+        return "milvus_lite"
+    if backend_kind:
+        return backend_kind
+    if uri:
+        return "milvus_rest"
+    return ""
+
+
+def build_vector_index(settings: Settings, override=None):
+    if override is not None:
+        return override
+    driver = _resolve_vector_driver(settings)
+    factory = VECTOR_BACKEND_FACTORIES.get(driver)
+    if factory is None:
+        return UnconfiguredVectorIndex()
+    space = space_from_settings(settings)
+    family = normalize_family(settings.model_family)
+    contract = (settings.encoder_contract_status or "").strip()
+    auto_create = True
+    if family == FAMILY_EMBEDDINGGEMMA2 and contract != "verified":
+        auto_create = False
+    return factory(
+        settings,
         model_id=settings.model_id or "unset",
         model_version=settings.model_version or "unset",
         dim=settings.model_dim,
@@ -145,31 +201,13 @@ def build_face_recognizer(settings: Settings, enabled_getter, override=None):
 def build_face_index(settings: Settings, override=None):
     if override is not None:
         return override
-    backend_kind = (settings.milvus_backend or "").strip().lower()
-    uri = (settings.milvus_uri or "").strip()
-    is_lite = backend_kind == "lite" or (
-        bool(uri) and not uri.startswith(("http://", "https://")) and uri.endswith(".db")
-    )
-    model_name = (settings.face_model or "buffalo_sc").strip() or "buffalo_sc"
-    if is_lite:
-        lite_raw = Path(uri) if (uri and not uri.startswith(("http://", "https://"))) else settings.milvus_lite_path
-        lite_path = _resolve_under_backend(lite_raw)
-        return MilvusLiteIndex(
-            lite_path,
-            profile=settings.vector_profile or "default",
-            model_id=f"face_{model_name}",
-            model_version="v1",
-            dim=FACE_DIM,
-            preprocess_version="arcface_512d_v1",
-            auto_create=True,
-        )
-    if not uri:
+    driver = _resolve_vector_driver(settings)
+    factory = VECTOR_BACKEND_FACTORIES.get(driver)
+    if factory is None:
         return UnconfiguredVectorIndex()
-    return MilvusRestIndex(
-        uri,
-        token=_milvus_token(settings),
-        db_name=settings.milvus_db,
-        profile=settings.vector_profile or "default",
+    model_name = (settings.face_model or "buffalo_sc").strip() or "buffalo_sc"
+    return factory(
+        settings,
         model_id=f"face_{model_name}",
         model_version="v1",
         dim=FACE_DIM,
@@ -342,11 +380,23 @@ def build_encoders(settings: Settings, encoder=None, subtitle_encoder=None):
 
 
 
-def build_file_store(metadata: SqliteMetadataRepository, override=None):
+# 可插拔存储驱动注册表：默认 s3（MinIO / AWS S3 / R2 / OSS），可切 local 免 MinIO 运行
+STORAGE_BACKEND_FACTORIES = {
+    "s3": lambda metadata, settings: PlatformResolvingFileStore(metadata),
+    "local": lambda metadata, settings: LocalDiskFileStore(
+        _resolve_under_backend(settings.storage_local_dir)
+    ),
+}
 
+
+def build_file_store(metadata: SqliteMetadataRepository, override=None, *, settings: Settings | None = None):
     if override is not None:
         return override
-    return PlatformResolvingFileStore(metadata)
+    backend = (getattr(settings, "storage_backend", "s3") or "s3").strip().lower()
+    factory = STORAGE_BACKEND_FACTORIES.get(backend)
+    if factory is None or settings is None:
+        return PlatformResolvingFileStore(metadata)
+    return factory(metadata, settings)
 
 
 def build_container(
@@ -375,10 +425,27 @@ def build_container(
     reader = source_reader or S3SourceReader()
     enc, sub_enc = build_encoders(settings, encoder, subtitle_encoder)
     vec = build_vector_index(settings, index)
-    store = build_file_store(metadata, file_store)
+    store = build_file_store(metadata, file_store, settings=settings)
     frame_sampler = sampler or FFmpegFrameSampler(settings)
     sources = SourceService(metadata, reader)
-    if (
+    if settings.storage_backend == "local" and metadata.get_platform_storage() is None:
+        try:
+            local_dir = _resolve_under_backend(settings.storage_local_dir)
+            local_dir.mkdir(parents=True, exist_ok=True)
+            created_local = sources.create(
+                name="Local Disk Storage",
+                endpoint=f"local://{local_dir}",
+                bucket="local",
+                region="local",
+                role="storage",
+                is_platform_storage=True,
+                access_key=None,
+                secret_key=None,
+            )
+            metadata.set_source_probe(created_local.id, "ok", f"已启用本地磁盘存储：{local_dir}")
+        except Exception:
+            pass
+    elif (
         settings.auto_init_platform_storage
         and metadata.get_platform_storage() is None
         and settings.s3_endpoint
@@ -443,6 +510,7 @@ def build_container(
         work_root=work_dir,
         max_files_getter=lambda: app_settings.get_upload()["max_upload_files"],
         tags=tags,
+        faces=faces,
     )
     api_tokens = ApiTokenService(metadata)
     refresh = RefreshService(

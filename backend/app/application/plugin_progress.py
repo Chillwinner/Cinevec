@@ -74,6 +74,7 @@ def plugin_asset_out(asset: Asset, tags: list[str] | None = None) -> dict[str, A
         "index_state": asset.index_state,
         "searchable": asset_is_searchable(asset),
         "ref": ref_out(asset),
+        "plugin_id": getattr(asset, "plugin_id", None),
         "tags": list(tags or []),
         "created_at": asset.created_at.isoformat() if asset.created_at else None,
         "updated_at": asset.updated_at.isoformat() if asset.updated_at else None,

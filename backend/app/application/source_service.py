@@ -65,6 +65,18 @@ class SourceService:
 
     def probe(self, source_id: str) -> Source:
         source = self.get(source_id)
+        if (source.endpoint or "").startswith("local://"):
+            from pathlib import Path
+
+            local_path = Path(source.endpoint[len("local://") :])
+            try:
+                local_path.mkdir(parents=True, exist_ok=True)
+                probe_file = local_path / ".cinevec_probe"
+                probe_file.write_bytes(b"ok")
+                probe_file.unlink(missing_ok=True)
+            except Exception as exc:
+                return self._metadata.set_source_probe(source_id, "failed", f"本地目录不可写：{exc}")
+            return self._metadata.set_source_probe(source_id, "ok", f"本地磁盘存储可用：{local_path}")
         access_key, secret_key = self._metadata.get_source_credentials(source_id)
         try:
             self._reader.probe(source, access_key, secret_key)

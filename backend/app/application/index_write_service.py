@@ -140,7 +140,7 @@ class IndexWriteService:
         finder = getattr(self._tasks, "find_active_jobs", None)
         if callable(finder) and finder("index_faces", asset_id=asset.id):
             return
-        creator = getattr(self._tasks, "create_job", None)
+        creator = getattr(self._tasks, "add_job", None) or getattr(self._tasks, "create_job", None)
         if not callable(creator):
             return
         creator(

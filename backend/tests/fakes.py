@@ -116,8 +116,18 @@ class MemoryVectorIndex:
     def search(self, modality: str, vector: list[float], *, limit: int, offset: int = 0, filter_expr: str | None = None) -> list[dict]:
         name = self.ensure_collection(modality)
         rows = list(self.collections[name]["rows"].values())
+        allowed_assets: set[str] | None = None
+        if filter_expr and "asset_id in" in filter_expr:
+            import json as _json
+            raw_list = filter_expr.split("asset_id in", 1)[1].strip()
+            try:
+                allowed_assets = set(_json.loads(raw_list))
+            except Exception:
+                allowed_assets = None
         scored = []
         for row in rows:
+            if allowed_assets is not None and row.get("asset_id") not in allowed_assets:
+                continue
             score = _cosine(vector, row["vector"])
             scored.append({**{k: v for k, v in row.items() if k != "vector"}, "score": score})
         scored.sort(key=lambda r: r["score"], reverse=True)
