@@ -665,7 +665,7 @@ class PluginHostService:
             step = "已完成"
             progress = 1.0
             proc: subprocess.Popen | None = None
-            use_lock = action_id != "auth_qr_login"
+            use_lock = action_id not in {"auth_qr_login", "list_media"}
             lk = self._get_plugin_lock(plugin_id) if use_lock else None
             if lk is not None:
                 lk.acquire()

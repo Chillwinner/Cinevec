@@ -274,6 +274,7 @@ class UploadService:
                 "subtitle_relative_path": item_meta.get("subtitle_relative_path"),
                 "description": description,
                 "plugin_id": plugin_id,
+                "force_reimport": _truthy(item_meta.get("force_reimport"), False),
                 "duration_seconds": item_meta.get("duration_seconds"),
             }
             if ref:

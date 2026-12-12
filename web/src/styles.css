@@ -1946,26 +1946,36 @@ select.input {
   width: 24px;
   height: 24px;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.8);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
   border-radius: 50%;
-  background: rgba(24, 21, 18, 0.28);
+  background: rgba(16, 16, 20, 0.56);
   backdrop-filter: blur(8px);
   color: #fff;
-  opacity: 0;
-  transform: scale(0.85);
-  transition: opacity 0.25s var(--ease), transform 0.25s var(--ease), background 0.2s, border-color 0.2s;
+  opacity: 0.88;
+  transform: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  transition: opacity 0.2s var(--ease), transform 0.2s var(--ease), background 0.2s, border-color 0.2s, box-shadow 0.2s;
 }
 
 .lib-tile:hover .lib-check,
 .lib-tile.is-checked .lib-check,
+.lib-tile.checked .lib-check,
 .lib-check:focus-visible {
   opacity: 1;
-  transform: none;
+  transform: scale(1.04);
 }
 
 .lib-check.on {
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: #d4a853;
+  background: #d4a853;
+  color: #0b0b0e;
+  opacity: 1;
+  box-shadow: 0 0 0 2px rgba(212, 168, 83, 0.35), 0 4px 12px rgba(0, 0, 0, 0.55);
+}
+
+.lib-tile.is-checked,
+.lib-tile.checked {
+  box-shadow: 0 0 0 2px #d4a853, 0 8px 24px rgba(212, 168, 83, 0.18);
 }
 
 .lib-tile.is-excluded .lib-media {

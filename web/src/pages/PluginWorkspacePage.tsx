@@ -937,7 +937,7 @@ export default function PluginWorkspacePage() {
                           return (
                             <article
                               key={c.ref_id}
-                              className={`lib-tile${picked ? " checked" : ""}${c.already_imported ? " is-imported" : ""}`}
+                              className={`lib-tile${picked ? " is-checked checked" : ""}${c.already_imported ? " is-imported" : ""}`}
                               onClick={() =>
                                 setPickedRefs((prev) =>
                                   prev.includes(c.ref_id) ? prev.filter((x) => x !== c.ref_id) : [...prev, c.ref_id],

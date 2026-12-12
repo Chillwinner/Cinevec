@@ -42,7 +42,13 @@ class ImportService:
             if not key or key.endswith("/"):
                 raise AppError("invalid", "只能登记文件，不能登记目录本身")
             if hasattr(self._metadata, "is_excluded") and self._metadata.is_excluded(source_id, key):
-                raise AppError("excluded", f"「{key}」已被排除（墓碑仍在），不会自动重新导入。请先主动恢复。")
+                if bool(item.get("force_reimport")) and hasattr(self._metadata, "restore_exclusion"):
+                    self._metadata.restore_exclusion(source_id, key)
+                    existing_excluded = self._metadata.get_asset_by_key(source_id, key)
+                    if existing_excluded is not None:
+                        self._metadata.update_asset(existing_excluded.id, excluded=False, lifecycle="active")
+                else:
+                    raise AppError("excluded", f"「{key}」已被排除（墓碑仍在），不会自动重新导入。请先主动恢复。")
             vectorize = bool(item.get("vectorize"))
             origin = (item.get("origin") or "external").strip() or "external"
             if origin not in {"external", "hosted", "plugin"}:
