@@ -75,9 +75,9 @@ Describe a scene in plain English (or 100+ languages), paste a screenshot with `
       <sub><b>3D Cinema Semantic Search</b> — Natural language retrieval with cosine ranking</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/search-3d-dog.png" alt="CineVec Cross-Modal Matching" />
+      <img src="docs/images/search-3d-dog.png" alt="CineVec 96vw Screening Room & Keyframe Timeline" />
       <br />
-      <sub><b>Cross-Modal Visual Matching</b> — Instant ranking across photos &amp; video keyframes</sub>
+      <sub><b>96vw Screening Room &amp; Keyframe Timeline</b> — Jump to matched timestamp (<code>TC 00:05.0</code>) with collapsible Details drawer</sub>
     </td>
   </tr>
   <tr>
