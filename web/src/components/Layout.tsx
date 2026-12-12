@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation, useOutlet } from "react-router-dom";
 import { AnimatePresence, motion } from "motion/react";
-import { Eye, EyeSlash, ShieldCheck, SignOut } from "@phosphor-icons/react";
+import { Eye, EyeSlash, Lock, LockOpen, ShieldCheck, SignOut } from "@phosphor-icons/react";
 import { useAuth } from "../AuthContext";
 import { usePrivacy } from "../PrivacyContext";
 import { api } from "../api";
@@ -11,13 +11,14 @@ import AboutSystemDrawer from "../cinema/AboutSystemDrawer";
 import Preloader from "../cinema/Preloader";
 import OnboardingTour, { ONBOARDING_STORAGE_KEY } from "./OnboardingTour";
 import RebuildFab from "./RebuildFab";
-import type { SystemStatus } from "../types";
+import { Portal } from "./ui";
+import type { PluginNavPage, SystemStatus } from "../types";
 
 export default function Layout() {
   const outlet = useOutlet();
   const location = useLocation();
   const { auth, username, ready: authReady, logout } = useAuth();
-  const { blurEnabled, toggleBlur, enterBossMode } = usePrivacy();
+  const { blurEnabled, toggleBlur, enterBossMode, pinConfigured, vaultUnlocked, unlockVault, setVaultPin, lockVault } = usePrivacy();
   const { lang, setLang, t } = useI18n();
 
   const links = [
@@ -30,21 +31,15 @@ export default function Layout() {
 
   const [aboutOpen, setAboutOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [pinOpen, setPinOpen] = useState(false);
+  const [pluginPages, setPluginPages] = useState<PluginNavPage[]>([]);
+  const [pinInput, setPinInput] = useState("");
+  const [pinErr, setPinErr] = useState<string | null>(null);
+  const [pinBusy, setPinBusy] = useState(false);
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [assetTotal, setAssetTotal] = useState<number | null>(null);
   const [systemReady, setSystemReady] = useState(false);
-
-  useEffect(() => {
-    if (!authReady || !systemReady) return;
-    try {
-      const done = window.localStorage.getItem(ONBOARDING_STORAGE_KEY);
-      if (!done) {
-        setTourOpen(true);
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, [authReady, systemReady]);
 
   const closeTour = (markDone: boolean) => {
     setTourOpen(false);
@@ -57,32 +52,74 @@ export default function Layout() {
     }
   };
 
+  async function submitPin(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pinInput.trim() || pinBusy) return;
+    setPinBusy(true);
+    setPinErr(null);
+    try {
+      if (pinConfigured) {
+        await unlockVault(pinInput.trim());
+      } else {
+        await setVaultPin(pinInput.trim());
+      }
+      setPinInput("");
+      setPinOpen(false);
+    } catch (err) {
+      setPinErr(err instanceof Error ? err.message : t("Invalid PIN", "PIN 码无效"));
+    } finally {
+      setPinBusy(false);
+    }
+  }
+
   const isCinemaHome = location.pathname === "/";
 
   useEffect(() => {
     let active = true;
     const loadMeta = async () => {
       try {
-        const [st, list] = await Promise.all([
+        const [st, list, pnav] = await Promise.all([
           api.status().catch(() => null),
           api.assets({ limit: 1 }).catch(() => null),
+          api.pluginNavPages().catch(() => ({ items: [] })),
         ]);
         if (!active) return;
         if (st) setStatus(st);
         if (list) setAssetTotal(list.total);
+        if (pnav) setPluginPages(pnav.items || []);
       } finally {
         if (active) setSystemReady(true);
       }
     };
     void loadMeta();
+    const onPluginsChanged = () => {
+      void api.pluginNavPages().then((res) => active && setPluginPages(res.items || [])).catch(() => undefined);
+    };
+    window.addEventListener("cinevec:plugins-changed", onPluginsChanged);
     const timer = window.setInterval(() => {
       void api.status().then((st) => active && setStatus(st)).catch(() => undefined);
     }, 15000);
     return () => {
       active = false;
+      window.removeEventListener("cinevec:plugins-changed", onPluginsChanged);
       window.clearInterval(timer);
     };
   }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+      } else if (e.key === "Escape" && shortcutsOpen) {
+        setShortcutsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [shortcutsOpen]);
 
   const milvusReady = ["ok", "configured"].includes(status?.milvus.status || "");
   const modelReady =
@@ -92,8 +129,7 @@ export default function Layout() {
 
   return (
     <div
-      className={`cinema-shell${isCinemaHome ? " is-home" : " is-console"}`}
-      data-privacy={blurEnabled ? "blur" : undefined}
+      className={`cinema-shell${isCinemaHome ? " is-home" : " is-console"}${vaultUnlocked ? " vault-unlocked" : ""}`}
     >
       <Preloader ready={authReady && systemReady} />
 
@@ -115,6 +151,16 @@ export default function Layout() {
               className={({ isActive }) => `cinema-nav-link${isActive ? " active" : ""}`}
             >
               {item.label}
+            </NavLink>
+          ))}
+          {pluginPages.map((pg) => (
+            <NavLink
+              key={pg.id}
+              to={`/plugins/${pg.id}`}
+              className={({ isActive }) => `cinema-nav-link plugin-nav-link${isActive ? " active" : ""}`}
+              title={pg.name}
+            >
+              {pg.label}
             </NavLink>
           ))}
         </nav>
@@ -162,11 +208,43 @@ export default function Layout() {
             type="button"
             className="cinema-about-btn"
             onClick={enterBossMode}
-            title={t("Boss Key / Instant Decoy Screen (Alt+P or double Esc)", "老板键 / 一键伪装屏 (Alt+P 或双击 Esc)")}
+            title={t("Boss Key / Instant Decoy Screen (Alt+P)", "老板键 / 一键伪装屏 (Alt+P)")}
             aria-label={t("Boss Key", "老板键")}
             style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
           >
             <ShieldCheck size={13} />
+          </button>
+
+          <button
+            type="button"
+            className={`cinema-about-btn${vaultUnlocked ? " active" : ""}`}
+            onClick={() => {
+              if (vaultUnlocked) {
+                void lockVault();
+              } else {
+                setPinErr(null);
+                setPinInput("");
+                setPinOpen(true);
+              }
+            }}
+            title={
+              vaultUnlocked
+                ? t("Protected Space Unlocked (click to lock)", "受保护空间已解锁（点击立即上锁）")
+                : t("Protected Space PIN", "受保护空间 PIN 锁")
+            }
+            aria-label={t("Protected Space", "受保护空间")}
+            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+          >
+            {vaultUnlocked ? <LockOpen size={13} /> : <Lock size={13} />}
+          </button>
+
+          <button
+            type="button"
+            className={`cinema-about-btn${shortcutsOpen ? " active" : ""}`}
+            onClick={() => setShortcutsOpen(true)}
+            title={t("Keyboard shortcuts (?)", "快捷键速查 (?)")}
+          >
+            ?
           </button>
 
           <button
@@ -212,6 +290,77 @@ export default function Layout() {
       />
 
       <OnboardingTour open={tourOpen} status={status} onClose={closeTour} />
+
+      {shortcutsOpen ? (
+        <Portal>
+          <div className="shortcuts-backdrop" onClick={() => setShortcutsOpen(false)}>
+            <div className="shortcuts-card" onClick={(e) => e.stopPropagation()}>
+              <div className="shortcuts-head">
+                <strong>{t("Keyboard Shortcuts", "快捷键速查")}</strong>
+                <button type="button" className="dock-icon-btn" onClick={() => setShortcutsOpen(false)} aria-label="Close">
+                  ×
+                </button>
+              </div>
+              <div className="shortcuts-grid">
+                <div className="shortcut-row"><span>{t("Privacy Safe Blur", "隐私安全模糊")}</span><kbd>Alt + B</kbd></div>
+                <div className="shortcut-row"><span>{t("Boss Key Decoy", "老板键伪装屏")}</span><kbd>Alt + P</kbd></div>
+                <div className="shortcut-row"><span>{t("Paste Image Search", "剪贴板粘图搜")}</span><kbd>Ctrl + V</kbd></div>
+                <div className="shortcut-row"><span>{t("Shortcuts Help", "打开快捷键速查")}</span><kbd>?</kbd></div>
+                <div className="shortcut-row"><span>{t("Toggle Details Panel", "展开 / 收起详情栏")}</span><kbd>D / \</kbd></div>
+                <div className="shortcut-row"><span>{t("Theater / Fullscreen", "剧场模式 / 真全屏")}</span><kbd>T / F</kbd></div>
+                <div className="shortcut-row"><span>{t("Prev / Next Item", "上一条 / 下一条")}</span><kbd>[ / ]</kbd></div>
+                <div className="shortcut-row"><span>{t("Star / Favorite", "快速收藏")}</span><kbd>S</kbd></div>
+                <div className="shortcut-row"><span>{t("Video Seek / Play", "视频快退 / 播放 / 快进")}</span><kbd>J / K / L</kbd></div>
+                <div className="shortcut-row"><span>{t("A-B Loop / Mark Clip", "A-B 循环 / 存片段")}</span><kbd>I / O / M</kbd></div>
+                <div className="shortcut-row"><span>{t("Speed / Frame Step", "倍速 / 暂停逐帧")}</span><kbd>&lt; &gt; / , .</kbd></div>
+                <div className="shortcut-row"><span>{t("Image Rotate / Reset", "图片旋转 90° / 复位")}</span><kbd>R / 0</kbd></div>
+              </div>
+            </div>
+          </div>
+        </Portal>
+      ) : null}
+
+      {pinOpen ? (
+        <Portal>
+          <div className="modal-backdrop" onClick={() => setPinOpen(false)}>
+            <form
+              className="modal-card pin-modal"
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={(e) => void submitPin(e)}
+            >
+              <header className="modal-head">
+                <strong>{pinConfigured ? t("Unlock Protected Space", "解锁受保护空间") : t("Set Protected Space PIN", "设置受保护空间 PIN 码")}</strong>
+                <button type="button" className="dock-icon-btn" onClick={() => setPinOpen(false)} aria-label="Close">
+                  ×
+                </button>
+              </header>
+              <p className="hint" style={{ marginBottom: 12 }}>
+                {pinConfigured
+                  ? t("Unlock state stays in memory only and auto-locks on Boss Key or tab switch.", "解锁状态仅存于内存，触发老板键或切换标签页立即重新上锁。")
+                  : t("Create a 4–12 digit PIN. Protected items stay hidden until unlocked.", "设置 4～12 位 PIN 码。受保护资产在未解锁时不会出现在搜索与资料库中。")}
+              </p>
+              <input
+                type="password"
+                inputMode="numeric"
+                autoFocus
+                className="input"
+                placeholder={t("4–12 digit PIN...", "输入 4～12 位 PIN 码...")}
+                value={pinInput}
+                onChange={(e) => setPinInput(e.target.value)}
+              />
+              {pinErr ? <p className="hint" style={{ color: "#f87171", marginTop: 8 }}>{pinErr}</p> : null}
+              <div className="panel-actions" style={{ marginTop: 14 }}>
+                <button type="button" className="btn ghost" onClick={() => setPinOpen(false)}>
+                  {t("Cancel", "取消")}
+                </button>
+                <button type="submit" className="btn primary" disabled={pinBusy || pinInput.trim().length < 4}>
+                  {pinBusy ? "..." : pinConfigured ? t("Unlock", "解锁") : t("Save & Unlock", "保存并解锁")}
+                </button>
+              </div>
+            </form>
+          </div>
+        </Portal>
+      ) : null}
     </div>
   );
 }

@@ -102,7 +102,10 @@ function JobCardView({ job, onRetry }: { job: JobCard; onRetry: (id: string) => 
       </p>
       {job.error_message ? <p className="hint topology-job-err">{job.error_message}</p> : null}
       {job.timings && Object.keys(job.timings).length ? (
-        <p className="hint timing-line">{formatTimings(job.timings, lang)}</p>
+        <details className="timing-details">
+          <summary className="hint">{t("Diagnostics", "诊断耗时")}</summary>
+          <p className="hint timing-line">{formatTimings(job.timings, lang)}</p>
+        </details>
       ) : null}
       {job.progress ? (
         <div className="progress">
@@ -410,6 +413,23 @@ export default function ActivityPage() {
   );
   const colLabel = (col: (typeof COLUMNS)[number]) => translate(lang, col.labelEn, col.labelZh);
 
+  const [lowPower, setLowPower] = useState(false);
+
+  useEffect(() => {
+    void api.lowPower().then((r) => setLowPower(r.enabled)).catch(() => undefined);
+  }, []);
+
+  async function toggleLowPower() {
+    const next = !lowPower;
+    setLowPower(next);
+    try {
+      const res = await api.setLowPower(next);
+      setLowPower(res.enabled);
+    } catch {
+      setLowPower(!next);
+    }
+  }
+
   return (
     <div>
       <PageHead
@@ -421,6 +441,15 @@ export default function ActivityPage() {
         )}
         actions={
           <div className="live-actions">
+            <button
+              type="button"
+              className={`btn${lowPower ? " primary" : " ghost"}`}
+              style={{ height: 32, padding: "0 12px", fontSize: 12 }}
+              onClick={() => void toggleLowPower()}
+              title={t("Throttle background workers and yield during video playback", "限制后台并发并在播放视频时自动让路")}
+            >
+              {lowPower ? t("Low-Power ON", "低功耗节流：开") : t("Low-Power OFF", "低功耗节流：关")}
+            </button>
             <span className="live-chip">
               <span className="live-dot" />
               {t("Auto-refresh 2s", "每 2 秒自动刷新")}

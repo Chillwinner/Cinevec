@@ -582,6 +582,19 @@ def build_container(
         auth_service=auth,
         face_service=faces,
     )
+    import os as _os
+    from app.application.plugin_host_service import PluginHostService
+
+    plugins_dir = db_path.parent / "plugins"
+    api_base_url = _os.environ.get("CINEVEC_INTERNAL_URL", "http://127.0.0.1:8008")
+    plugin_host = PluginHostService(
+        conn,
+        plugins_dir,
+        api_tokens=api_tokens,
+        metadata=metadata,
+        lifecycle=lifecycle,
+        api_base_url=api_base_url,
+    )
     container = Container(
         settings=settings,
         sources=sources,
@@ -603,6 +616,7 @@ def build_container(
         media=media,
         api_tokens=api_tokens,
         faces=faces,
+        plugin_host=plugin_host,
     )
     dispatcher = JobDispatcher(jobs, settings, work_root=work_dir)
     container_extras = {

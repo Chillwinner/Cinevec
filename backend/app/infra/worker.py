@@ -24,6 +24,23 @@ class JobDispatcher:
         self._preprocess_thread: threading.Thread | None = None
         self._embed_thread: threading.Thread | None = None
         self.worker_id = "dispatcher-1"
+        self._low_power_mode: bool = False
+        self._media_active_until: float = 0.0
+        self._low_power_lock = threading.Lock()
+
+    @property
+    def low_power_mode(self) -> bool:
+        return self._low_power_mode
+
+    def set_low_power_mode(self, enabled: bool) -> bool:
+        self._low_power_mode = bool(enabled)
+        return self._low_power_mode
+
+    def mark_media_active(self, seconds: float = 3.0) -> None:
+        self._media_active_until = max(self._media_active_until, time.monotonic() + max(0.5, float(seconds)))
+
+    def _playback_active(self) -> bool:
+        return time.monotonic() < self._media_active_until
 
     def start(self) -> None:
         self._stop.clear()
@@ -63,8 +80,23 @@ class JobDispatcher:
                 except Exception:
                     # 调度失败不中断分发循环
                     pass
-            if self._jobs.query_priority_active():
-                time.sleep(self._settings.worker_poll_seconds)
+            if self._jobs.query_priority_active() or (self._low_power_mode and self._playback_active()):
+                time.sleep(max(self._settings.worker_poll_seconds, 0.35))
+                continue
+            if self._low_power_mode:
+                with self._low_power_lock:
+                    job = self._jobs.claim_next(worker_id, lane=lane)
+                    if job is None:
+                        time.sleep(max(self._settings.worker_poll_seconds, 0.4))
+                        continue
+                    try:
+                        self._jobs.run_claimed(job, worker_id, lane=lane)
+                    except AppError as exc:
+                        self._jobs.fail(job.id, exc.code, exc.message)
+                    except Exception as exc:
+                        self._jobs.fail(job.id, "worker_error", f"任务执行出错：{exc}")
+                time.sleep(0.15)
+                _ = now()
                 continue
             job = self._jobs.claim_next(worker_id, lane=lane)
             if job is None:

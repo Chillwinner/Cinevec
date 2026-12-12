@@ -56,6 +56,12 @@ class Asset:
     description: str = ""
     cover_key: str | None = None
     plugin_id: str | None = None
+    is_favorite: bool = False
+    is_private: bool = False
+    duration_seconds: float | None = None
+    storyboard_key: str | None = None
+    last_position_seconds: float | None = None
+    last_viewed_at: str | None = None
 
 
 def asset_source_url(asset: Any) -> str | None:

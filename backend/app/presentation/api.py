@@ -96,6 +96,13 @@ def asset_out(a: Asset, tags: list[str] | None = None) -> dict:
         "description": getattr(a, "description", "") or "",
         "cover_key": getattr(a, "cover_key", None),
         "plugin_id": getattr(a, "plugin_id", None),
+        "is_favorite": bool(getattr(a, "is_favorite", False)),
+        "is_private": bool(getattr(a, "is_private", False)),
+        "duration_seconds": getattr(a, "duration_seconds", None),
+        "storyboard_key": getattr(a, "storyboard_key", None),
+        "storyboard_url": f"/api/assets/{a.id}/storyboard" if getattr(a, "kind", "") == "video" else None,
+        "last_position_seconds": getattr(a, "last_position_seconds", None),
+        "last_viewed_at": getattr(a, "last_viewed_at", None),
         "external_ref": getattr(a, "external_ref", None),
         "source_url": asset_source_url(a),
         "tags": list(tags or []),
@@ -170,7 +177,13 @@ class SearchIn(BaseModel):
     score_threshold: float | None = None
     person_ids: list[str] | None = None
     person_names: list[str] | None = None
+    person_mode: str = "or"
+    exclude_person_ids: list[str] | None = None
     kind: str | None = None
+    favorite_only: bool = False
+    plugin_id: str | None = None
+    min_duration: float | None = None
+    max_duration: float | None = None
 
 
 class TagIn(BaseModel):
@@ -182,6 +195,8 @@ class AssetPatchIn(BaseModel):
     display_name: str | None = None
     source_url: str | None = None
     tags: list[str] | None = None
+    is_favorite: bool | None = None
+    is_private: bool | None = None
 
 
 class BatchAssetsIn(BaseModel):
@@ -501,17 +516,41 @@ def list_assets(
     pending: str | None = None,
     indexed: str | None = None,
     q: str | None = None,
+    favorite_only: str | None = None,
+    plugin_id: str | None = None,
+    min_duration: float | None = None,
+    max_duration: float | None = None,
+    private_only: str | None = None,
+    playable_only: str | None = None,
+    untagged: str | None = None,
+    collection_id: str | None = None,
+    recently_viewed: str | None = None,
+    sort: str | None = None,
     limit: int = Query(60, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ) -> dict:
+    unlocked = _privacy_unlocked(request)
+    want_private_only = parse_bool_param(private_only) is True
+    if want_private_only and not unlocked:
+        return {"items": [], "total": 0, "limit": limit, "offset": offset}
     filters = {
         "kind": kind,
         "excluded": parse_bool_param(excluded),
         "pending": parse_bool_param(pending),
         "indexed": parse_bool_param(indexed),
         "query": q,
+        "favorite_only": parse_bool_param(favorite_only),
+        "plugin_id": plugin_id,
+        "min_duration": min_duration,
+        "max_duration": max_duration,
+        "include_private": unlocked,
+        "private_only": want_private_only,
+        "playable_only": parse_bool_param(playable_only),
+        "untagged": parse_bool_param(untagged),
+        "collection_id": (collection_id or "").strip() or None,
+        "recently_viewed": parse_bool_param(recently_viewed),
     }
-    items = _c(request).imports.list_assets(source_id, limit=limit, offset=offset, **filters)
+    items = _c(request).imports.list_assets(source_id, limit=limit, offset=offset, sort=sort, **filters)
     total = _c(request).imports.count_assets(source_id, **filters)
     return {"items": _cover_assets(request, items), "total": total, "limit": limit, "offset": offset}
 
@@ -540,6 +579,16 @@ def batch_assets(request: Request, body: BatchAssetsIn) -> dict:
             job = _c(request).imports.enqueue_index(asset_id)
             results.append({"id": asset_id, "job": job_out(job)})
         return {"ok": True, "action": action, "items": results}
+    if action in {"favorite", "unfavorite", "private", "unprivate"}:
+        if action in {"private", "unprivate"} and not _privacy_unlocked(request):
+            raise AppError("privacy_locked", "请先解锁受保护空间。", 403)
+        metadata = _c(request).imports._metadata
+        field = "is_favorite" if action in {"favorite", "unfavorite"} else "is_private"
+        val = action in {"favorite", "private"}
+        for asset_id in ids:
+            asset = metadata.update_asset(asset_id, **{field: val})
+            results.append({"id": asset_id, "asset": asset_out(asset)})
+        return {"ok": True, "action": action, "items": results}
     raise AppError("invalid", "不支持的批量操作。")
 
 
@@ -548,11 +597,19 @@ def get_asset(request: Request, asset_id: str) -> dict:
     asset = _c(request).imports._metadata.get_asset(asset_id)
     if asset is None:
         raise NotFoundError("资源不存在")
+    if getattr(asset, "is_private", False) and not _privacy_unlocked(request):
+        raise AppError("privacy_locked", "请先解锁受保护空间。", 403)
     return _cover_assets(request, [asset])[0]
 
 
 @router.patch("/assets/{asset_id}")
 def patch_asset(request: Request, asset_id: str, body: AssetPatchIn) -> dict:
+    existing = _c(request).imports._metadata.get_asset(asset_id)
+    if existing is None:
+        raise NotFoundError("资源不存在")
+    unlocked = _privacy_unlocked(request)
+    if (getattr(existing, "is_private", False) or body.is_private is not None) and not unlocked:
+        raise AppError("privacy_locked", "请先解锁受保护空间。", 403)
     asset, _ = apply_asset_patch(_c(request), asset_id, body.model_dump(exclude_unset=True))
     return _cover_assets(request, [asset])[0]
 
@@ -574,6 +631,9 @@ async def upload_asset_cover(request: Request, asset_id: str, cover: UploadFile 
 
 @router.get("/assets/{asset_id}/media")
 def asset_media(request: Request, asset_id: str):
+    disp = getattr(request.app.state, "dispatcher", None)
+    if disp is not None and hasattr(disp, "mark_media_active"):
+        disp.mark_media_active(3.0)
     return media_range_response(_c(request), asset_id, request.headers.get("range"))
 
 
@@ -593,6 +653,23 @@ def jobs_dashboard(request: Request, stage: str | None = None) -> dict:
     if dash is None:
         raise AppError("invalid", "仪表盘尚未装配。")
     return dash.snapshot(stage=stage)
+
+
+@router.get("/jobs/low-power")
+def get_low_power(request: Request) -> dict:
+    disp = getattr(request.app.state, "dispatcher", None)
+    return {"enabled": bool(getattr(disp, "low_power_mode", False))}
+
+
+@router.put("/jobs/low-power")
+def set_low_power(request: Request, body: dict) -> dict:
+    disp = getattr(request.app.state, "dispatcher", None)
+    want = bool((body or {}).get("enabled"))
+    if disp is not None and hasattr(disp, "set_low_power_mode"):
+        enabled = disp.set_low_power_mode(want)
+    else:
+        enabled = want
+    return {"enabled": enabled}
 
 
 @router.get("/jobs/{job_id}")
@@ -672,7 +749,14 @@ def search(request: Request, body: SearchIn) -> dict:
         overrides=_search_overrides(body),
         person_ids=body.person_ids,
         person_names=body.person_names,
+        person_mode=body.person_mode,
+        exclude_person_ids=body.exclude_person_ids,
         kind=body.kind,
+        favorite_only=body.favorite_only,
+        plugin_id=body.plugin_id,
+        min_duration=body.min_duration,
+        max_duration=body.max_duration,
+        include_private=_privacy_unlocked(request),
     )
 
 
@@ -684,7 +768,14 @@ def search_text(request: Request, body: SearchIn) -> dict:
         overrides=_search_overrides(body),
         person_ids=body.person_ids,
         person_names=body.person_names,
+        person_mode=body.person_mode,
+        exclude_person_ids=body.exclude_person_ids,
         kind=body.kind,
+        favorite_only=body.favorite_only,
+        plugin_id=body.plugin_id,
+        min_duration=body.min_duration,
+        max_duration=body.max_duration,
+        include_private=_privacy_unlocked(request),
     )
 
 
@@ -697,7 +788,13 @@ async def search_image(
     score_threshold: float | None = Form(None),
     person_ids: list[str] | None = Form(None),
     person_names: list[str] | None = Form(None),
+    person_mode: str = Form("or"),
+    exclude_person_ids: list[str] | None = Form(None),
     kind: str | None = Form(None),
+    favorite_only: bool = Form(False),
+    plugin_id: str | None = Form(None),
+    min_duration: float | None = Form(None),
+    max_duration: float | None = Form(None),
 ) -> dict:
     data = await image.read()
     if not data:
@@ -714,7 +811,14 @@ async def search_image(
         overrides=overrides or None,
         person_ids=person_ids,
         person_names=person_names,
+        person_mode=person_mode,
+        exclude_person_ids=exclude_person_ids,
         kind=kind,
+        favorite_only=favorite_only,
+        plugin_id=plugin_id,
+        min_duration=min_duration,
+        max_duration=max_duration,
+        include_private=_privacy_unlocked(request),
     )
 
 
@@ -1118,3 +1222,566 @@ def backfill_faces(request: Request, body: FaceBackfillIn | None = None) -> dict
 def recluster_faces(request: Request, body: FaceReclusterIn | None = None) -> dict:
     payload = body or FaceReclusterIn()
     return _require_face_svc(request).recluster_faces(threshold=payload.threshold)
+
+
+# =============================================================================
+# Storyboard (4x3 WebP), Bookmarks, Protected Space PIN, Low-Power, Duplicates
+# =============================================================================
+
+import hashlib as _hashlib
+import secrets as _secrets
+import time as _time
+
+_PRIVACY_SESSIONS: dict[str, float] = {}
+_PRIVACY_TTL_SECONDS = 3600.0
+
+
+def _privacy_unlocked(request: Request) -> bool:
+    token = (request.headers.get("x-cinevec-unlock") or "").strip()
+    if not token:
+        return False
+    exp = _PRIVACY_SESSIONS.get(token)
+    if exp is None:
+        return False
+    if _time.monotonic() > exp:
+        _PRIVACY_SESSIONS.pop(token, None)
+        return False
+    return True
+
+
+def _hash_pin(pin: str, salt: str) -> str:
+    return _hashlib.pbkdf2_hmac("sha256", pin.encode("utf-8"), salt.encode("utf-8"), 60_000).hex()
+
+
+class BookmarkIn(BaseModel):
+    start_seconds: float
+    end_seconds: float | None = None
+    label: str = ""
+
+
+class PrivacyPinIn(BaseModel):
+    pin: str
+    current_pin: str | None = None
+
+
+class PrivacyUnlockIn(BaseModel):
+    pin: str
+
+
+class LowPowerIn(BaseModel):
+    enabled: bool
+
+
+class ResolvePlayIn(BaseModel):
+    start_seconds: float = 0.0
+
+
+@router.get("/assets/{asset_id}/storyboard")
+def asset_storyboard(request: Request, asset_id: str):
+    c = _c(request)
+    metadata = c.imports._metadata
+    asset = metadata.get_asset(asset_id)
+    if asset is None:
+        raise NotFoundError("资源不存在")
+    store = getattr(c, "file_store", None)
+    if store is None or not store.available():
+        raise NotFoundError("存储未就绪")
+    sb_key = getattr(asset, "storyboard_key", None)
+    if sb_key:
+        try:
+            data = store.get_bytes(sb_key)
+            return Response(
+                content=data,
+                media_type="image/webp",
+                headers={"Cache-Control": "private, max-age=3600", "X-Storyboard-Cols": "4", "X-Storyboard-Rows": "3"},
+            )
+        except Exception:
+            pass
+    # 懒生成：为存量视频从已保留关键帧组装一次 4x3 WebP 雪碧图并缓存
+    frames = metadata.list_frames(asset_id)
+    kept = [f for f in frames if f.get("kept") and f.get("preview_key")]
+    if not kept:
+        raise NotFoundError("暂无可用关键帧")
+    limit = 12
+    picked = (
+        [kept[round(i * (len(kept) - 1) / (limit - 1))] for i in range(limit)]
+        if len(kept) > limit
+        else kept
+    )
+    blobs: list[bytes] = []
+    for f in picked:
+        try:
+            blobs.append(store.get_bytes(f["preview_key"]))
+        except Exception:
+            continue
+    if not blobs:
+        raise NotFoundError("关键帧读取失败")
+    from app.infra.ffmpeg_tools import build_storyboard_webp
+
+    built = build_storyboard_webp(blobs, cols=4, rows=3)
+    if built is None:
+        raise NotFoundError("雪碧图生成失败")
+    sb_bytes, placed = built
+    new_key = f"storyboards/{asset_id}.webp"
+    try:
+        store.put_bytes(new_key, sb_bytes, "image/webp")
+        metadata.update_asset(asset_id, storyboard_key=new_key)
+    except Exception:
+        pass
+    used_rows = max(1, (placed + 3) // 4)
+    return Response(
+        content=sb_bytes,
+        media_type="image/webp",
+        headers={
+            "Cache-Control": "private, max-age=3600",
+            "X-Storyboard-Cols": "4",
+            "X-Storyboard-Rows": str(used_rows),
+            "X-Storyboard-Frames": str(placed),
+        },
+    )
+
+
+@router.get("/assets/{asset_id}/bookmarks")
+def list_asset_bookmarks(request: Request, asset_id: str) -> dict:
+    return {"items": _c(request).imports._metadata.list_bookmarks(asset_id)}
+
+
+@router.post("/assets/{asset_id}/bookmarks", status_code=201)
+def create_asset_bookmark(request: Request, asset_id: str, body: BookmarkIn) -> dict:
+    return _c(request).imports._metadata.add_bookmark(
+        asset_id,
+        start_seconds=body.start_seconds,
+        end_seconds=body.end_seconds,
+        label=body.label,
+    )
+
+
+@router.delete("/bookmarks/{bookmark_id}")
+def delete_asset_bookmark(request: Request, bookmark_id: str) -> dict:
+    ok = _c(request).imports._metadata.delete_bookmark(bookmark_id)
+    if not ok:
+        raise NotFoundError("书签不存在")
+    return {"ok": True}
+
+
+@router.get("/privacy/status")
+def privacy_status(request: Request) -> dict:
+    metadata = _c(request).imports._metadata
+    raw = metadata.get_setting("privacy_pin") if hasattr(metadata, "get_setting") else None
+    configured = bool(isinstance(raw, dict) and raw.get("hash"))
+    unlocked = _privacy_unlocked(request)
+    private_count = (
+        metadata.count_assets(excluded=False, include_private=True, private_only=True)
+        if unlocked and hasattr(metadata, "count_assets")
+        else 0
+    )
+    return {"pin_configured": configured, "unlocked": unlocked, "private_count": private_count}
+
+
+@router.post("/privacy/pin")
+def set_privacy_pin(request: Request, body: PrivacyPinIn) -> dict:
+    pin = (body.pin or "").strip()
+    if not (4 <= len(pin) <= 12):
+        raise AppError("invalid", "PIN 码长度需在 4～12 位之间。")
+    metadata = _c(request).imports._metadata
+    existing = metadata.get_setting("privacy_pin")
+    if isinstance(existing, dict) and existing.get("hash"):
+        cur = (body.current_pin or "").strip()
+        if _hash_pin(cur, str(existing.get("salt") or "")) != existing.get("hash"):
+            raise AppError("invalid", "当前 PIN 码不正确。", 403)
+    salt = _secrets.token_hex(12)
+    metadata.set_setting("privacy_pin", {"salt": salt, "hash": _hash_pin(pin, salt)})
+    token = _secrets.token_urlsafe(24)
+    _PRIVACY_SESSIONS[token] = _time.monotonic() + _PRIVACY_TTL_SECONDS
+    return {"ok": True, "pin_configured": True, "unlocked": True, "unlock_token": token}
+
+
+@router.post("/privacy/unlock")
+def unlock_privacy(request: Request, body: PrivacyUnlockIn) -> dict:
+    pin = (body.pin or "").strip()
+    metadata = _c(request).imports._metadata
+    existing = metadata.get_setting("privacy_pin")
+    if not (isinstance(existing, dict) and existing.get("hash")):
+        raise AppError("invalid", "尚未设置受保护空间 PIN 码。")
+    if _hash_pin(pin, str(existing.get("salt") or "")) != existing.get("hash"):
+        raise AppError("invalid", "PIN 码不正确。", 403)
+    token = _secrets.token_urlsafe(24)
+    _PRIVACY_SESSIONS[token] = _time.monotonic() + _PRIVACY_TTL_SECONDS
+    return {"ok": True, "unlocked": True, "unlock_token": token}
+
+
+@router.post("/privacy/lock")
+def lock_privacy(request: Request) -> dict:
+    token = (request.headers.get("x-cinevec-unlock") or "").strip()
+    if token:
+        _PRIVACY_SESSIONS.pop(token, None)
+    return {"ok": True, "unlocked": False}
+
+
+@router.get("/plugins/ids")
+def list_plugin_ids(request: Request) -> dict:
+    metadata = _c(request).imports._metadata
+    items = metadata.list_plugin_ids() if hasattr(metadata, "list_plugin_ids") else []
+    return {"items": items}
+
+
+@router.get("/duplicates")
+def list_near_duplicates(
+    request: Request,
+    threshold: float = Query(0.95, ge=0.80, le=0.999),
+    limit: int = Query(50, ge=1, le=200),
+) -> dict:
+    """零新增模型近似媒体查重：复用已有内容特征/Milvus 向量或同名同尺寸/同哈希聚类。"""
+    c = _c(request)
+    metadata = c.imports._metadata
+    unlocked = _privacy_unlocked(request)
+    assets = metadata.list_assets(excluded=False, include_private=unlocked, limit=500)
+    by_id = {a.id: a for a in assets}
+    tags_map = metadata.list_tags_for_assets(list(by_id.keys())) if hasattr(metadata, "list_tags_for_assets") else {}
+    groups: list[dict] = []
+    seen_pairs: set[tuple[str, str]] = set()
+
+    # 1. 优先按相同 ETag 或 (kind, size > 0, display_name 近似) 快速归组
+    by_etag: dict[str, list[Asset]] = {}
+    for a in assets:
+        if a.etag and len(a.etag) >= 8:
+            by_etag.setdefault(a.etag, []).append(a)
+    for etag, members in by_etag.items():
+        if len(members) >= 2:
+            ids_sorted = sorted(m.id for m in members)
+            key = (ids_sorted[0], ids_sorted[1])
+            if key not in seen_pairs:
+                seen_pairs.add(key)
+                groups.append({"reason": "exact_etag", "score": 1.0, "assets": members})
+
+    # 2. 若已接入向量库且有帧向量，按首帧签名/向量近邻探测近似重复
+    if len(groups) < limit and hasattr(metadata, "list_frames"):
+        sigs: list[tuple[Asset, list[float]]] = []
+        for a in assets:
+            frames = metadata.list_frames(a.id)
+            kept = [f for f in frames if f.get("kept") and isinstance((f.get("extra") or {}).get("signature"), list)]
+            if kept:
+                sig = [float(x) for x in kept[0]["extra"]["signature"] if isinstance(x, (int, float))]
+                if sig:
+                    sigs.append((a, sig))
+        for i in range(len(sigs)):
+            if len(groups) >= limit:
+                break
+            a1, s1 = sigs[i]
+            for j in range(i + 1, len(sigs)):
+                a2, s2 = sigs[j]
+                if a1.kind != a2.kind or len(s1) != len(s2):
+                    continue
+                pair = tuple(sorted((a1.id, a2.id)))
+                if pair in seen_pairs:
+                    continue
+                mad = sum(abs(x - y) for x, y in zip(s1, s2)) / max(len(s1), 1)
+                sim = max(0.0, 1.0 - mad / 255.0)
+                if sim >= threshold:
+                    seen_pairs.add(pair)
+                    groups.append({"reason": "visual_near_duplicate", "score": round(sim, 4), "assets": [a1, a2]})
+                    if len(groups) >= limit:
+                        break
+
+    out_groups = []
+    for g in groups[:limit]:
+        items = []
+        for a in g["assets"]:
+            view = _cover_assets(request, [a])[0]
+            view["tags_count"] = len(tags_map.get(a.id) or [])
+            items.append(view)
+        out_groups.append({"reason": g["reason"], "score": g["score"], "items": items})
+    return {"groups": out_groups, "total_groups": len(out_groups), "threshold": threshold}
+
+
+@router.post("/assets/{asset_id}/resolve-play")
+def resolve_asset_play(request: Request, asset_id: str, body: ResolvePlayIn | None = None) -> dict:
+    """标准中立外链播放解析钩子（Media Resolver Hook）：本体不解析任何站点，仅转发给插件声明的 resolve_url。"""
+    c = _c(request)
+    asset = c.imports._metadata.get_asset(asset_id)
+    if asset is None:
+        raise NotFoundError("资源不存在")
+    start_sec = float(body.start_seconds if body else 0.0)
+    ext_ref = getattr(asset, "external_ref", None) or {}
+    source_url = asset_source_url(asset)
+    # 优先检查本地已安装且启用的 resolver 插件（零端口 CLI 协议）
+    plugin_id = getattr(asset, "plugin_id", None)
+    if plugin_id and c.plugin_host is not None:
+        resolved_local = c.plugin_host.resolve_play(plugin_id, asset, start_seconds=start_sec)
+        if resolved_local and (resolved_local.get("play_url") or resolved_local.get("external_url")):
+            return {
+                "mode": "plugin_runner_resolved",
+                "play_url": resolved_local.get("play_url"),
+                "external_url": resolved_local.get("external_url") or source_url,
+                "ttl": resolved_local.get("ttl"),
+            }
+    params = ext_ref.get("params") if isinstance(ext_ref, dict) and isinstance(ext_ref.get("params"), dict) else {}
+    resolve_url = str(params.get("resolve_url") or "").strip()
+    if resolve_url and resolve_url.startswith(("http://", "https://")):
+        import urllib.request as _ureq
+        import json as _json
+
+        payload = _json.dumps(
+            {
+                "asset_id": asset.id,
+                "ref_id": ext_ref.get("ref_id"),
+                "locator": source_url,
+                "start_seconds": start_sec,
+                "plugin_id": getattr(asset, "plugin_id", None),
+            }
+        ).encode("utf-8")
+        req = _ureq.Request(resolve_url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with _ureq.urlopen(req, timeout=8) as resp:
+                resolved = _json.loads(resp.read().decode("utf-8"))
+                return {
+                    "mode": "plugin_resolved",
+                    "play_url": resolved.get("play_url"),
+                    "external_url": resolved.get("external_url") or source_url,
+                    "ttl": resolved.get("ttl"),
+                }
+        except Exception as exc:
+            return {"mode": "fallback_external", "play_url": None, "external_url": source_url, "error": str(exc)}
+    return {"mode": "external_url", "play_url": None, "external_url": source_url}
+
+
+class ProgressIn(BaseModel):
+    position_seconds: float = Field(ge=0.0)
+
+
+class CollectionCreateIn(BaseModel):
+    name: str
+    description: str = ""
+
+
+class CollectionItemsIn(BaseModel):
+    asset_ids: list[str]
+
+
+@router.put("/assets/{asset_id}/progress")
+def update_asset_progress(request: Request, asset_id: str, body: ProgressIn) -> dict:
+    metadata = _c(request).imports._metadata
+    asset = metadata.get_asset(asset_id)
+    if asset is None:
+        raise NotFoundError("资源不存在")
+    if getattr(asset, "is_private", False) and not _privacy_unlocked(request):
+        raise AppError("privacy_locked", "请先解锁受保护空间。", 403)
+    from app.infra.clock import iso as _iso
+
+    updated = metadata.update_asset(
+        asset_id,
+        last_position_seconds=float(body.position_seconds),
+        last_viewed_at=_iso(),
+    )
+    return {
+        "ok": True,
+        "asset_id": updated.id,
+        "last_position_seconds": updated.last_position_seconds,
+        "last_viewed_at": updated.last_viewed_at,
+    }
+
+
+@router.get("/tags")
+def list_popular_tags(
+    request: Request,
+    q: str | None = None,
+    limit: int = Query(50, ge=1, le=200),
+) -> dict:
+    metadata = _c(request).imports._metadata
+    unlocked = _privacy_unlocked(request)
+    items = (
+        metadata.list_popular_tags(q=q, limit=limit, include_private=unlocked)
+        if hasattr(metadata, "list_popular_tags")
+        else []
+    )
+    return {"items": items}
+
+
+@router.get("/assets/{asset_id}/related")
+def list_related_assets(
+    request: Request,
+    asset_id: str,
+    limit: int = Query(8, ge=1, le=24),
+) -> dict:
+    metadata = _c(request).imports._metadata
+    asset = metadata.get_asset(asset_id)
+    if asset is None:
+        raise NotFoundError("资源不存在")
+    unlocked = _privacy_unlocked(request)
+    if getattr(asset, "is_private", False) and not unlocked:
+        raise AppError("privacy_locked", "请先解锁受保护空间。", 403)
+    items = (
+        metadata.list_related_assets(asset_id, limit=limit, include_private=unlocked)
+        if hasattr(metadata, "list_related_assets")
+        else []
+    )
+    return {"items": _cover_assets(request, items)}
+
+
+@router.get("/collections")
+def list_collections(request: Request) -> dict:
+    metadata = _c(request).imports._metadata
+    unlocked = _privacy_unlocked(request)
+    items = metadata.list_collections(include_private=unlocked) if hasattr(metadata, "list_collections") else []
+    return {"items": items}
+
+
+@router.post("/collections")
+def create_collection(request: Request, body: CollectionCreateIn) -> dict:
+    metadata = _c(request).imports._metadata
+    return metadata.create_collection(body.name, body.description)
+
+
+@router.delete("/collections/{collection_id}")
+def delete_collection(request: Request, collection_id: str) -> dict:
+    metadata = _c(request).imports._metadata
+    deleted = metadata.delete_collection(collection_id)
+    return {"deleted": deleted}
+
+
+@router.post("/collections/{collection_id}/items")
+def add_collection_items(request: Request, collection_id: str, body: CollectionItemsIn) -> dict:
+    metadata = _c(request).imports._metadata
+    added = metadata.add_to_collection(collection_id, body.asset_ids)
+    return {"ok": True, "added": added}
+
+
+@router.delete("/collections/{collection_id}/items/{asset_id}")
+def remove_collection_item(request: Request, collection_id: str, asset_id: str) -> dict:
+    metadata = _c(request).imports._metadata
+    removed = metadata.remove_from_collection(collection_id, asset_id)
+    return {"removed": removed}
+
+
+@router.get("/assets/{asset_id}/collections")
+def list_asset_collections(request: Request, asset_id: str) -> dict:
+    metadata = _c(request).imports._metadata
+    ids = metadata.list_asset_collections(asset_id) if hasattr(metadata, "list_asset_collections") else []
+    return {"collection_ids": ids}
+
+
+# =====================================================================
+# Plugin Host, Marketplace & Dynamic Navigation Pages
+# =====================================================================
+
+class RegistryAddIn(BaseModel):
+    url: str
+    name: str | None = None
+
+
+class PluginInstallUrlIn(BaseModel):
+    download_url: str
+    sha256: str | None = None
+
+
+class PluginPatchIn(BaseModel):
+    enabled: bool | None = None
+    config: dict | None = None
+
+
+class PluginActionIn(BaseModel):
+    payload: dict | None = None
+    async_run: bool = False
+
+
+def _plugin_host(request: Request):
+    host = _c(request).plugin_host
+    if host is None:
+        raise AppError("invalid", "插件宿主服务尚未装配。")
+    return host
+
+
+@router.get("/plugins/registries")
+def list_plugin_registries(request: Request) -> dict:
+    return {"items": _plugin_host(request).list_registries()}
+
+
+@router.post("/plugins/registries")
+def add_plugin_registry(request: Request, body: RegistryAddIn) -> dict:
+    return _plugin_host(request).add_registry(body.url, body.name)
+
+
+@router.delete("/plugins/registries/{registry_id}")
+def delete_plugin_registry(request: Request, registry_id: str) -> dict:
+    return {"deleted": _plugin_host(request).remove_registry(registry_id)}
+
+
+@router.get("/plugins/marketplace")
+def get_plugin_marketplace(request: Request) -> dict:
+    return _plugin_host(request).fetch_marketplace()
+
+
+@router.get("/plugins/installed")
+def list_installed_plugins(request: Request) -> dict:
+    return {"items": _plugin_host(request).list_installed()}
+
+
+@router.get("/plugins/nav")
+def list_plugin_nav_pages(request: Request) -> dict:
+    return {"items": _plugin_host(request).list_nav_pages()}
+
+
+@router.get("/plugins/installed/{plugin_id}")
+def get_installed_plugin(request: Request, plugin_id: str) -> dict:
+    return _plugin_host(request).get_plugin(plugin_id)
+
+
+@router.post("/plugins/install/zip")
+async def install_plugin_zip(request: Request, file: UploadFile = File(...)) -> dict:
+    data = await file.read()
+    return _plugin_host(request).install_from_zip(data)
+
+
+@router.post("/plugins/install/url")
+def install_plugin_url(request: Request, body: PluginInstallUrlIn) -> dict:
+    return _plugin_host(request).install_from_url(body.download_url, expected_sha256=body.sha256)
+
+
+@router.patch("/plugins/installed/{plugin_id}")
+def patch_installed_plugin(request: Request, plugin_id: str, body: PluginPatchIn) -> dict:
+    host = _plugin_host(request)
+    out = host.get_plugin(plugin_id)
+    if body.enabled is not None:
+        out = host.set_enabled(plugin_id, body.enabled)
+    if body.config is not None:
+        out = host.update_config(plugin_id, body.config, vault_unlocked=_privacy_unlocked(request))
+    return out
+
+
+@router.delete("/plugins/installed/{plugin_id}")
+def uninstall_plugin(request: Request, plugin_id: str, exclude_assets: bool = False) -> dict:
+    return _plugin_host(request).uninstall(plugin_id, exclude_assets=exclude_assets)
+
+
+@router.post("/plugins/installed/{plugin_id}/actions/{action_id}")
+def run_plugin_action(request: Request, plugin_id: str, action_id: str, body: PluginActionIn | None = None) -> dict:
+    host = _plugin_host(request)
+    payload = body.payload if body else None
+    if body and body.async_run:
+        return host.start_action_async(plugin_id, action_id, payload)
+    return host.run_action_sync(plugin_id, action_id, payload)
+
+
+@router.get("/plugins/installed/{plugin_id}/runs")
+def list_plugin_runs(request: Request, plugin_id: str, limit: int = Query(20, ge=1, le=100)) -> dict:
+    return {"items": _plugin_host(request).list_runs(plugin_id, limit=limit)}
+
+
+@router.get("/plugins/runs/{run_id}")
+def get_plugin_run(request: Request, run_id: str) -> dict:
+    return _plugin_host(request).get_run(run_id)
+
+
+@router.get("/plugins/installed/{plugin_id}/daemon")
+def get_plugin_daemon_status(request: Request, plugin_id: str) -> dict:
+    return _plugin_host(request).daemon_status(plugin_id)
+
+
+@router.post("/plugins/installed/{plugin_id}/daemon/start")
+def start_plugin_daemon(request: Request, plugin_id: str) -> dict:
+    return _plugin_host(request).start_daemon(plugin_id)
+
+
+@router.post("/plugins/installed/{plugin_id}/daemon/stop")
+def stop_plugin_daemon(request: Request, plugin_id: str) -> dict:
+    return _plugin_host(request).stop_daemon(plugin_id)

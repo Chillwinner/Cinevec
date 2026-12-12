@@ -70,16 +70,28 @@ class AuthService:
         return stored or self._preset_secret() or None
 
     def enable(self, payload: dict[str, Any]) -> dict[str, Any]:
-        confirm = payload.get("confirm_customization")
-        if confirm is not True:
-            raise AppError(
-                "confirm_required",
-                "开启登录必须明确确认密钥选择（沿用预设或自定义）。未确认不能启用。",
-                400,
-            )
         mode = payload.get("signing_key_mode")
-        if mode not in {"preset", "custom"}:
-            raise AppError("invalid", "请选择沿用预设或自定义签名密钥。")
+        if mode is None:
+            # 简化开启路径：未显式指定签名模式且未拒绝确认时，后端自动生成高强度随机密钥
+            if payload.get("confirm_customization") is False:
+                raise AppError(
+                    "confirm_required",
+                    "开启登录必须明确确认密钥选择（沿用预设或自定义）。未确认不能启用。",
+                    400,
+                )
+            mode = "auto"
+        elif mode == "auto":
+            pass
+        else:
+            confirm = payload.get("confirm_customization")
+            if confirm is not True:
+                raise AppError(
+                    "confirm_required",
+                    "开启登录必须明确确认密钥选择（沿用预设或自定义）。未确认不能启用。",
+                    400,
+                )
+            if mode not in {"preset", "custom"}:
+                raise AppError("invalid", "请选择沿用预设或自定义签名密钥。")
         username = (payload.get("username") or "").strip()
         password = payload.get("password") or ""
         confirm_pw = payload.get("password_confirm")
@@ -104,7 +116,13 @@ class AuthService:
                 raise AppError("invalid", "账号或密码不正确，无法开启登录。", 401)
             # 不在成功路径回显或记录密码
 
-        secret, source = self._select_secret(mode, payload.get("custom_signing_key"))
+        if mode == "auto":
+            import secrets as _secrets
+
+            secret = self._preset_secret() if len(self._preset_secret()) >= 16 else _secrets.token_urlsafe(32)
+            source = "preset" if secret == self._preset_secret() else "custom"
+        else:
+            secret, source = self._select_secret(mode, payload.get("custom_signing_key"))
         expire = int(payload.get("expire_seconds") or runtime.get("expire_seconds") or 86400)
         if expire < 60 or expire > 60 * 60 * 24 * 30:
             raise AppError("invalid", "令牌有效期须在 60 秒到 30 天之间。")

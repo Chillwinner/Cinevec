@@ -85,15 +85,24 @@ def probe_video(path: Path, settings: Settings | None = None) -> VideoInfo:
     )
 
 
-def extract_png_at(path: Path, time_seconds: float, settings: Settings | None = None) -> bytes:
+def extract_png_at(
+    path: Path,
+    time_seconds: float,
+    settings: Settings | None = None,
+    *,
+    threads: int | None = None,
+) -> bytes:
     exe = resolve_ffmpeg(settings)
-    # -ss 放在输入前做快速定位；单帧管道输出，避免一次抽出全部帧。
-    result = subprocess.run(
+    cmd = [
+        exe,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+    ]
+    if threads and threads > 0:
+        cmd.extend(["-threads", str(int(threads))])
+    cmd.extend(
         [
-            exe,
-            "-hide_banner",
-            "-loglevel",
-            "error",
             "-ss",
             f"{max(time_seconds, 0):.3f}",
             "-i",
@@ -105,13 +114,117 @@ def extract_png_at(path: Path, time_seconds: float, settings: Settings | None = 
             "-vcodec",
             "png",
             "-",
-        ],
-        capture_output=True,
-        check=False,
+        ]
     )
+    # -ss 放在输入前做快速定位；单帧管道输出，避免一次抽出全部帧。
+    result = subprocess.run(cmd, capture_output=True, check=False)
     if result.returncode != 0 or not result.stdout:
         from app.domain.errors import AppError
 
         err = (result.stderr or b"").decode("utf-8", "ignore")[:300]
         raise AppError("frame_extract_failed", f"抽帧失败（t={time_seconds:.3f}s）：{err or '无输出'}")
     return result.stdout
+
+
+def extract_frames_streaming(
+    path: Path,
+    timestamps: list[float],
+    settings: Settings | None = None,
+    *,
+    max_edge: int = 960,
+    threads: int | None = None,
+) -> dict[int, bytes]:
+    """Extract multiple uniformly spaced frames in a single FFmpeg process via MJPEG pipe.
+
+    Returns a mapping ``{index: jpeg_bytes}``. Falls back cleanly to empty dict on non-uniform
+    schedules or decode failure so callers can use ``extract_png_at`` seamlessly.
+    """
+    if len(timestamps) < 3:
+        return {}
+    diffs = [timestamps[i + 1] - timestamps[i] for i in range(len(timestamps) - 1)]
+    avg_step = sum(diffs) / len(diffs)
+    if avg_step <= 0.1:
+        return {}
+    if any(abs(d - avg_step) > max(0.35, avg_step * 0.2) for d in diffs):
+        return {}
+
+    exe = resolve_ffmpeg(settings)
+    fps_expr = f"1/{avg_step:.6f}"
+    vf = f"fps={fps_expr},scale='min({int(max_edge)},iw)':-2"
+    cmd = [exe, "-hide_banner", "-loglevel", "error"]
+    if threads and threads > 0:
+        cmd.extend(["-threads", str(int(threads))])
+    if timestamps[0] > 0.05:
+        cmd.extend(["-ss", f"{timestamps[0]:.3f}"])
+    cmd.extend(
+        [
+            "-i",
+            str(path),
+            "-vf",
+            vf,
+            "-frames:v",
+            str(len(timestamps)),
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "-q:v",
+            "4",
+            "-",
+        ]
+    )
+    result = subprocess.run(cmd, capture_output=True, check=False)
+    if result.returncode != 0 or not result.stdout:
+        return {}
+
+    data = result.stdout
+    frames: list[bytes] = []
+    pos = 0
+    while True:
+        start = data.find(b"\xff\xd8", pos)
+        if start < 0:
+            break
+        end = data.find(b"\xff\xd9", start + 2)
+        if end < 0:
+            break
+        frames.append(data[start : end + 2])
+        pos = end + 2
+    return {i: frames[i] for i in range(min(len(frames), len(timestamps)))}
+
+
+def build_storyboard_webp(
+    frame_blobs: list[bytes],
+    *,
+    cols: int = 4,
+    rows: int = 3,
+    cell_w: int = 320,
+    cell_h: int = 180,
+    quality: int = 72,
+) -> tuple[bytes, int] | None:
+    """Assemble up to cols*rows frames into a single lightweight WebP sprite sheet."""
+    if not frame_blobs:
+        return None
+    from io import BytesIO
+    from PIL import Image, ImageOps
+
+    limit = cols * rows
+    if len(frame_blobs) > limit:
+        picked = [frame_blobs[round(i * (len(frame_blobs) - 1) / (limit - 1))] for i in range(limit)]
+    else:
+        picked = list(frame_blobs)
+    used_rows = max(1, (len(picked) + cols - 1) // cols)
+    sheet = Image.new("RGB", (cols * cell_w, used_rows * cell_h), (10, 10, 12))
+    placed = 0
+    for idx, blob in enumerate(picked):
+        try:
+            with Image.open(BytesIO(blob)) as im:
+                tile = ImageOps.fit(im.convert("RGB"), (cell_w, cell_h), method=Image.Resampling.BILINEAR)
+                sheet.paste(tile, ((idx % cols) * cell_w, (idx // cols) * cell_h))
+                placed += 1
+        except Exception:
+            continue
+    if placed == 0:
+        return None
+    buf = BytesIO()
+    sheet.save(buf, format="WEBP", quality=quality, method=4)
+    return buf.getvalue(), placed

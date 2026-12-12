@@ -46,7 +46,7 @@ export default function ArcIndicator({
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   };
 
-  const tc = formatTime(current.timeSeconds);
+  const tc = current.kind === "video" ? formatTime(current.timeSeconds) : null;
 
   return (
     <div className="arc-indicator-wrap">

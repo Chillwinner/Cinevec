@@ -71,7 +71,14 @@ class SearchService:
         overrides: dict[str, Any] | None = None,
         person_ids: list[str] | None = None,
         person_names: list[str] | None = None,
+        person_mode: str = "or",
+        exclude_person_ids: list[str] | None = None,
         kind: str | None = None,
+        favorite_only: bool = False,
+        plugin_id: str | None = None,
+        min_duration: float | None = None,
+        max_duration: float | None = None,
+        include_private: bool = False,
     ) -> dict[str, Any]:
         if self._jobs is not None:
             self._jobs.set_query_priority(True)
@@ -96,12 +103,17 @@ class SearchService:
                 raise NotConfiguredError("元数据仓储尚未装配，拒绝检索。", code="search_unconfigured")
 
             settings = self._merge_settings(overrides)
-            all_assets = {a.id: a for a in self._metadata.list_assets()}
             assets, filter_expr, active_person_ids, short_circuit = self._apply_asset_filters(
-                all_assets,
                 person_ids=person_ids,
                 person_names=person_names,
+                person_mode=person_mode,
+                exclude_person_ids=exclude_person_ids,
                 kind=kind,
+                favorite_only=favorite_only,
+                plugin_id=plugin_id,
+                min_duration=min_duration,
+                max_duration=max_duration,
+                include_private=include_private,
             )
 
             # 画面查询与文本语义查询均只查 frame 路，不再检索 subtitle 向量
@@ -132,7 +144,13 @@ class SearchService:
                 "items": items,
                 "filters": {
                     "person_ids": active_person_ids,
+                    "person_mode": "and" if str(person_mode or "or").lower() == "and" else "or",
+                    "exclude_person_ids": [str(p).strip() for p in (exclude_person_ids or []) if str(p or "").strip()],
                     "kind": kind if kind in {"image", "video"} else None,
+                    "favorite_only": bool(favorite_only),
+                    "plugin_id": (plugin_id or "").strip() or None,
+                    "min_duration": min_duration,
+                    "max_duration": max_duration,
                 },
                 "metric": settings.metric,
                 "score_meaning": SCORE_MEANING,
@@ -181,6 +199,13 @@ class SearchService:
             source_url = ext_ref.get("source_url") or ext_ref.get("locator")
         data["source_url"] = source_url
         data["cover_key"] = getattr(asset, "cover_key", None)
+        data["plugin_id"] = getattr(asset, "plugin_id", None)
+        data["is_favorite"] = bool(getattr(asset, "is_favorite", False))
+        data["is_private"] = bool(getattr(asset, "is_private", False))
+        data["duration_seconds"] = getattr(asset, "duration_seconds", None)
+        data["last_position_seconds"] = getattr(asset, "last_position_seconds", None)
+        data["storyboard_key"] = getattr(asset, "storyboard_key", None)
+        data["storyboard_url"] = f"/api/assets/{asset.id}/storyboard" if getattr(asset, "storyboard_key", None) else None
         lister = getattr(self._metadata, "list_tags", None) if self._metadata is not None else None
         data["tags"] = list(lister(asset.id)) if callable(lister) else []
         if getattr(asset, "cover_key", None) or data.get("previews"):
@@ -265,11 +290,17 @@ class SearchService:
 
     def _apply_asset_filters(
         self,
-        all_assets: dict[str, Any],
         *,
         person_ids: list[str] | None = None,
         person_names: list[str] | None = None,
+        person_mode: str = "or",
+        exclude_person_ids: list[str] | None = None,
         kind: str | None = None,
+        favorite_only: bool = False,
+        plugin_id: str | None = None,
+        min_duration: float | None = None,
+        max_duration: float | None = None,
+        include_private: bool = False,
     ) -> tuple[dict[str, Any], str | None, list[str], bool]:
         target_pids = [str(p).strip() for p in (person_ids or []) if str(p or "").strip()]
         raw_names = [str(n).strip() for n in (person_names or []) if str(n or "").strip()]
@@ -283,21 +314,67 @@ class SearchService:
             if not target_pids:
                 return {}, None, [], True
 
-        filtered = dict(all_assets)
+        # 使用 SQLite 预过滤替代全表无条件 list_assets()
+        list_kwargs: dict[str, Any] = {"excluded": False}
+        if kind in {"image", "video"}:
+            list_kwargs["kind"] = kind
+        if favorite_only:
+            list_kwargs["favorite_only"] = True
+        if plugin_id and plugin_id.strip():
+            list_kwargs["plugin_id"] = plugin_id.strip()
+        if min_duration is not None:
+            list_kwargs["min_duration"] = float(min_duration)
+        if max_duration is not None:
+            list_kwargs["max_duration"] = float(max_duration)
+        if include_private:
+            list_kwargs["include_private"] = True
+
+        try:
+            candidates = self._metadata.list_assets(**list_kwargs)
+        except TypeError:
+            candidates = self._metadata.list_assets()
+            if kind in {"image", "video"}:
+                candidates = [a for a in candidates if getattr(a, "kind", None) == kind]
+            if favorite_only:
+                candidates = [a for a in candidates if getattr(a, "is_favorite", False)]
+            if plugin_id and plugin_id.strip():
+                candidates = [a for a in candidates if getattr(a, "plugin_id", None) == plugin_id.strip()]
+            if not include_private:
+                candidates = [a for a in candidates if not getattr(a, "is_private", False)]
+
+        filtered = {a.id: a for a in candidates}
         has_person_filter = bool(target_pids or raw_names)
+        pmode = "and" if str(person_mode or "or").lower() == "and" else "or"
         if target_pids:
             lister = getattr(self._metadata, "list_asset_ids_by_people", None)
             if callable(lister):
-                allowed_ids = set(lister(target_pids))
+                try:
+                    allowed_ids = set(lister(target_pids, mode=pmode))
+                except TypeError:
+                    allowed_ids = set(lister(target_pids))
                 filtered = {aid: a for aid, a in filtered.items() if aid in allowed_ids}
-        if kind in {"image", "video"}:
-            filtered = {aid: a for aid, a in filtered.items() if getattr(a, "kind", None) == kind}
 
-        if (has_person_filter or kind in {"image", "video"}) and not filtered:
+        excl_pids = [str(p).strip() for p in (exclude_person_ids or []) if str(p or "").strip()]
+        if excl_pids:
+            lister = getattr(self._metadata, "list_asset_ids_by_people", None)
+            if callable(lister):
+                blocked_ids = set(lister(excl_pids))
+                filtered = {aid: a for aid, a in filtered.items() if aid not in blocked_ids}
+
+        has_any_filter = bool(
+            has_person_filter
+            or excl_pids
+            or kind in {"image", "video"}
+            or favorite_only
+            or (plugin_id and plugin_id.strip())
+            or min_duration is not None
+            or max_duration is not None
+        )
+        if has_any_filter and not filtered:
             return {}, None, target_pids, True
 
         filter_expr: str | None = None
-        if (has_person_filter or kind in {"image", "video"}) and 0 < len(filtered) <= 1000:
+        if has_any_filter and 0 < len(filtered) <= 1000:
             import json as _json
 
             safe_ids = [aid for aid in sorted(filtered.keys())]

@@ -9,6 +9,13 @@
 .venv/
 venv/
 backend/data/*
+!backend/data/.gitkeep
+demo-output/
+*.db
+*.db-shm
+*.db-wal
+*.session
+*.session-journal
 telegram-plugin/
 web/node_modules/
 web/dist/

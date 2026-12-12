@@ -65,7 +65,19 @@ class V1TextSearchIn(BaseModel):
     score_threshold: float | None = None
     person_ids: list[str] | None = None
     person_names: list[str] | None = None
+    person_mode: str = "or"
+    exclude_person_ids: list[str] | None = None
     kind: str | None = None
+    favorite_only: bool = False
+    plugin_id: str | None = None
+    min_duration: float | None = None
+    max_duration: float | None = None
+
+
+class V1BookmarkIn(BaseModel):
+    start_seconds: float
+    end_seconds: float | None = None
+    label: str = ""
 
 
 class V1MetadataSearchIn(BaseModel):
@@ -302,7 +314,13 @@ def v1_search_text(request: Request, body: V1TextSearchIn) -> dict[str, Any]:
             overrides=overrides or None,
             person_ids=body.person_ids,
             person_names=body.person_names,
+            person_mode=body.person_mode,
+            exclude_person_ids=body.exclude_person_ids,
             kind=body.kind,
+            favorite_only=body.favorite_only,
+            plugin_id=body.plugin_id,
+            min_duration=body.min_duration,
+            max_duration=body.max_duration,
         )
     )
 
@@ -421,6 +439,29 @@ def v1_person_avatar(request: Request, person_id: str):
         raise AppError("face_unavailable", "人脸服务尚未装配。")
     data, media_type = svc.avatar_bytes(person_id)
     return Response(content=data, media_type=media_type)
+
+
+@v1_router.get("/assets/{asset_id}/bookmarks")
+def v1_list_bookmarks(request: Request, asset_id: str) -> dict[str, Any]:
+    return {"items": _c(request).imports._metadata.list_bookmarks(asset_id)}
+
+
+@v1_router.post("/assets/{asset_id}/bookmarks", status_code=201)
+def v1_add_bookmark(request: Request, asset_id: str, body: V1BookmarkIn) -> dict[str, Any]:
+    return _c(request).imports._metadata.add_bookmark(
+        asset_id,
+        start_seconds=body.start_seconds,
+        end_seconds=body.end_seconds,
+        label=body.label,
+    )
+
+
+@v1_router.delete("/bookmarks/{bookmark_id}")
+def v1_delete_bookmark(request: Request, bookmark_id: str) -> dict[str, Any]:
+    ok = _c(request).imports._metadata.delete_bookmark(bookmark_id)
+    if not ok:
+        raise NotFoundError("书签不存在")
+    return {"ok": True}
 
 
 @v1_router.post("/assets/{asset_id}/people")
