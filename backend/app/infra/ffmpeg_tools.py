@@ -40,7 +40,7 @@ def resolve_ffmpeg(settings: Settings | None = None) -> str:
 def ffmpeg_status(settings: Settings | None = None) -> dict:
     try:
         exe = resolve_ffmpeg(settings)
-        result = subprocess.run([exe, "-version"], capture_output=True, text=True, check=False)
+        result = subprocess.run([exe, "-version"], capture_output=True, text=True, check=False, timeout=10)
         line = (result.stdout or result.stderr or "").splitlines()
         version = line[0] if line else "ok"
         return {"status": "ok", "message": f"已解析到 FFmpeg：{version}", "path": exe}
@@ -50,12 +50,18 @@ def ffmpeg_status(settings: Settings | None = None) -> dict:
 
 def probe_video(path: Path, settings: Settings | None = None) -> VideoInfo:
     exe = resolve_ffmpeg(settings)
-    result = subprocess.run(
-        [exe, "-hide_banner", "-i", str(path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            [exe, "-hide_banner", "-i", str(path)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=25,
+        )
+    except subprocess.TimeoutExpired as exc:
+        from app.domain.errors import AppError
+
+        raise AppError("media_probe_timeout", f"解析视频元信息超时：{path.name}") from exc
     text = (result.stderr or "") + "\n" + (result.stdout or "")
     duration = 0.0
     match = re.search(r"Duration: (\d+):(\d+):(\d+(?:\.\d+)?)", text)
@@ -117,7 +123,12 @@ def extract_png_at(
         ]
     )
     # -ss 放在输入前做快速定位；单帧管道输出，避免一次抽出全部帧。
-    result = subprocess.run(cmd, capture_output=True, check=False)
+    try:
+        result = subprocess.run(cmd, capture_output=True, check=False, timeout=45)
+    except subprocess.TimeoutExpired as exc:
+        from app.domain.errors import AppError
+
+        raise AppError("frame_extract_timeout", f"抽帧超时（t={time_seconds:.3f}s）：{path.name}") from exc
     if result.returncode != 0 or not result.stdout:
         from app.domain.errors import AppError
 
@@ -173,7 +184,10 @@ def extract_frames_streaming(
             "-",
         ]
     )
-    result = subprocess.run(cmd, capture_output=True, check=False)
+    try:
+        result = subprocess.run(cmd, capture_output=True, check=False, timeout=120)
+    except subprocess.TimeoutExpired:
+        return {}
     if result.returncode != 0 or not result.stdout:
         return {}
 

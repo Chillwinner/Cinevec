@@ -682,8 +682,14 @@ class PluginHostService:
                 with self._lock:
                     self._active_runs[f"{plugin_id}:{run_id}"] = proc
                 assert proc.stdin is not None and proc.stdout is not None
-                proc.stdin.write(json.dumps(payload or {}, ensure_ascii=False).encode("utf-8"))
-                proc.stdin.close()
+                try:
+                    proc.stdin.write(json.dumps(payload or {}, ensure_ascii=False).encode("utf-8"))
+                    proc.stdin.close()
+                except OSError:
+                    try:
+                        proc.stdin.close()
+                    except Exception:
+                        pass
                 for raw in proc.stdout:
                     line = raw.decode("utf-8", errors="replace").strip()
                     if not line:
@@ -717,11 +723,23 @@ class PluginHostService:
                 step = str(exc)
                 logs.append(f"[ERROR] {exc}")
             finally:
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=2)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
                 with self._lock:
                     self._active_runs.pop(f"{plugin_id}:{run_id}", None)
                 if lk is not None:
                     lk.release()
-                _save_run(status, 1.0 if status == "completed" else progress, step, result_data, logs)
+                try:
+                    _save_run(status, 1.0 if status == "completed" else progress, step, result_data, logs)
+                except Exception:
+                    pass
 
         threading.Thread(target=_worker, name=f"plugin-run-{plugin_id}", daemon=True).start()
         return self.get_run(run_id)
@@ -792,16 +810,25 @@ class PluginHostService:
             self._daemon_logs[plugin_id] = [f"[host] daemon started (pid={proc.pid})"]
 
             def _tail() -> None:
-                assert proc.stdout is not None
-                for raw in proc.stdout:
-                    line = raw.decode("utf-8", errors="replace").strip()
-                    if not line:
-                        continue
-                    with self._lock:
-                        buf = self._daemon_logs.setdefault(plugin_id, [])
-                        buf.append(line)
-                        if len(buf) > 100:
-                            del buf[:-100]
+                try:
+                    assert proc.stdout is not None
+                    for raw in proc.stdout:
+                        line = raw.decode("utf-8", errors="replace").strip()
+                        if not line:
+                            continue
+                        with self._lock:
+                            buf = self._daemon_logs.setdefault(plugin_id, [])
+                            buf.append(line)
+                            if len(buf) > 100:
+                                del buf[:-100]
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        if proc.stdout is not None:
+                            proc.stdout.close()
+                    except Exception:
+                        pass
 
             threading.Thread(target=_tail, name=f"plugin-daemon-{plugin_id}", daemon=True).start()
         return self.daemon_status(plugin_id)
@@ -826,6 +853,17 @@ class PluginHostService:
         with self._lock:
             for pid in list(self._daemons.keys()):
                 self.stop_daemon(pid)
+            for key, proc in list(self._active_runs.items()):
+                self._active_runs.pop(key, None)
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=2)
+                    except Exception:
+                        try:
+                            proc.kill()
+                        except Exception:
+                            pass
 
     def resolve_play(self, plugin_id: str, asset, start_seconds: float = 0.0) -> dict[str, Any] | None:
         try:

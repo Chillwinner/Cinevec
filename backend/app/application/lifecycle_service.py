@@ -100,7 +100,18 @@ class LifecycleService:
         asset_id = job.asset_id
         asset = self._metadata.get_asset(asset_id or "")
         if asset is None:
-            raise NotFoundError("资源不存在")
+            try:
+                self._tasks.update_job(
+                    job.id,
+                    status="completed",
+                    stage="purge_skipped",
+                    step="资源已移除，跳过清理。",
+                    progress=1,
+                    lease_until=None,
+                )
+            except Exception:
+                pass
+            return "completed"
         if not asset.excluded:
             self._tasks.update_job(
                 job.id,
