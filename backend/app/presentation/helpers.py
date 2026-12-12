@@ -114,6 +114,10 @@ def apply_asset_patch(container: Container, asset_id: str, payload: dict[str, An
             raise AppError("invalid", "lifecycle 仅支持 active、missing 或 source_invalid。")
         updates["lifecycle"] = val
         updates["source_deleted"] = val == "source_invalid"
+    if "is_favorite" in payload and payload["is_favorite"] is not None:
+        updates["is_favorite"] = bool(payload["is_favorite"])
+    if "is_private" in payload and payload["is_private"] is not None:
+        updates["is_private"] = bool(payload["is_private"])
     updated = metadata.update_asset(asset_id, **updates) if updates else asset
     tags_svc = container.tags
     if "tags" in payload and payload["tags"] is not None:

@@ -35,12 +35,21 @@ export type Asset = {
   fully_deleted?: boolean;
   s3_original_untouched?: boolean;
   can_restore?: boolean;
+  size?: number | null;
   origin?: string;
   store_original?: boolean;
   display_name?: string;
   description?: string;
   cover_key?: string | null;
   plugin_id?: string | null;
+  is_favorite?: boolean;
+  is_private?: boolean;
+  duration_seconds?: number | null;
+  storyboard_key?: string | null;
+  storyboard_url?: string | null;
+  last_position_seconds?: number | null;
+  last_viewed_at?: string | null;
+  tags_count?: number;
   external_ref?: Record<string, unknown> | null;
   source_url?: string | null;
   tags?: string[];
@@ -332,6 +341,10 @@ export type SearchHit = {
   external_ref?: Record<string, unknown> | null;
   source_url?: string | null;
   tags?: string[];
+  is_favorite?: boolean;
+  is_private?: boolean;
+  duration_seconds?: number | null;
+  last_position_seconds?: number | null;
   subtitle_hits?: { unit_index: number; time_seconds: number | null; score: number; excerpt?: string | null }[];
   person_id?: string | null;
   person_name?: string | null;
@@ -351,6 +364,128 @@ export type LexicalHit = Asset & {
   matched_on?: string[];
   filename?: string;
   tags?: string[];
+};
+
+export type PopularTag = {
+  tag: string;
+  count: number;
+};
+
+export type MediaCollection = {
+  id: string;
+  name: string;
+  description: string;
+  item_count: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PluginConfigField = {
+  key: string;
+  label: string;
+  type: "string" | "password" | "number" | "boolean" | "select" | "textarea";
+  default?: unknown;
+  placeholder?: string;
+  help?: string;
+  group?: "basic" | "advanced";
+  options?: { value: string; label: string }[];
+};
+
+export type PluginActionDef = {
+  id: string;
+  label: string;
+  description?: string;
+  async?: boolean;
+  ui_hint?: "select_list" | "auth" | "default";
+};
+
+export type PluginNavPage = {
+  id: string;
+  name: string;
+  label: string;
+  icon: string;
+  workspace: string;
+};
+
+export type InstalledPlugin = {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  enabled: boolean;
+  manifest: {
+    id: string;
+    name: string;
+    version: string;
+    description?: string;
+    capabilities?: string[];
+    runtime?: string;
+    nav_entry?: { label: string; icon?: string } | null;
+    workspace?: string;
+    config_schema?: PluginConfigField[];
+    actions?: PluginActionDef[];
+  };
+  config: Record<string, unknown>;
+  capabilities: string[];
+  nav_entry?: { label: string; icon?: string } | null;
+  workspace?: string | null;
+  runtime: string;
+  daemon: { running: boolean; pid: number | null; logs: string[] };
+  source_url?: string | null;
+  installed_at: string;
+  updated_at: string;
+};
+
+export type PluginRegistry = {
+  id: string;
+  name: string;
+  url: string;
+  created_at: string;
+};
+
+export type MarketplacePlugin = {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  capabilities: string[];
+  runtime: string;
+  download_url: string;
+  downloads?: Record<string, string>;
+  sha256?: string;
+  registry_id: string;
+  registry_name: string;
+  installed: boolean;
+  installed_version: string | null;
+  enabled: boolean;
+};
+
+export type PluginRun = {
+  id: string;
+  plugin_id: string;
+  action_id: string;
+  status: "running" | "completed" | "failed" | "waiting_auth";
+  progress: number;
+  step: string;
+  result: Record<string, unknown> | null;
+  logs: string[];
+  created_at: string;
+  updated_at: string;
+};
+
+export type PluginCandidate = {
+  ref_id: string;
+  message_id?: number;
+  chat_id?: string | number;
+  title: string;
+  kind: "image" | "video";
+  duration_seconds?: number | null;
+  size_bytes?: number | null;
+  thumb_data_url?: string | null;
+  source_url?: string | null;
+  date?: string | null;
+  caption?: string | null;
+  already_imported?: boolean;
 };
 
 export type JobCard = {
@@ -478,4 +613,25 @@ export type AuthPublicStatus = {
   expire_seconds: number;
   message: string;
   status?: string;
+};
+
+export type AssetBookmark = {
+  id: string;
+  asset_id: string;
+  start_seconds: number;
+  end_seconds: number | null;
+  label: string;
+  created_at: string;
+};
+
+export type PrivacyStatus = {
+  pin_configured: boolean;
+  unlocked: boolean;
+  private_count: number;
+};
+
+export type DuplicateGroup = {
+  reason: string;
+  score: number;
+  items: Asset[];
 };

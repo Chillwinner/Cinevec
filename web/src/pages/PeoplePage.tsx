@@ -680,6 +680,16 @@ export default function PeoplePage() {
           <ScreeningRoom
             key={screening.assetId}
             target={screening}
+            items={detail ? detail.items.map(personItemToTarget) : undefined}
+            activeIndex={detail ? Math.max(0, detail.items.findIndex((it) => it.asset_id === screening.assetId)) : undefined}
+            onSelectIndex={
+              detail
+                ? (idx) => {
+                    const next = detail.items[idx];
+                    if (next) setScreening(personItemToTarget(next));
+                  }
+                : undefined
+            }
             onClose={() => setScreening(null)}
           />
         ) : null}

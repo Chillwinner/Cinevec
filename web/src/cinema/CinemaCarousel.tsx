@@ -101,7 +101,8 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
       alpha: true,
       powerPreference: "high-performance",
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const lowSpec = (navigator.hardwareConcurrency || 8) <= 4;
+    renderer.setPixelRatio(lowSpec ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.setClearColor(0x080808, 1);
     host.appendChild(renderer.domElement);
@@ -199,11 +200,18 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
 
           tex.needsUpdate = true;
           mat.uniforms.map.value = tex;
+          idleFrames = 0;
           gsap.to(mat.uniforms.uContentAlpha, {
             value: 1,
             duration: 0.55,
             delay: Math.min(idx * 0.02, 0.16),
             ease: "power2.out",
+            onUpdate: () => {
+              idleFrames = 0;
+            },
+            onComplete: () => {
+              idleFrames = 0;
+            },
           });
           resolve();
         };
@@ -259,6 +267,7 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
       if (destroyed || queueCursor >= order.length) return;
       const idx = order[queueCursor++];
       void loadSlideTexture(items[idx], mats[idx], idx).finally(() => {
+        idleFrames = 0;
         if (!destroyed) pumpNext();
       });
     };
@@ -283,6 +292,10 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
     let lightCurX = 0;
     let lightCurY = 0;
     let lastReportedIdx = -1;
+    let lastReportedFloat = Number.NaN;
+    let idleFrames = 0;
+    let lastHoverNdcX = 999;
+    let lastHoverNdcY = 999;
 
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
@@ -425,7 +438,8 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
       camera.aspect = width / height;
       camera.position.z = camDist;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      const lowSpec = (navigator.hardwareConcurrency || 8) <= 4;
+    renderer.setPixelRatio(lowSpec ? 1 : Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(width, height);
 
       pos = curUnits * layout.spacing;
@@ -471,6 +485,24 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
       lightCurX += (lightTargetX - lightCurX) * 0.1;
       lightCurY += (lightTargetY - lightCurY) * 0.1;
       lightPos.set(lightCurX, lightCurY, layout.lightDist);
+
+      const pointerMoved = Math.abs(hoverNdcX - lastHoverNdcX) > 0.002 || Math.abs(hoverNdcY - lastHoverNdcY) > 0.002;
+      const moving =
+        isDragging ||
+        Math.abs(target - pos) > 0.08 ||
+        Math.abs(smoothedVel) > 0.02 ||
+        Math.abs(lightTargetX - lightCurX) > 0.15 ||
+        Math.abs(lightTargetY - lightCurY) > 0.15 ||
+        pointerMoved;
+
+      if (!moving && idleFrames > 20) {
+        return;
+      }
+      idleFrames = moving ? 0 : idleFrames + 1;
+      if (pointerMoved) {
+        lastHoverNdcX = hoverNdcX;
+        lastHoverNdcY = hoverNdcY;
+      }
 
       // 悬停 Raycast
       if (hasPointer && !isDragging) {
@@ -527,10 +559,13 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
 
       const floatIdx = -pos / layout.spacing;
       const activeIdx = ((Math.round(floatIdx) % n) + n) % n;
-      if (activeIdx !== lastReportedIdx) {
+      const idxChanged = activeIdx !== lastReportedIdx;
+      const floatChanged = Number.isNaN(lastReportedFloat) || Math.abs(floatIdx - lastReportedFloat) > 0.015;
+      if (idxChanged || floatChanged) {
         lastReportedIdx = activeIdx;
+        lastReportedFloat = floatIdx;
+        callbacksRef.current.onActiveChange?.(activeIdx, floatIdx);
       }
-      callbacksRef.current.onActiveChange?.(activeIdx, floatIdx);
     };
 
     raf = requestAnimationFrame(tick);

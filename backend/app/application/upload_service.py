@@ -274,6 +274,7 @@ class UploadService:
                 "subtitle_relative_path": item_meta.get("subtitle_relative_path"),
                 "description": description,
                 "plugin_id": plugin_id,
+                "duration_seconds": item_meta.get("duration_seconds"),
             }
             if ref:
                 row["external_ref"] = ref
@@ -299,6 +300,30 @@ class UploadService:
 
         assets, jobs = self._imports.import_items(platform.id, import_items)
         self._attach_local_work(assets, jobs, local_spools)
+        # 若插件直接提供 duration_seconds，或本地落盘了视频文件，立即记录时长
+        by_key_dur = {a.object_key: a for a in assets}
+        for item_row in import_items:
+            raw_dur = item_row.get("duration_seconds")
+            target = by_key_dur.get(item_row.get("object_key", ""))
+            if target is not None and target.kind == "video" and raw_dur is not None:
+                try:
+                    d = float(raw_dur)
+                    if d > 0:
+                        self._imports._metadata.update_asset(target.id, duration_seconds=d)
+                except Exception:
+                    pass
+        for sp in local_spools:
+            if sp.get("kind") == "video":
+                target = by_key_dur.get(sp.get("object_key", ""))
+                if target is not None and not getattr(target, "duration_seconds", None):
+                    try:
+                        from app.infra.ffmpeg_tools import probe_video
+
+                        info = probe_video(Path(sp["path"]))
+                        if info.duration_seconds and info.duration_seconds > 0:
+                            self._imports._metadata.update_asset(target.id, duration_seconds=float(info.duration_seconds))
+                    except Exception:
+                        pass
         if pending_tags and self._tags is not None:
             by_key = {a.object_key: a for a in assets}
             for obj_key, tag_list in pending_tags:

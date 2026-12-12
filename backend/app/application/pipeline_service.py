@@ -47,6 +47,8 @@ class PipelineService:
         self._sampler = sampler
         self._preview_pool = ThreadPoolExecutor(max_workers=4)
         self._preview_futures: dict[str, list[Future]] = {}
+        self._storyboard_frames: dict[str, list[bytes]] = {}
+        self._stream_frames: dict[str, dict[int, bytes]] = {}
         self._preview_lock = threading.Lock()
         self._cleaner = cleaner
         self._settings_getter = settings_getter
@@ -168,6 +170,11 @@ class PipelineService:
                 "approx_frames": info.approx_frames,
             }
             ck["probed"] = True
+            if info.duration_seconds and info.duration_seconds > 0:
+                try:
+                    self._metadata.update_asset(asset.id, duration_seconds=float(info.duration_seconds))
+                except Exception:
+                    pass
             saved = self._persist(
                 job.id,
                 stage="probe",
@@ -225,7 +232,20 @@ class PipelineService:
         if saved == "paused":
             return "paused"
         try:
-            png = self._sampler.extract_one(work, point)
+            stream_map = self._stream_frames.get(job.id)
+            if stream_map is None and len(plan) >= 3 and work.is_file():
+                try:
+                    from app.infra.ffmpeg_tools import extract_frames_streaming
+
+                    ts = [float(p["time_seconds"]) for p in plan]
+                    stream_map = extract_frames_streaming(work, ts)
+                except Exception:
+                    stream_map = {}
+                self._stream_frames[job.id] = stream_map
+            if stream_map and point.index in stream_map:
+                png = stream_map.pop(point.index)
+            else:
+                png = self._sampler.extract_one(work, point)
         except AppError as exc:
             frame = PreparedFrame(
                 index=point.index,
@@ -267,6 +287,10 @@ class PipelineService:
         preview_key = f"previews/{asset.id}/frame_{point.index:06d}.jpg"
         preview_bytes = render_preview(image, settings)
         self._submit_preview_upload(job.id, preview_key, preview_bytes)
+        with self._preview_lock:
+            sb_list = self._storyboard_frames.setdefault(job.id, [])
+            if len(sb_list) < 24:
+                sb_list.append(preview_bytes)
         if not ck.get("auto_cover_key"):
             ck["auto_cover_key"] = preview_key
         encode_path = self._stage_video_encode(job, ck, point.index, png, image, settings)
@@ -407,6 +431,9 @@ class PipelineService:
 
     def _finish_media(self, job_id: str, asset_id: str, ck: dict[str, Any], note: str) -> Job | str:
         self._flush_preview_uploads(job_id)
+        with self._preview_lock:
+            self._storyboard_frames.pop(job_id, None)
+            self._stream_frames.pop(job_id, None)
         ck["media_done"] = True
         if hasattr(self._metadata, "update_asset"):
             asset = self._metadata.get_asset(asset_id)
@@ -414,6 +441,9 @@ class PipelineService:
             fields: dict[str, Any] = {"status": "media_ready", "index_state": "media_ready"}
             if asset and not getattr(asset, "cover_key", None) and ck.get("auto_cover_key"):
                 fields["cover_key"] = ck["auto_cover_key"]
+            vinfo = ck.get("video_info")
+            if isinstance(vinfo, dict) and vinfo.get("duration_seconds"):
+                fields["duration_seconds"] = float(vinfo["duration_seconds"])
             if asset and asset.excluded:
                 fields["lifecycle"] = "excluded"
             elif asset and asset.lifecycle == "pending_update":

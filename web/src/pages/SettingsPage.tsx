@@ -18,6 +18,7 @@ import { api } from "../api";
 import { useAuth } from "../AuthContext";
 import { useI18n } from "../i18n";
 import ConnectDrive, { probeLabel } from "../components/ConnectDrive";
+import PluginCenterPanel from "../components/PluginCenterPanel";
 import { Banner, Empty, PageHead, Pill } from "../components/ui";
 import { EASE, softSpring } from "../motion";
 import type { AppSettings, FaceSettings, SampleSettings, Source, SystemStatus } from "../types";
@@ -207,9 +208,8 @@ export default function SettingsPage() {
         username: authUser,
         password: authPass,
         password_confirm: authPass2,
-        signing_key_mode: keyMode,
-        custom_signing_key: keyMode === "custom" ? customKey : undefined,
-        confirm_customization: confirmChoice,
+        signing_key_mode: "auto",
+        confirm_customization: true,
       });
       if (result.token) rememberToken({ token: result.token, username: result.username, expires_in: result.expires_in });
       setAuthPass("");
@@ -308,6 +308,8 @@ export default function SettingsPage() {
           </motion.div>
         ) : null}
       </AnimatePresence>
+
+      <PluginCenterPanel />
 
       {draft && settings ? (
         <Panel
@@ -545,25 +547,9 @@ export default function SettingsPage() {
               <label className="field"><span>{t("Password (min 8 chars)", "密码（至少 8 位）")}</span><input className="input" type="password" autoComplete="new-password" value={authPass} onChange={(event) => setAuthPass(event.target.value)} /></label>
               <label className="field"><span>{t("Confirm password", "再输一次")}</span><input className="input" type="password" autoComplete="new-password" value={authPass2} onChange={(event) => setAuthPass2(event.target.value)} /></label>
             </div>
-            <div className="mode-grid compact">
-              <button type="button" className={`mode-card${keyMode === "preset" ? " active" : ""}`} onClick={() => setKeyMode("preset")} disabled={!auth?.preset_available}>
-                <strong>{t("Use local preset", "沿用本机预设")}</strong>
-                <span className="mode-hint">{auth?.preset_available ? t("Use local dev config.", "使用本地开发配置。") : t("No preset available.", "当前没有预设。")}</span>
-              </button>
-              <button type="button" className={`mode-card${keyMode === "custom" ? " active" : ""}`} onClick={() => setKeyMode("custom")}>
-                <strong>{t("Custom key", "自定义密钥")}</strong>
-                <span className="mode-hint">{t("Provide your own signing key.", "自己设签名密钥。")}</span>
-              </button>
-            </div>
-            {keyMode === "custom" ? (
-              <label className="field"><span>{t("Custom key (min 16 chars)", "自定义密钥（至少 16 位）")}</span><input className="input" type="password" autoComplete="off" value={customKey} onChange={(event) => setCustomKey(event.target.value)} /></label>
-            ) : null}
-            <label className="check-row">
-              <input type="checkbox" checked={confirmChoice} onChange={(event) => setConfirmChoice(event.target.checked)} />
-              {t("I confirm enabling authentication for Web UI and API", "我确认开启后接口需要登录")}
-            </label>
+            <p className="hint">{t("A high-entropy JWT signing key is generated automatically on the backend.", "后端将自动生成高强度随机签名密钥，无需手动输入。")}</p>
             <div className="panel-actions">
-              <button type="button" className="btn primary" disabled={busy || !confirmChoice} onClick={() => void enableAuth()}>{t("Enable Auth", "开启登录")}</button>
+              <button type="button" className="btn primary" disabled={busy || !authUser.trim() || authPass.length < 8 || authPass !== authPass2} onClick={() => void enableAuth()}>{t("Enable Auth", "开启登录")}</button>
             </div>
           </div>
         )}
@@ -822,7 +808,9 @@ export default function SettingsPage() {
               </div>
             ) : null}
 
-            {draft && settings ? (
+            <PluginCenterPanel />
+
+      {draft && settings ? (
               <div className="panel flat">
                 <h3>{t("Custom Video Sampling & Frame Filter Thresholds", "自定义抽帧模式与帧过滤阈值")}</h3>
                 <p className="hint">{t("Fine-tune sampling modes, black/blur/duplicate frame filtering, and preview quality.", "精细调整抽帧方式、黑帧/模糊/重复帧过滤阈值与预览图尺寸质量。")}</p>

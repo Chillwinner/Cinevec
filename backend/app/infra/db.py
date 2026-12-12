@@ -606,6 +606,115 @@ def init_db(conn: sqlite3.Connection) -> None:
             "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (15, ?)",
             (iso(),),
         )
+    if _current_version(conn) < 16:
+        _add_columns(
+            conn,
+            "assets",
+            [
+                ("is_favorite", "INTEGER NOT NULL DEFAULT 0"),
+                ("is_private", "INTEGER NOT NULL DEFAULT 0"),
+                ("duration_seconds", "REAL"),
+                ("storyboard_key", "TEXT"),
+            ],
+        )
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS asset_bookmarks (
+                id TEXT PRIMARY KEY,
+                asset_id TEXT NOT NULL,
+                start_seconds REAL NOT NULL,
+                end_seconds REAL,
+                label TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(asset_id) REFERENCES assets(id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_asset_bookmarks_asset ON asset_bookmarks(asset_id);
+            CREATE INDEX IF NOT EXISTS idx_assets_favorite ON assets(is_favorite);
+            CREATE INDEX IF NOT EXISTS idx_assets_private ON assets(is_private);
+            """
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (16, ?)",
+            (iso(),),
+        )
+    if _current_version(conn) < 17:
+        _add_columns(
+            conn,
+            "assets",
+            [
+                ("last_position_seconds", "REAL"),
+                ("last_viewed_at", "TEXT"),
+            ],
+        )
+        conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_assets_last_viewed ON assets(last_viewed_at);
+            CREATE TABLE IF NOT EXISTS collections (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS collection_items (
+                collection_id TEXT NOT NULL,
+                asset_id TEXT NOT NULL,
+                position INTEGER NOT NULL DEFAULT 0,
+                added_at TEXT NOT NULL,
+                PRIMARY KEY (collection_id, asset_id),
+                FOREIGN KEY(collection_id) REFERENCES collections(id) ON DELETE CASCADE,
+                FOREIGN KEY(asset_id) REFERENCES assets(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_collection_items_asset ON collection_items(asset_id);
+            """
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (17, ?)",
+            (iso(),),
+        )
+    if _current_version(conn) < 18:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS plugin_registries (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                url TEXT NOT NULL UNIQUE,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS installed_plugins (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                version TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                manifest_json TEXT NOT NULL,
+                config_json TEXT NOT NULL DEFAULT '{}',
+                api_token_id TEXT,
+                api_token_secret TEXT,
+                install_dir TEXT NOT NULL,
+                source_url TEXT,
+                installed_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS plugin_runs (
+                id TEXT PRIMARY KEY,
+                plugin_id TEXT NOT NULL,
+                action_id TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'running',
+                progress REAL NOT NULL DEFAULT 0,
+                step TEXT NOT NULL DEFAULT '',
+                result_json TEXT,
+                logs_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_plugin_runs_plugin ON plugin_runs(plugin_id, created_at DESC);
+            """
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (18, ?)",
+            (iso(),),
+        )
     conn.commit()
 
 

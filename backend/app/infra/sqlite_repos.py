@@ -69,6 +69,12 @@ def _asset_from_row(row: sqlite3.Row) -> Asset:
         description=_row_val(row, "description", "") or "",
         cover_key=_row_val(row, "cover_key"),
         plugin_id=_row_val(row, "plugin_id"),
+        is_favorite=bool(_row_val(row, "is_favorite", 0)),
+        is_private=bool(_row_val(row, "is_private", 0)),
+        duration_seconds=float(row["duration_seconds"]) if _row_val(row, "duration_seconds") is not None else None,
+        storyboard_key=_row_val(row, "storyboard_key"),
+        last_position_seconds=float(row["last_position_seconds"]) if _row_val(row, "last_position_seconds") is not None else None,
+        last_viewed_at=_row_val(row, "last_viewed_at"),
     )
 
 
@@ -313,6 +319,16 @@ class SqliteMetadataRepository:
         indexed: bool | None = None,
         query: str | None = None,
         ref_id: str | None = None,
+        favorite_only: bool | None = None,
+        plugin_id: str | None = None,
+        min_duration: float | None = None,
+        max_duration: float | None = None,
+        include_private: bool = False,
+        private_only: bool = False,
+        playable_only: bool | None = None,
+        untagged: bool | None = None,
+        collection_id: str | None = None,
+        recently_viewed: bool | None = None,
     ) -> tuple[str, list[Any]]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -334,6 +350,30 @@ class SqliteMetadataRepository:
             clauses.append("COALESCE(index_state, '') = 'ready'")
         elif indexed is False:
             clauses.append("COALESCE(index_state, '') != 'ready'")
+        if favorite_only is True:
+            clauses.append("COALESCE(is_favorite, 0) = 1")
+        if plugin_id and plugin_id.strip():
+            clauses.append("plugin_id = ?")
+            params.append(plugin_id.strip())
+        if min_duration is not None:
+            clauses.append("duration_seconds IS NOT NULL AND duration_seconds >= ?")
+            params.append(float(min_duration))
+        if max_duration is not None:
+            clauses.append("duration_seconds IS NOT NULL AND duration_seconds <= ?")
+            params.append(float(max_duration))
+        if private_only:
+            clauses.append("COALESCE(is_private, 0) = 1")
+        elif not include_private:
+            clauses.append("COALESCE(is_private, 0) = 0")
+        if playable_only is True:
+            clauses.append("COALESCE(source_deleted, 0) = 0 AND COALESCE(origin, 'external') != 'plugin'")
+        if untagged is True:
+            clauses.append("NOT EXISTS (SELECT 1 FROM asset_tags ut WHERE ut.asset_id = assets.id)")
+        if collection_id and collection_id.strip():
+            clauses.append("EXISTS (SELECT 1 FROM collection_items ci WHERE ci.asset_id = assets.id AND ci.collection_id = ?)")
+            params.append(collection_id.strip())
+        if recently_viewed is True:
+            clauses.append("last_viewed_at IS NOT NULL")
         if query:
             like = self._like_contains(query.strip())
             clauses.append(
@@ -359,6 +399,17 @@ class SqliteMetadataRepository:
         indexed: bool | None = None,
         query: str | None = None,
         ref_id: str | None = None,
+        favorite_only: bool | None = None,
+        plugin_id: str | None = None,
+        min_duration: float | None = None,
+        max_duration: float | None = None,
+        include_private: bool = False,
+        private_only: bool = False,
+        playable_only: bool | None = None,
+        untagged: bool | None = None,
+        collection_id: str | None = None,
+        recently_viewed: bool | None = None,
+        sort: str | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> list[Asset]:
@@ -370,8 +421,28 @@ class SqliteMetadataRepository:
             indexed=indexed,
             query=query,
             ref_id=ref_id,
+            favorite_only=favorite_only,
+            plugin_id=plugin_id,
+            min_duration=min_duration,
+            max_duration=max_duration,
+            include_private=include_private,
+            private_only=private_only,
+            playable_only=playable_only,
+            untagged=untagged,
+            collection_id=collection_id,
+            recently_viewed=recently_viewed,
         )
-        sql = f"SELECT * FROM assets {where} ORDER BY created_at DESC"
+        if sort == "random":
+            order_clause = "ORDER BY RANDOM()"
+        elif sort == "duration_desc":
+            order_clause = "ORDER BY (duration_seconds IS NULL), duration_seconds DESC, created_at DESC"
+        elif sort == "duration_asc":
+            order_clause = "ORDER BY (duration_seconds IS NULL), duration_seconds ASC, created_at DESC"
+        elif sort == "last_viewed":
+            order_clause = "ORDER BY (last_viewed_at IS NULL), last_viewed_at DESC, created_at DESC"
+        else:
+            order_clause = "ORDER BY created_at DESC"
+        sql = f"SELECT * FROM assets {where} {order_clause}"
         if limit is not None:
             sql += " LIMIT ? OFFSET ?"
             params.extend([int(limit), int(offset)])
@@ -388,6 +459,16 @@ class SqliteMetadataRepository:
         indexed: bool | None = None,
         query: str | None = None,
         ref_id: str | None = None,
+        favorite_only: bool | None = None,
+        plugin_id: str | None = None,
+        min_duration: float | None = None,
+        max_duration: float | None = None,
+        include_private: bool = False,
+        private_only: bool = False,
+        playable_only: bool | None = None,
+        untagged: bool | None = None,
+        collection_id: str | None = None,
+        recently_viewed: bool | None = None,
     ) -> int:
         where, params = self._asset_filter_sql(
             source_id,
@@ -397,9 +478,39 @@ class SqliteMetadataRepository:
             indexed=indexed,
             query=query,
             ref_id=ref_id,
+            favorite_only=favorite_only,
+            plugin_id=plugin_id,
+            min_duration=min_duration,
+            max_duration=max_duration,
+            include_private=include_private,
+            private_only=private_only,
+            playable_only=playable_only,
+            untagged=untagged,
+            collection_id=collection_id,
+            recently_viewed=recently_viewed,
         )
         row = self._conn.execute(f"SELECT COUNT(*) AS n FROM assets {where}", params).fetchone()
         return int(row["n"] if row else 0)
+
+    def get_assets_by_ids(self, asset_ids: list[str]) -> dict[str, Asset]:
+        cleaned = list(dict.fromkeys(str(aid or "").strip() for aid in asset_ids if str(aid or "").strip()))
+        if not cleaned:
+            return {}
+        out: dict[str, Asset] = {}
+        for i in range(0, len(cleaned), 500):
+            chunk = cleaned[i : i + 500]
+            ph = ",".join("?" for _ in chunk)
+            rows = self._conn.execute(f"SELECT * FROM assets WHERE id IN ({ph})", tuple(chunk)).fetchall()
+            for r in rows:
+                a = _asset_from_row(r)
+                out[a.id] = a
+        return out
+
+    def list_plugin_ids(self) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT DISTINCT plugin_id FROM assets WHERE plugin_id IS NOT NULL AND TRIM(plugin_id) != '' AND COALESCE(excluded, 0) = 0 ORDER BY plugin_id"
+        ).fetchall()
+        return [str(r["plugin_id"]) for r in rows]
 
     def list_object_keys(self, source_id: str | None = None) -> list[str]:
         if source_id:
@@ -569,12 +680,14 @@ class SqliteMetadataRepository:
             "source_deleted", "vector_purge_status", "vector_purge_message",
             "artifact_purge_status", "artifact_purge_message",
             "origin", "display_name", "external_ref", "description", "cover_key",
+            "plugin_id", "is_favorite", "is_private", "duration_seconds", "storyboard_key",
+            "last_position_seconds", "last_viewed_at",
         }
         updates: dict[str, Any] = {}
         for key, value in fields.items():
             if key not in allowed:
                 continue
-            if key in {"vectorize", "excluded", "source_deleted"}:
+            if key in {"vectorize", "excluded", "source_deleted", "is_favorite", "is_private"}:
                 value = int(bool(value))
             if key == "external_ref" and not isinstance(value, str):
                 value = _dump_json_obj(value)
@@ -1873,11 +1986,28 @@ class SqliteMetadataRepository:
         ).fetchall()
         return [str(r["id"]) for r in rows]
 
-    def list_asset_ids_by_people(self, person_ids: list[str]) -> set[str]:
-        cleaned = [str(pid or "").strip() for pid in person_ids if str(pid or "").strip()]
+    def list_asset_ids_by_people(self, person_ids: list[str], *, mode: str = "or") -> set[str]:
+        cleaned = list(dict.fromkeys(str(pid or "").strip() for pid in person_ids if str(pid or "").strip()))
         if not cleaned:
             return set()
         placeholders = ",".join("?" for _ in cleaned)
+        if str(mode or "or").lower() == "and" and len(cleaned) > 1:
+            rows = self._conn.execute(
+                f"""
+                SELECT links.asset_id
+                FROM (
+                    SELECT asset_id, person_id FROM faces WHERE person_id IN ({placeholders})
+                    UNION
+                    SELECT asset_id, person_id FROM asset_people WHERE person_id IN ({placeholders})
+                ) links
+                JOIN people p ON p.id = links.person_id
+                WHERE COALESCE(p.hidden, 0) = 0
+                GROUP BY links.asset_id
+                HAVING COUNT(DISTINCT links.person_id) >= ?
+                """,
+                tuple(cleaned + cleaned + [len(cleaned)]),
+            ).fetchall()
+            return {str(r["asset_id"]) for r in rows}
         rows = self._conn.execute(
             f"""
             SELECT DISTINCT links.asset_id
@@ -1892,6 +2022,218 @@ class SqliteMetadataRepository:
             tuple(cleaned + cleaned),
         ).fetchall()
         return {str(r["asset_id"]) for r in rows}
+
+    def list_bookmarks(self, asset_id: str) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT * FROM asset_bookmarks WHERE asset_id = ? ORDER BY start_seconds ASC, created_at ASC",
+            (asset_id,),
+        ).fetchall()
+        return [
+            {
+                "id": str(r["id"]),
+                "asset_id": str(r["asset_id"]),
+                "start_seconds": float(r["start_seconds"]),
+                "end_seconds": float(r["end_seconds"]) if r["end_seconds"] is not None else None,
+                "label": str(r["label"] or ""),
+                "created_at": str(r["created_at"]),
+            }
+            for r in rows
+        ]
+
+    def add_bookmark(
+        self,
+        asset_id: str,
+        *,
+        start_seconds: float,
+        end_seconds: float | None = None,
+        label: str = "",
+    ) -> dict[str, Any]:
+        if self.get_asset(asset_id) is None:
+            raise NotFoundError("资源不存在")
+        bid = str(uuid.uuid4())
+        ts = iso()
+        self._conn.execute(
+            """
+            INSERT INTO asset_bookmarks(id, asset_id, start_seconds, end_seconds, label, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (bid, asset_id, max(0.0, float(start_seconds)), float(end_seconds) if end_seconds is not None else None, (label or "").strip()[:120], ts),
+        )
+        self._conn.commit()
+        return {
+            "id": bid,
+            "asset_id": asset_id,
+            "start_seconds": max(0.0, float(start_seconds)),
+            "end_seconds": float(end_seconds) if end_seconds is not None else None,
+            "label": (label or "").strip()[:120],
+            "created_at": ts,
+        }
+
+    def delete_bookmark(self, bookmark_id: str) -> bool:
+        cur = self._conn.execute("DELETE FROM asset_bookmarks WHERE id = ?", (bookmark_id,))
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def list_popular_tags(
+        self,
+        q: str | None = None,
+        *,
+        limit: int = 50,
+        include_private: bool = False,
+    ) -> list[dict[str, Any]]:
+        clauses = ["COALESCE(a.excluded, 0) = 0"]
+        params: list[Any] = []
+        if not include_private:
+            clauses.append("COALESCE(a.is_private, 0) = 0")
+        if q and q.strip():
+            clauses.append("t.tag LIKE ? ESCAPE char(92)")
+            params.append(self._like_contains(q.strip()))
+        params.append(int(limit))
+        rows = self._conn.execute(
+            f"""
+            SELECT t.tag AS tag, COUNT(DISTINCT t.asset_id) AS count
+            FROM asset_tags t
+            JOIN assets a ON a.id = t.asset_id
+            WHERE {' AND '.join(clauses)}
+            GROUP BY t.tag
+            ORDER BY count DESC, t.tag COLLATE NOCASE ASC
+            LIMIT ?
+            """,
+            params,
+        ).fetchall()
+        return [{"tag": row["tag"], "count": int(row["count"])} for row in rows]
+
+    def list_related_assets(
+        self,
+        asset_id: str,
+        *,
+        limit: int = 8,
+        include_private: bool = False,
+    ) -> list[Asset]:
+        priv_clause = "" if include_private else "AND COALESCE(a.is_private, 0) = 0"
+        rows = self._conn.execute(
+            f"""
+            WITH target_people AS (
+                SELECT person_id FROM asset_people WHERE asset_id = ?
+                UNION
+                SELECT person_id FROM faces WHERE asset_id = ? AND person_id IS NOT NULL
+            ),
+            target_tags AS (
+                SELECT tag FROM asset_tags WHERE asset_id = ?
+            ),
+            scored AS (
+                SELECT a.id AS aid,
+                    (
+                        (SELECT COUNT(DISTINCT person_id) FROM (
+                            SELECT person_id FROM asset_people ap WHERE ap.asset_id = a.id
+                            UNION
+                            SELECT person_id FROM faces f WHERE f.asset_id = a.id AND f.person_id IS NOT NULL
+                        ) p WHERE p.person_id IN (SELECT person_id FROM target_people)) * 3
+                        +
+                        (SELECT COUNT(DISTINCT t.tag) FROM asset_tags t
+                         WHERE t.asset_id = a.id AND t.tag IN (SELECT tag FROM target_tags))
+                    ) AS rel_score
+                FROM assets a
+                WHERE a.id != ?
+                  AND COALESCE(a.excluded, 0) = 0
+                  {priv_clause}
+            )
+            SELECT a.* FROM assets a
+            JOIN scored s ON s.aid = a.id
+            WHERE s.rel_score > 0
+            ORDER BY s.rel_score DESC, a.created_at DESC
+            LIMIT ?
+            """,
+            (asset_id, asset_id, asset_id, asset_id, int(limit)),
+        ).fetchall()
+        return [_asset_from_row(r) for r in rows]
+
+    def list_collections(self, *, include_private: bool = False) -> list[dict[str, Any]]:
+        priv_clause = "" if include_private else "AND COALESCE(a.is_private, 0) = 0"
+        rows = self._conn.execute(
+            f"""
+            SELECT c.id, c.name, c.description, c.created_at, c.updated_at,
+                   COUNT(a.id) AS item_count
+            FROM collections c
+            LEFT JOIN collection_items ci ON ci.collection_id = c.id
+            LEFT JOIN assets a ON a.id = ci.asset_id AND COALESCE(a.excluded, 0) = 0 {priv_clause}
+            GROUP BY c.id
+            ORDER BY c.updated_at DESC, c.created_at DESC
+            """
+        ).fetchall()
+        return [
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "description": r["description"] or "",
+                "item_count": int(r["item_count"] or 0),
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+            for r in rows
+        ]
+
+    def create_collection(self, name: str, description: str = "") -> dict[str, Any]:
+        cleaned = (name or "").strip()
+        if not cleaned:
+            raise AppError("invalid", "合集名称不能为空。")
+        cid = str(uuid.uuid4())
+        ts = iso()
+        self._conn.execute(
+            "INSERT INTO collections(id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (cid, cleaned, (description or "").strip(), ts, ts),
+        )
+        self._conn.commit()
+        return {
+            "id": cid,
+            "name": cleaned,
+            "description": (description or "").strip(),
+            "item_count": 0,
+            "created_at": ts,
+            "updated_at": ts,
+        }
+
+    def delete_collection(self, collection_id: str) -> bool:
+        self._conn.execute("DELETE FROM collection_items WHERE collection_id = ?", (collection_id,))
+        cur = self._conn.execute("DELETE FROM collections WHERE id = ?", (collection_id,))
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def add_to_collection(self, collection_id: str, asset_ids: list[str]) -> int:
+        exists = self._conn.execute("SELECT 1 FROM collections WHERE id = ?", (collection_id,)).fetchone()
+        if not exists:
+            raise NotFoundError("合集不存在")
+        ts = iso()
+        added = 0
+        for idx, aid in enumerate(asset_ids):
+            cleaned = str(aid or "").strip()
+            if not cleaned:
+                continue
+            cur = self._conn.execute(
+                "INSERT OR IGNORE INTO collection_items(collection_id, asset_id, position, added_at) VALUES (?, ?, ?, ?)",
+                (collection_id, cleaned, idx, ts),
+            )
+            if cur.rowcount > 0:
+                added += 1
+        self._conn.execute("UPDATE collections SET updated_at = ? WHERE id = ?", (ts, collection_id))
+        self._conn.commit()
+        return added
+
+    def remove_from_collection(self, collection_id: str, asset_id: str) -> bool:
+        cur = self._conn.execute(
+            "DELETE FROM collection_items WHERE collection_id = ? AND asset_id = ?",
+            (collection_id, asset_id),
+        )
+        self._conn.execute("UPDATE collections SET updated_at = ? WHERE id = ?", (iso(), collection_id))
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def list_asset_collections(self, asset_id: str) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT collection_id FROM collection_items WHERE asset_id = ?",
+            (asset_id,),
+        ).fetchall()
+        return [r["collection_id"] for r in rows]
 
 
 EMBED_LANE_STAGES = (

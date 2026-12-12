@@ -2,17 +2,20 @@ import { authorizationHeader, clearToken, readToken } from "./authStorage";
 import type {
   AppSettings,
   Asset,
+  AssetBookmark,
   AssetFacesResponse,
   AssetListResponse,
   Association,
   AuthPublicStatus,
   DashboardResponse,
+  DuplicateGroup,
   FaceSearchResponse,
   FrameRecord,
   Job,
   ObjectEntry,
   PersonAssetsResponse,
   PersonSummary,
+  PrivacyStatus,
   SearchResponse,
   Source,
   SystemStatus,
@@ -41,10 +44,20 @@ export function setUnauthorizedHandler(handler: (() => void) | null) {
   onUnauthorized = handler;
 }
 
+// Pure in-memory Protected Space unlock token (never written to localStorage)
+let privacyUnlockToken: string | null = null;
+export function setPrivacyUnlockToken(token: string | null) {
+  privacyUnlockToken = token;
+}
+function privacyHeader(): Record<string, string> {
+  return privacyUnlockToken ? { "X-CineVec-Unlock": privacyUnlockToken } : {};
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...authorizationHeader(readToken()),
+    ...privacyHeader(),
     ...((init?.headers as Record<string, string>) ?? {}),
   };
   const response = await fetch(path, { ...init, headers });
@@ -62,7 +75,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 async function postFormData<T>(path: string, body: FormData): Promise<T> {
-  const headers = { ...authorizationHeader(readToken()) };
+  const headers = { ...authorizationHeader(readToken()), ...privacyHeader() };
   const response = await fetch(path, { method: "POST", headers, body });
   const text = await response.text();
   const data = text ? JSON.parse(text) : {};
@@ -157,7 +170,7 @@ export const api = {
     request<{ items: string[] }>(`/api/assets/${assetId}/tags/${encodeURIComponent(tag)}`, { method: "DELETE" }),
   updateAsset: (
     assetId: string,
-    body: { description?: string; display_name?: string; source_url?: string; tags?: string[] },
+    body: { description?: string; display_name?: string; source_url?: string; tags?: string[]; is_favorite?: boolean; is_private?: boolean },
   ) => request<Asset>(`/api/assets/${assetId}`, { method: "PATCH", body: JSON.stringify(body) }),
   uploadCover: async (assetId: string, file: File) => {
     const body = new FormData();
@@ -167,7 +180,26 @@ export const api = {
   enqueueVectorize: (assetId: string) =>
     request<{ asset: Asset; job: Job }>(`/api/assets/${assetId}/vectorize`, { method: "POST" }),
   retryJob: (id: string) => request<Job>(`/api/jobs/${id}/retry`, { method: "POST" }),
-  assets: (opts?: { sourceId?: string; kind?: string; excluded?: boolean; pending?: boolean; indexed?: boolean; q?: string; limit?: number; offset?: number }) => {
+  assets: (opts?: {
+    sourceId?: string;
+    kind?: string;
+    excluded?: boolean;
+    pending?: boolean;
+    indexed?: boolean;
+    q?: string;
+    favoriteOnly?: boolean;
+    pluginId?: string;
+    minDuration?: number;
+    maxDuration?: number;
+    privateOnly?: boolean;
+    playableOnly?: boolean;
+    untagged?: boolean;
+    collectionId?: string;
+    recentlyViewed?: boolean;
+    sort?: "recent" | "random" | "duration_desc" | "duration_asc" | "last_viewed";
+    limit?: number;
+    offset?: number;
+  }) => {
     const params = new URLSearchParams();
     if (opts?.sourceId) params.set("source_id", opts.sourceId);
     if (opts?.kind) params.set("kind", opts.kind);
@@ -175,6 +207,16 @@ export const api = {
     if (opts?.pending != null) params.set("pending", String(opts.pending));
     if (opts?.indexed != null) params.set("indexed", String(opts.indexed));
     if (opts?.q) params.set("q", opts.q);
+    if (opts?.favoriteOnly) params.set("favorite_only", "true");
+    if (opts?.pluginId) params.set("plugin_id", opts.pluginId);
+    if (opts?.minDuration != null) params.set("min_duration", String(opts.minDuration));
+    if (opts?.maxDuration != null) params.set("max_duration", String(opts.maxDuration));
+    if (opts?.privateOnly) params.set("private_only", "true");
+    if (opts?.playableOnly) params.set("playable_only", "true");
+    if (opts?.untagged) params.set("untagged", "true");
+    if (opts?.collectionId) params.set("collection_id", opts.collectionId);
+    if (opts?.recentlyViewed) params.set("recently_viewed", "true");
+    if (opts?.sort) params.set("sort", opts.sort);
     if (opts?.limit != null) params.set("limit", String(opts.limit));
     if (opts?.offset != null) params.set("offset", String(opts.offset));
     const query = params.toString();
@@ -182,7 +224,7 @@ export const api = {
   },
   objectKeys: (sourceId?: string) =>
     request<{ items: string[] }>(sourceId ? `/api/assets/object-keys?source_id=${encodeURIComponent(sourceId)}` : "/api/assets/object-keys"),
-  batchAssets: (ids: string[], action: "tag" | "exclude" | "vectorize", tag?: string) =>
+  batchAssets: (ids: string[], action: "tag" | "exclude" | "vectorize" | "favorite" | "unfavorite" | "private" | "unprivate", tag?: string) =>
     request<{ ok: boolean; items: Record<string, unknown>[] }>("/api/assets/batch", {
       method: "POST",
       body: JSON.stringify({ ids, action, tag: tag ?? null }),
@@ -200,7 +242,19 @@ export const api = {
     request<SearchResponse>("/api/search", { method: "POST", body: JSON.stringify({ query, has_image: false, ...(extra ?? {}) }) }),
   searchImage: async (
     image: File,
-    extra?: { query?: string; top_n?: number; score_threshold?: number | null; person_ids?: string[]; kind?: string | null },
+    extra?: {
+      query?: string;
+      top_n?: number;
+      score_threshold?: number | null;
+      person_ids?: string[];
+      person_mode?: "or" | "and";
+      exclude_person_ids?: string[];
+      kind?: string | null;
+      favorite_only?: boolean;
+      plugin_id?: string | null;
+      min_duration?: number | null;
+      max_duration?: number | null;
+    },
   ) => {
     const body = new FormData();
     body.append("image", image, image.name || "query.jpg");
@@ -208,8 +262,16 @@ export const api = {
     if (extra?.top_n != null) body.append("top_n", String(extra.top_n));
     if (extra?.score_threshold != null) body.append("score_threshold", String(extra.score_threshold));
     if (extra?.kind) body.append("kind", extra.kind);
+    if (extra?.person_mode) body.append("person_mode", extra.person_mode);
+    if (extra?.favorite_only) body.append("favorite_only", "true");
+    if (extra?.plugin_id) body.append("plugin_id", extra.plugin_id);
+    if (extra?.min_duration != null) body.append("min_duration", String(extra.min_duration));
+    if (extra?.max_duration != null) body.append("max_duration", String(extra.max_duration));
     for (const pid of extra?.person_ids ?? []) {
       body.append("person_ids", pid);
+    }
+    for (const pid of extra?.exclude_person_ids ?? []) {
+      body.append("exclude_person_ids", pid);
     }
     return postFormData<SearchResponse>("/api/search/image", body);
   },
@@ -313,6 +375,123 @@ export const api = {
       message: string;
     }>("/api/settings/api-tokens", { method: "POST", body: JSON.stringify({ name: name || "plugin" }) }),
   revokeApiToken: (id: string) => request<{ ok: boolean }>(`/api/settings/api-tokens/${id}`, { method: "DELETE" }),
+  bookmarks: (assetId: string) => request<{ items: AssetBookmark[] }>(`/api/assets/${assetId}/bookmarks`),
+  addBookmark: (assetId: string, body: { start_seconds: number; end_seconds?: number | null; label?: string }) =>
+    request<AssetBookmark>(`/api/assets/${assetId}/bookmarks`, { method: "POST", body: JSON.stringify(body) }),
+  deleteBookmark: (bookmarkId: string) => request<{ ok: boolean }>(`/api/bookmarks/${bookmarkId}`, { method: "DELETE" }),
+  privacyStatus: () => request<PrivacyStatus>("/api/privacy/status"),
+  setPrivacyPin: (pin: string, currentPin?: string) =>
+    request<{ ok: boolean; pin_configured: boolean; unlocked: boolean; unlock_token?: string }>("/api/privacy/pin", {
+      method: "POST",
+      body: JSON.stringify({ pin, current_pin: currentPin ?? null }),
+    }),
+  unlockPrivacy: (pin: string) =>
+    request<{ ok: boolean; unlocked: boolean; unlock_token?: string }>("/api/privacy/unlock", {
+      method: "POST",
+      body: JSON.stringify({ pin }),
+    }),
+  lockPrivacy: () => request<{ ok: boolean; unlocked: boolean }>("/api/privacy/lock", { method: "POST" }),
+  pluginIds: () => request<{ items: string[] }>("/api/plugins/ids"),
+  lowPower: () => request<{ enabled: boolean }>("/api/jobs/low-power"),
+  setLowPower: (enabled: boolean) =>
+    request<{ enabled: boolean }>("/api/jobs/low-power", { method: "PUT", body: JSON.stringify({ enabled }) }),
+  duplicates: (threshold = 0.95) =>
+    request<{ groups: DuplicateGroup[]; total_groups: number; threshold: number }>(`/api/duplicates?threshold=${threshold}`),
+  resolvePlay: (assetId: string, startSeconds = 0) =>
+    request<{ mode: string; play_url: string | null; external_url: string | null; ttl?: number | null; error?: string }>(
+      `/api/assets/${assetId}/resolve-play`,
+      { method: "POST", body: JSON.stringify({ start_seconds: startSeconds }) },
+    ),
+  popularTags: (q?: string, limit = 50) => {
+    const params = new URLSearchParams();
+    if (q) params.set("q", q);
+    params.set("limit", String(limit));
+    return request<{ items: { tag: string; count: number }[] }>(`/api/tags?${params.toString()}`);
+  },
+  relatedAssets: (assetId: string, limit = 8) =>
+    request<{ items: Asset[] }>(`/api/assets/${assetId}/related?limit=${limit}`),
+  updateProgress: (assetId: string, positionSeconds: number) =>
+    request<{ ok: boolean; asset_id: string; last_position_seconds: number; last_viewed_at: string }>(
+      `/api/assets/${assetId}/progress`,
+      { method: "PUT", body: JSON.stringify({ position_seconds: positionSeconds }) },
+    ),
+  collections: () =>
+    request<{ items: { id: string; name: string; description: string; item_count: number; created_at: string; updated_at: string }[] }>(
+      "/api/collections",
+    ),
+  createCollection: (name: string, description = "") =>
+    request<{ id: string; name: string; description: string; item_count: number; created_at: string; updated_at: string }>(
+      "/api/collections",
+      { method: "POST", body: JSON.stringify({ name, description }) },
+    ),
+  deleteCollection: (collectionId: string) =>
+    request<{ deleted: boolean }>(`/api/collections/${collectionId}`, { method: "DELETE" }),
+  addToCollection: (collectionId: string, assetIds: string[]) =>
+    request<{ ok: boolean; added: number }>(`/api/collections/${collectionId}/items`, {
+      method: "POST",
+      body: JSON.stringify({ asset_ids: assetIds }),
+    }),
+  removeFromCollection: (collectionId: string, assetId: string) =>
+    request<{ removed: boolean }>(`/api/collections/${collectionId}/items/${assetId}`, { method: "DELETE" }),
+  assetCollections: (assetId: string) =>
+    request<{ collection_ids: string[] }>(`/api/assets/${assetId}/collections`),
+  // Plugin Host & Marketplace
+  pluginRegistries: () => request<{ items: import("./types").PluginRegistry[] }>("/api/plugins/registries"),
+  addPluginRegistry: (url: string, name?: string) =>
+    request<import("./types").PluginRegistry>("/api/plugins/registries", {
+      method: "POST",
+      body: JSON.stringify({ url, name: name || null }),
+    }),
+  removePluginRegistry: (id: string) =>
+    request<{ deleted: boolean }>(`/api/plugins/registries/${id}`, { method: "DELETE" }),
+  pluginMarketplace: () =>
+    request<{
+      items: import("./types").MarketplacePlugin[];
+      registries: import("./types").PluginRegistry[];
+      errors: { registry_id: string; url: string; error: string }[];
+    }>("/api/plugins/marketplace"),
+  installedPlugins: () => request<{ items: import("./types").InstalledPlugin[] }>("/api/plugins/installed"),
+  pluginNavPages: () => request<{ items: import("./types").PluginNavPage[] }>("/api/plugins/nav"),
+  getInstalledPlugin: (pluginId: string) =>
+    request<import("./types").InstalledPlugin>(`/api/plugins/installed/${pluginId}`),
+  installPluginZip: async (file: File) => {
+    const body = new FormData();
+    body.append("file", file, file.name || "plugin.zip");
+    return postFormData<import("./types").InstalledPlugin>("/api/plugins/install/zip", body);
+  },
+  installPluginUrl: (downloadUrl: string, sha256?: string) =>
+    request<import("./types").InstalledPlugin>("/api/plugins/install/url", {
+      method: "POST",
+      body: JSON.stringify({ download_url: downloadUrl, sha256: sha256 || null }),
+    }),
+  patchPlugin: (pluginId: string, body: { enabled?: boolean; config?: Record<string, unknown> }) =>
+    request<import("./types").InstalledPlugin>(`/api/plugins/installed/${pluginId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  uninstallPlugin: (pluginId: string, excludeAssets = false) =>
+    request<{ deleted: boolean; plugin_id: string; excluded_assets: number }>(
+      `/api/plugins/installed/${pluginId}?exclude_assets=${excludeAssets ? "true" : "false"}`,
+      { method: "DELETE" },
+    ),
+  runPluginAction: (pluginId: string, actionId: string, payload?: Record<string, unknown>, asyncRun = false) =>
+    request<Record<string, unknown>>(`/api/plugins/installed/${pluginId}/actions/${actionId}`, {
+      method: "POST",
+      body: JSON.stringify({ payload: payload ?? {}, async_run: asyncRun }),
+    }),
+  pluginRuns: (pluginId: string, limit = 20) =>
+    request<{ items: import("./types").PluginRun[] }>(`/api/plugins/installed/${pluginId}/runs?limit=${limit}`),
+  pluginRun: (runId: string) => request<import("./types").PluginRun>(`/api/plugins/runs/${runId}`),
+  startPluginDaemon: (pluginId: string) =>
+    request<{ running: boolean; pid: number | null; logs: string[] }>(
+      `/api/plugins/installed/${pluginId}/daemon/start`,
+      { method: "POST" },
+    ),
+  stopPluginDaemon: (pluginId: string) =>
+    request<{ running: boolean; pid: number | null; logs: string[] }>(
+      `/api/plugins/installed/${pluginId}/daemon/stop`,
+      { method: "POST" },
+    ),
 };
 
 

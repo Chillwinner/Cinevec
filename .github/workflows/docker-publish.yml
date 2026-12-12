@@ -2,6 +2,13 @@ name: Build and Publish Docker Images (GHCR)
 
 on:
   push:
+    branches:
+      - "main"
+    paths:
+      - "backend/**"
+      - "web/**"
+      - "encoder/**"
+      - ".github/workflows/docker-publish.yml"
     tags:
       - "v*"
   workflow_dispatch:
@@ -44,7 +51,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
             type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' && github.event.inputs.tag != 'latest' }}
 
       - name: Build and push backend
@@ -85,7 +92,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
             type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' && github.event.inputs.tag != 'latest' }}
 
       - name: Build and push web
@@ -133,7 +140,7 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/cinevec-encoder
           tags: |
             type=semver,pattern={{version}}${{ matrix.suffix }}
-            type=raw,value=latest${{ matrix.suffix }},enable=${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest${{ matrix.suffix }},enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
 
       - name: Build and push encoder
         uses: docker/build-push-action@v6
