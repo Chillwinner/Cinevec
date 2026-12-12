@@ -54,18 +54,32 @@ class JobService:
         return job
 
     def pause(self, job_id: str) -> Job:
-        job = self.get(job_id)
-        if job.status not in {"waiting", "running"}:
-            raise AppError("invalid_state", "只有等待中或运行中的任务可以暂停")
-        return self._tasks.update_job(
-            job_id, status="paused", step="已暂停", lease_until=None
-        )
+        lock = getattr(self._tasks, "_claim_lock", None)
+        if lock is not None:
+            lock.acquire()
+        try:
+            job = self.get(job_id)
+            if job.status not in {"waiting", "running"}:
+                raise AppError("invalid_state", "只有等待中或运行中的任务可以暂停")
+            return self._tasks.update_job(
+                job_id, status="paused", step="已暂停", lease_until=None
+            )
+        finally:
+            if lock is not None:
+                lock.release()
 
     def resume(self, job_id: str) -> Job:
-        job = self.get(job_id)
-        if job.status != "paused":
-            raise AppError("invalid_state", "只有已暂停的任务可以恢复")
-        return self._tasks.update_job(job_id, status="waiting", step="等待调度", error_code=None)
+        lock = getattr(self._tasks, "_claim_lock", None)
+        if lock is not None:
+            lock.acquire()
+        try:
+            job = self.get(job_id)
+            if job.status != "paused":
+                raise AppError("invalid_state", "只有已暂停的任务可以恢复")
+            return self._tasks.update_job(job_id, status="waiting", step="等待调度", error_code=None)
+        finally:
+            if lock is not None:
+                lock.release()
 
     def retry(self, job_id: str) -> Job:
         job = self.get(job_id)

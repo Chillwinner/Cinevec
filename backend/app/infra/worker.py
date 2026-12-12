@@ -66,6 +66,18 @@ class JobDispatcher:
             )
             self._embed_thread.start()
 
+    def is_healthy(self) -> bool:
+        return bool(
+            self._preprocess_thread
+            and self._preprocess_thread.is_alive()
+            and self._embed_thread
+            and self._embed_thread.is_alive()
+        )
+
+    def ensure_running(self) -> None:
+        if not self._stop.is_set() and not self.is_healthy():
+            self.start()
+
     def stop(self) -> None:
         self._stop.set()
         for thread in (self._preprocess_thread, self._embed_thread):
@@ -74,39 +86,55 @@ class JobDispatcher:
 
     def _loop(self, worker_id: str, lane: str) -> None:
         while not self._stop.is_set():
-            if lane == "preprocess":
-                try:
-                    self._jobs.tick_schedule()
-                except Exception:
-                    # 调度失败不中断分发循环
-                    pass
-            if self._jobs.query_priority_active() or (self._low_power_mode and self._playback_active()):
-                time.sleep(max(self._settings.worker_poll_seconds, 0.35))
-                continue
-            if self._low_power_mode:
-                with self._low_power_lock:
-                    job = self._jobs.claim_next(worker_id, lane=lane)
-                    if job is None:
-                        time.sleep(max(self._settings.worker_poll_seconds, 0.4))
-                        continue
-                    try:
-                        self._jobs.run_claimed(job, worker_id, lane=lane)
-                    except AppError as exc:
-                        self._jobs.fail(job.id, exc.code, exc.message)
-                    except Exception as exc:
-                        self._jobs.fail(job.id, "worker_error", f"任务执行出错：{exc}")
-                time.sleep(0.15)
-                _ = now()
-                continue
-            job = self._jobs.claim_next(worker_id, lane=lane)
-            if job is None:
-                time.sleep(self._settings.worker_poll_seconds)
-                continue
             try:
-                self._jobs.run_claimed(job, worker_id, lane=lane)
-            except AppError as exc:
-                self._jobs.fail(job.id, exc.code, exc.message)
-            except Exception as exc:  # 保底：未知错误写入任务，避免卡死
-                self._jobs.fail(job.id, "worker_error", f"任务执行出错：{exc}")
-            # 一个安全单元结束后再检查查询优先
-            _ = now()
+                if lane == "preprocess":
+                    try:
+                        self._jobs.tick_schedule()
+                    except Exception:
+                        # 调度失败不中断分发循环
+                        pass
+                if self._jobs.query_priority_active() or (self._low_power_mode and self._playback_active()):
+                    time.sleep(max(self._settings.worker_poll_seconds, 0.35))
+                    continue
+                if self._low_power_mode:
+                    with self._low_power_lock:
+                        job = self._jobs.claim_next(worker_id, lane=lane)
+                        if job is None:
+                            time.sleep(max(self._settings.worker_poll_seconds, 0.4))
+                            continue
+                        try:
+                            self._jobs.run_claimed(job, worker_id, lane=lane)
+                        except AppError as exc:
+                            try:
+                                self._jobs.fail(job.id, exc.code, exc.message)
+                            except Exception:
+                                pass
+                        except Exception as exc:
+                            try:
+                                self._jobs.fail(job.id, "worker_error", f"任务执行出错：{exc}")
+                            except Exception:
+                                pass
+                    time.sleep(0.15)
+                    _ = now()
+                    continue
+                job = self._jobs.claim_next(worker_id, lane=lane)
+                if job is None:
+                    time.sleep(self._settings.worker_poll_seconds)
+                    continue
+                try:
+                    self._jobs.run_claimed(job, worker_id, lane=lane)
+                except AppError as exc:
+                    try:
+                        self._jobs.fail(job.id, exc.code, exc.message)
+                    except Exception:
+                        pass
+                except Exception as exc:  # 保底：未知错误写入任务，避免卡死
+                    try:
+                        self._jobs.fail(job.id, "worker_error", f"任务执行出错：{exc}")
+                    except Exception:
+                        pass
+                # 一个安全单元结束后再检查查询优先
+                _ = now()
+            except Exception:
+                # 兜底守护：防止任何未预期异常导致后台预处理/向量化线程永久退出
+                time.sleep(max(self._settings.worker_poll_seconds, 0.5))
