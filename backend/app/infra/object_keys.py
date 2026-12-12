@@ -40,7 +40,13 @@ def hosted_original_key(batch_id: str, relative_path: str, *, fallback_name: str
 
 
 def plugin_object_key(ref_id: str) -> str:
-    ident = sanitize_relative_path(ref_id)
+    raw = (ref_id or "").strip()
+    if not raw:
+        raise AppError("invalid", "ref_id 不能为空。")
+    if "/" in raw or "\\" in raw or ".." in raw or "\x00" in raw:
+        raise AppError("invalid", "ref_id 不能包含路径分隔或上级目录。")
+    safe = raw.replace(":", "_")
+    ident = sanitize_relative_path(safe)
     if "/" in ident:
         raise AppError("invalid", "ref_id 不能包含路径分隔。")
     return f"{PLUGIN_PREFIX}/{ident}"
