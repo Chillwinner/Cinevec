@@ -75,9 +75,9 @@
       <sub><b>3D 影院语义搜索</b> — 自然语言跨模态检索与余弦相似度排序</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/search-3d-dog.png" alt="CineVec 跨模态视觉匹配" />
+      <img src="docs/images/search-3d-dog.png" alt="CineVec 96vw 影院放映室与关键帧时间轴" />
       <br />
-      <sub><b>跨模态精准命中</b> — 同时召回高相关照片与视频关键帧</sub>
+      <sub><b>96vw 影院放映室 &amp; 关键帧时间轴</b> — 精准跳至命中帧（<code>TC 00:05.0</code>）并展开右侧详情抽屉</sub>
     </td>
   </tr>
   <tr>
