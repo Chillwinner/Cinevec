@@ -217,6 +217,14 @@ CineVec 本体保持 **100% 纯净、轻量化、无绑定外部源** —— 所
 
 ---
 
+## 🤝 社区与致谢
+
+[![LINUX DO](https://img.shields.io/badge/Community-LINUX_DO-111827?style=flat-square)](https://linux.do/)
+
+本项目认可并支持 [**LINUX DO**](https://linux.do/) 社区的开源分享精神，感谢 [LINUX DO 社区](https://linux.do/) 为开发者提供真诚、友善、专业的技术交流与开源展示平台。
+
+---
+
 ## 📄 开源协议
 
-欢迎自部署、二次开发与编写社区插件 —— 如果 CineVec 帮你轻松管理了家庭影音库，欢迎点一颗 ⭐ Star！
+本项目基于 [MIT License](LICENSE) 开源。欢迎自部署、二次开发与编写社区插件 —— 如果 CineVec 帮你轻松管理了影音库，欢迎点一颗 ⭐ Star！
