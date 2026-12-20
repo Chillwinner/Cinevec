@@ -240,6 +240,14 @@ cd web && npm install && npm run dev
 
 ---
 
+## 🤝 Community & Acknowledgments
+
+[![LINUX DO](https://img.shields.io/badge/Community-LINUX_DO-111827?style=flat-square)](https://linux.do/)
+
+This project endorses and supports the open-source sharing spirit of the [**LINUX DO**](https://linux.do/) community. Special thanks to the [LINUX DO](https://linux.do/) community for providing an open, friendly, and technical platform for developers to share and exchange ideas.
+
+---
+
 ## 📄 License
 
-Open source for personal and self-hosted use — star ⭐ the repository if CineVec helps organize your media library!
+Released under the [MIT License](LICENSE). Open source for personal and self-hosted use — star ⭐ the repository if CineVec helps organize your media library!
