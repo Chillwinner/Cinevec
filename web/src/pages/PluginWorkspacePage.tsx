@@ -4,6 +4,7 @@ import {
   Check,
   CloudArrowDown,
   FilmStrip,
+  FolderOpen,
   GearSix,
   ImageSquare,
   LinkSimple,
@@ -29,6 +30,10 @@ type ChatEntry = {
   username?: string;
   kind?: string;
   unread?: number;
+  platform?: string;
+  media_count?: number;
+  photo_count?: number;
+  video_count?: number;
 };
 
 type AuthState = {
@@ -79,6 +84,14 @@ export default function PluginWorkspacePage() {
   const [exportOpen, setExportOpen] = useState(false);
   const [exportDir, setExportDir] = useState("");
 
+  // Archive workspace state (offline WeChat & QQ plugins)
+  const [archivePlatform, setArchivePlatform] = useState<"wechat" | "qq">("wechat");
+  const [archiveDirs, setArchiveDirs] = useState<{ wechat: string; qq: string }>({ wechat: "", qq: "" });
+  const [archivePicking, setArchivePicking] = useState(false);
+  const [archiveScanning, setArchiveScanning] = useState(false);
+  const [archiveDays, setArchiveDays] = useState<number>(0);
+  const currentArchiveDir = archiveDirs[archivePlatform] || "";
+
   // Pure in-memory per-chat preview cache (lives ONLY in React state; vanishes completely on page refresh!)
   const [chatCache, setChatCache] = useState<Record<string, { candidates: PluginCandidate[]; nextOffsetId: number }>>({});
   const [browseRun, setBrowseRun] = useState<{ id: string; chatId: string; append: boolean } | null>(null);
@@ -111,6 +124,27 @@ export default function PluginWorkspacePage() {
       setRuns(runList.items || []);
       const running = (runList.items || []).find((r) => r.status === "running");
       if (running) setActiveRun(running);
+
+      if (p.workspace === "archive" && p.enabled) {
+        try {
+          const sc = await api.runPluginAction(pluginId, "scan_source", { platform: "wechat" }, false);
+          const data = (sc.data || {}) as {
+            root_dir?: string;
+            saved_dirs?: { wechat?: string; qq?: string };
+            sessions?: ChatEntry[];
+          };
+          const saved = {
+            wechat: data.saved_dirs?.wechat || (data.root_dir || ""),
+            qq: data.saved_dirs?.qq || "",
+          };
+          setArchiveDirs(saved);
+          const list = data.sessions || [];
+          setChats(list);
+          if (list.length > 0) setSelectedChat((cur) => cur || list[0]);
+        } catch {
+          // First time opening before any directory is selected
+        }
+      }
 
       if (p.workspace === "collector" && p.enabled) {
         try {
@@ -301,9 +335,13 @@ export default function PluginWorkspacePage() {
         .pluginRun(runId)
         .then((r) => {
           if (r.result) {
-            const data = r.result as unknown as { candidates?: PluginCandidate[]; next_offset_id?: number };
+            const data = r.result as unknown as {
+              candidates?: PluginCandidate[];
+              next_offset_id?: number;
+              next_offset?: number;
+            };
             const list = data.candidates || [];
-            const nextOff = Number(data.next_offset_id || 0);
+            const nextOff = Number(data.next_offset_id ?? data.next_offset ?? 0);
             setChatCache((prev) => {
               const existing = prev[targetKey]?.candidates || [];
               let merged = list;
@@ -348,6 +386,161 @@ export default function PluginWorkspacePage() {
       setError(err instanceof Error ? err.message : t("Failed to refresh chats", "刷新群组失败"));
     } finally {
       setChatsRefreshing(false);
+    }
+  }
+
+  async function scanArchiveDir(platform: "wechat" | "qq", dirPath: string) {
+    if (!plugin || !dirPath.trim() || archiveScanning) return;
+    setArchiveScanning(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.runPluginAction(
+        plugin.id,
+        "scan_source",
+        { root_dir: dirPath.trim(), platform, source_mode: platform },
+        false,
+      );
+      const data = (res.data || {}) as {
+        root_dir?: string;
+        saved_dirs?: { wechat?: string; qq?: string };
+        sessions?: ChatEntry[];
+      };
+      if (data.saved_dirs) {
+        setArchiveDirs({
+          wechat: data.saved_dirs.wechat || "",
+          qq: data.saved_dirs.qq || "",
+        });
+      } else if (data.root_dir) {
+        setArchiveDirs((prev) => ({ ...prev, [platform]: data.root_dir || prev[platform] }));
+      }
+      const list = data.sessions || [];
+      setChats(list);
+      setChatCache({});
+      setPickedRefs([]);
+      setSelectedChat(list[0] || null);
+      setNotice(
+        list.length > 0
+          ? t(`Found ${list.length} chat session(s) with media.`, `扫描完成，发现 ${list.length} 个包含媒体的会话/目录。`)
+          : t("No photos or videos found in this directory.", "该目录下未发现可导入的图片或视频。"),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Failed to scan directory", "扫描目录失败"));
+    } finally {
+      setArchiveScanning(false);
+    }
+  }
+
+  async function handleSwitchArchivePlatform(nextPlatform: "wechat" | "qq") {
+    if (!plugin || nextPlatform === archivePlatform) return;
+    setArchivePlatform(nextPlatform);
+    setError(null);
+    setNotice(null);
+    setChatCache({});
+    setPickedRefs([]);
+    setSelectedChat(null);
+    try {
+      const sc = await api.runPluginAction(plugin.id, "scan_source", { platform: nextPlatform }, false);
+      const data = (sc.data || {}) as {
+        root_dir?: string;
+        saved_dirs?: { wechat?: string; qq?: string };
+        sessions?: ChatEntry[];
+      };
+      if (data.saved_dirs) {
+        setArchiveDirs({
+          wechat: data.saved_dirs.wechat || "",
+          qq: data.saved_dirs.qq || "",
+        });
+      }
+      const list = data.sessions || [];
+      setChats(list);
+      if (list.length > 0) setSelectedChat(list[0]);
+    } catch {
+      setChats([]);
+    }
+  }
+
+  async function handlePickArchiveDirectory() {
+    if (!plugin || archivePicking || archiveScanning) return;
+    setArchivePicking(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.runPluginAction(
+        plugin.id,
+        "pick_directory",
+        { platform: archivePlatform, initial_dir: currentArchiveDir },
+        false,
+      );
+      const data = (res.data || {}) as {
+        picked?: boolean;
+        path?: string;
+        saved_dirs?: { wechat?: string; qq?: string };
+      };
+      if (data.saved_dirs) {
+        setArchiveDirs({
+          wechat: data.saved_dirs.wechat || "",
+          qq: data.saved_dirs.qq || "",
+        });
+      }
+      if (data.picked && data.path) {
+        setArchiveDirs((prev) => ({ ...prev, [archivePlatform]: data.path! }));
+        setArchivePicking(false);
+        await scanArchiveDir(archivePlatform, data.path);
+        return;
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Failed to open folder picker", "打开系统文件夹选择器失败"));
+    } finally {
+      setArchivePicking(false);
+    }
+  }
+
+  async function handleBrowseArchiveCandidates(append = false) {
+    if (!plugin || !selectedChat || candidatesLoading) return;
+    const targetKey = `${selectedChat.id}::${mediaFilter}`;
+    setError(null);
+    if (!append) {
+      setPickedRefs([]);
+      setChatCache((prev) => ({ ...prev, [targetKey]: { candidates: [], nextOffsetId: 0 } }));
+    }
+    try {
+      const run = (await api.runPluginAction(
+        plugin.id,
+        "list_media",
+        {
+          platform: archivePlatform,
+          session_id: selectedChat.id,
+          media_type: mediaFilter,
+          limit: 36,
+          offset: append ? nextOffsetId : 0,
+        },
+        true,
+      )) as unknown as PluginRun;
+      setBrowseRun({ id: run.id, chatId: targetKey, append });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Failed to list media", "拉取媒体列表失败"));
+    }
+  }
+
+  async function handleImportArchive(pickedOnly: boolean) {
+    if (!plugin || !selectedChat) return;
+    if (pickedOnly && pickedRefs.length === 0) return;
+    setError(null);
+    try {
+      const payload = pickedOnly
+        ? { platform: archivePlatform, session_id: selectedChat.id, ref_ids: pickedRefs, media_type: mediaFilter }
+        : { platform: archivePlatform, session_id: selectedChat.id, recent_days: archiveDays, media_type: mediaFilter };
+      const run = (await api.runPluginAction(plugin.id, "import_media", payload, true)) as unknown as PluginRun;
+      setActiveRun(run);
+      if (pickedOnly) setPickedRefs([]);
+      setNotice(
+        pickedOnly
+          ? t(`Importing ${pickedRefs.length} selected item(s)...`, `正在导入已勾选的 ${pickedRefs.length} 条媒体...`)
+          : t(`Importing media from ${selectedChat.title}...`, `正在导入「${selectedChat.title}」中的媒体...`),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Failed to start import", "启动导入失败"));
     }
   }
 
@@ -495,6 +688,32 @@ export default function PluginWorkspacePage() {
     }
   }
 
+  async function handleToggleStoreOriginal(next: boolean) {
+    if (!plugin || cfgBusy) return;
+    setCfgBusy(true);
+    setError(null);
+    try {
+      const updated = await api.patchPlugin(plugin.id, { config: { store_original: next } });
+      setPlugin(updated);
+      setCfgDraft(updated.config || {});
+      setNotice(
+        next
+          ? t(
+              "Store Originals enabled: full photos & videos will be saved to CineVec library.",
+              "已开启「保留原文件到库」：导入时将完整保存原图与原视频到本体库中。",
+            )
+          : t(
+              "Zero-retention mode: only covers, keyframe embeddings & source links are saved.",
+              "已切换为「仅存切片与链接」：仅保存封面、关键帧向量与原链接以节省空间。",
+            ),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Failed to update storage mode", "切换保存模式失败"));
+    } finally {
+      setCfgBusy(false);
+    }
+  }
+
   async function handleSaveConfig(e: FormEvent) {
     e.preventDefault();
     if (!plugin || cfgBusy) return;
@@ -598,8 +817,11 @@ export default function PluginWorkspacePage() {
   }
 
   const isCollector = plugin.workspace === "collector";
+  const isArchive = plugin.workspace === "archive";
   const hasDaemon = plugin.capabilities.includes("daemon");
   const schemaFields = plugin.manifest.config_schema || [];
+  const hasStoreOriginalOption = schemaFields.some((f) => f.key === "store_original");
+  const storeOriginalEnabled = Boolean(cfgDraft.store_original ?? plugin.config?.store_original ?? false);
 
   return (
     <div className="plugin-workspace-page">
@@ -798,7 +1020,7 @@ export default function PluginWorkspacePage() {
           <div className="plugin-collector-split">
             <aside className="plugin-chat-sidebar">
               <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
-                <div className="lib-search-box" style={{ flex: 1 }}>
+                <div className="lib-search-box" style={{ flex: 1, minWidth: 0 }}>
                   <MagnifyingGlass size={14} />
                   <input
                     value={chatFilter}
@@ -877,6 +1099,33 @@ export default function PluginWorkspacePage() {
                         <CloudArrowDown size={14} />
                         <span>{syncDays > 0 ? t(`Sync ${syncDays}d`, `拉取最近 ${syncDays} 天`) : t("Sync All", "拉取全部历史")}</span>
                       </button>
+                      {hasStoreOriginalOption ? (
+                        <label
+                          className="check-row"
+                          style={{
+                            margin: 0,
+                            padding: "5px 10px",
+                            borderRadius: 999,
+                            border: "1px solid rgba(255,255,255,0.12)",
+                            background: storeOriginalEnabled ? "rgba(212,163,115,0.14)" : "rgba(255,255,255,0.03)",
+                            fontSize: 12,
+                            cursor: cfgBusy ? "wait" : "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                          title={t(
+                            "When checked, full original photos and videos are stored in CineVec storage; when unchecked, only covers, keyframes and source links are saved.",
+                            "勾选后将把完整原图/原视频保存到本体库中；不勾选则仅保存封面、关键帧切片与来源链接以节省空间。",
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={storeOriginalEnabled}
+                            disabled={cfgBusy}
+                            onChange={(e) => void handleToggleStoreOriginal(e.target.checked)}
+                          />
+                          <span>{t("Save Originals", "保留原文件到库")}</span>
+                        </label>
+                      ) : null}
                     </div>
                   </div>
 
@@ -997,6 +1246,334 @@ export default function PluginWorkspacePage() {
             </section>
           </div>
         </div>
+      ) : isArchive ? (
+        <div className="plugin-collector-layout">
+          {/* Top Local Export / Cache Folder Scanner */}
+          {/* Top platform tabs (WeChat / QQ) + native folder picker bar */}
+          <div
+            className="plugin-link-bar"
+            style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "10px 14px" }}
+          >
+            <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+              <button
+                type="button"
+                className={`btn${archivePlatform === "wechat" ? " primary" : " ghost"}`}
+                onClick={() => void handleSwitchArchivePlatform("wechat")}
+                disabled={archivePicking || archiveScanning}
+              >
+                <span>{t("WeChat", "微信")}</span>
+              </button>
+              <button
+                type="button"
+                className={`btn${archivePlatform === "qq" ? " primary" : " ghost"}`}
+                onClick={() => void handleSwitchArchivePlatform("qq")}
+                disabled={archivePicking || archiveScanning}
+              >
+                <span>QQ</span>
+              </button>
+            </div>
+
+            <div
+              style={{
+                flex: 1,
+                minWidth: 220,
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "7px 12px",
+                borderRadius: 8,
+                background: "rgba(255,255,255,0.03)",
+                border: "1px solid rgba(255,255,255,0.08)",
+                overflow: "hidden",
+              }}
+              title={currentArchiveDir || ""}
+            >
+              <FolderOpen size={15} style={{ flexShrink: 0, opacity: 0.7 }} />
+              <span
+                style={{
+                  fontSize: 13,
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  opacity: currentArchiveDir ? 0.92 : 0.5,
+                }}
+              >
+                {currentArchiveDir ||
+                  (archivePlatform === "wechat"
+                    ? t("No WeChat folder selected yet — click Choose Folder", "尚未选择微信目录，请点击右侧「选择目录」")
+                    : t("No QQ folder selected yet — click Choose Folder", "尚未选择 QQ 目录，请点击右侧「选择目录」"))}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              className="btn primary"
+              disabled={archivePicking || archiveScanning}
+              onClick={() => void handlePickArchiveDirectory()}
+            >
+              {archivePicking ? <SpinnerGap size={14} className="spin" /> : <FolderOpen size={14} />}
+              <span>
+                {archivePicking
+                  ? t("Choosing...", "选择中...")
+                  : currentArchiveDir
+                    ? t("Change Folder", "更改目录")
+                    : t("Choose Folder", "选择目录")}
+              </span>
+            </button>
+
+            {currentArchiveDir ? (
+              <button
+                type="button"
+                className="btn"
+                disabled={archivePicking || archiveScanning}
+                onClick={() => void scanArchiveDir(archivePlatform, currentArchiveDir)}
+              >
+                {archiveScanning ? <SpinnerGap size={14} className="spin" /> : <MagnifyingGlass size={14} />}
+                <span>{archiveScanning ? t("Scanning...", "扫描中...") : t("Rescan", "重新扫描")}</span>
+              </button>
+            ) : null}
+          </div>
+
+          {/* Split workspace: Left Session List + Right Media Stage */}
+          <div className="plugin-collector-split">
+            <aside className="plugin-chat-sidebar">
+              <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+                <div className="lib-search-box" style={{ flex: 1, minWidth: 0 }}>
+                  <MagnifyingGlass size={14} />
+                  <input
+                    value={chatFilter}
+                    onChange={(e) => setChatFilter(e.target.value)}
+                    placeholder={t("Search sessions...", "搜索群聊 / 好友会话...")}
+                  />
+                </div>
+              </div>
+              <div className="plugin-chat-list">
+                {filteredChats.length === 0 ? (
+                  <p className="hint" style={{ padding: 12 }}>
+                    {t("Click Choose Folder above to select your WeChat or QQ directory.", "请先点击上方「选择目录」选择微信或 QQ 文件夹。")}
+                  </p>
+                ) : (
+                  filteredChats.map((c) => (
+                    <button
+                      type="button"
+                      key={c.id}
+                      className={`plugin-chat-item${selectedChat?.id === c.id ? " active" : ""}`}
+                      onClick={() => {
+                        setSelectedChat(c);
+                        setPickedRefs([]);
+                      }}
+                    >
+                      <strong>{c.title}</strong>
+                      <span>
+                        {(c.platform || "archive").toUpperCase()} · {c.media_count ?? 0}{" "}
+                        {t("items", "项")}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </aside>
+
+            <section className="plugin-stage-main">
+              {selectedChat ? (
+                <>
+                  <div className="plugin-stage-toolbar">
+                    <div>
+                      <strong style={{ fontSize: 16 }}>{selectedChat.title}</strong>
+                      <span className="hint" style={{ marginLeft: 8 }}>
+                        {(selectedChat.platform || "").toUpperCase()} ·{" "}
+                        {t(
+                          `${selectedChat.photo_count ?? 0} photos · ${selectedChat.video_count ?? 0} videos`,
+                          `${selectedChat.photo_count ?? 0} 张图片 · ${selectedChat.video_count ?? 0} 个视频`,
+                        )}
+                      </span>
+                    </div>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                      {(["all", "video", "image"] as const).map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          className={`cinema-about-btn${mediaFilter === k ? " active" : ""}`}
+                          onClick={() => setMediaFilter(k)}
+                        >
+                          {k === "all" ? t("All", "全部") : k === "video" ? t("Videos", "仅视频") : t("Images", "仅图片")}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={candidatesLoading}
+                        onClick={() => void handleBrowseArchiveCandidates(false)}
+                      >
+                        {candidatesLoading ? <SpinnerGap size={14} className="spin" /> : <MagnifyingGlass size={14} />}
+                        <span>{t("Browse & Pick", "浏览缩略图勾选")}</span>
+                      </button>
+                      <select
+                        className="cinema-select"
+                        value={String(archiveDays)}
+                        onChange={(e) => setArchiveDays(Number(e.target.value))}
+                        aria-label={t("History range", "时间范围")}
+                      >
+                        <option value="0">{t("All History", "全部历史")}</option>
+                        <option value="7">{t("Last 7 Days", "最近 7 天")}</option>
+                        <option value="30">{t("Last 30 Days", "最近 30 天")}</option>
+                        <option value="90">{t("Last 90 Days", "最近 90 天")}</option>
+                      </select>
+                      <button type="button" className="btn primary" onClick={() => void handleImportArchive(false)}>
+                        <CloudArrowDown size={14} />
+                        <span>{archiveDays > 0 ? t(`Import ${archiveDays}d`, `导入最近 ${archiveDays} 天`) : t("Import All", "导入全部")}</span>
+                      </button>
+                      {hasStoreOriginalOption ? (
+                        <label
+                          className="check-row"
+                          style={{
+                            margin: 0,
+                            padding: "5px 10px",
+                            borderRadius: 999,
+                            border: "1px solid rgba(255,255,255,0.12)",
+                            background: storeOriginalEnabled ? "rgba(212,163,115,0.14)" : "rgba(255,255,255,0.03)",
+                            fontSize: 12,
+                            cursor: cfgBusy ? "wait" : "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                          title={t(
+                            "When checked, full original photos and videos are stored in CineVec storage; when unchecked, only covers and keyframe embeddings are saved.",
+                            "勾选后将把完整原图/原视频保存到本体库中（推荐，避免删掉导出目录后无法播放）；不勾选则仅保存封面与关键帧切片。",
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={storeOriginalEnabled}
+                            disabled={cfgBusy}
+                            onChange={(e) => void handleToggleStoreOriginal(e.target.checked)}
+                          />
+                          <span>{t("Save Originals", "保留原文件到库")}</span>
+                        </label>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {activeRun ? (
+                    <div className="plugin-run-card">
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+                        <strong>
+                          {activeRun.status === "running" ? <SpinnerGap size={13} className="spin" style={{ marginRight: 6 }} /> : null}
+                          {activeRun.step || activeRun.action_id}
+                        </strong>
+                        <span className="mono" style={{ fontSize: 12 }}>
+                          {Math.round((activeRun.progress || 0) * 100)}%
+                        </span>
+                      </div>
+                      <div className="plugin-progress-track">
+                        <div className="plugin-progress-fill" style={{ width: `${Math.max(4, Math.min(100, (activeRun.progress || 0) * 100))}%` }} />
+                      </div>
+                      {activeRun.logs.length > 0 ? (
+                        <pre className="plugin-log-box">{activeRun.logs.slice(-12).join("\n")}</pre>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  {candidates.length > 0 ? (
+                    <>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                        <span className="hint">
+                          {t(`${candidates.length} media items · ${pickedRefs.length} selected`, `共 ${candidates.length} 条媒体 · 已选 ${pickedRefs.length} 条`)}
+                        </span>
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <button
+                            type="button"
+                            className="btn ghost"
+                            onClick={() => {
+                              const fresh = candidates.filter((c) => !c.already_imported).map((c) => c.ref_id);
+                              setPickedRefs(pickedRefs.length === fresh.length ? [] : fresh);
+                            }}
+                          >
+                            {t("Select Unimported", "全选未入库")}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn primary"
+                            disabled={pickedRefs.length === 0}
+                            onClick={() => void handleImportArchive(true)}
+                          >
+                            <CloudArrowDown size={14} />
+                            <span>{t(`Import Selected (${pickedRefs.length})`, `导入所选 (${pickedRefs.length})`)}</span>
+                          </button>
+                        </div>
+                      </div>
+                      <div className="hit-grid">
+                        {candidates.map((c) => {
+                          const picked = pickedRefs.includes(c.ref_id);
+                          const ctxHint = (c as PluginCandidate & { context?: string }).context;
+                          return (
+                            <article
+                              key={c.ref_id}
+                              className={`lib-tile${picked ? " is-checked checked" : ""}${c.already_imported ? " is-imported" : ""}`}
+                              title={ctxHint || c.title}
+                              onClick={() =>
+                                setPickedRefs((prev) =>
+                                  prev.includes(c.ref_id) ? prev.filter((x) => x !== c.ref_id) : [...prev, c.ref_id],
+                                )
+                              }
+                            >
+                              <div className="lib-thumb-wrap">
+                                {c.thumb_data_url ? (
+                                  <img className="lib-thumb" src={c.thumb_data_url} alt={c.title} loading="lazy" />
+                                ) : (
+                                  <div className="lib-thumb lib-thumb-empty">
+                                    {c.kind === "video" ? <FilmStrip size={26} /> : <ImageSquare size={26} />}
+                                  </div>
+                                )}
+                                <span className={`lib-check${picked ? " on" : ""}`}>
+                                  {picked ? <Check size={12} weight="bold" /> : null}
+                                </span>
+                                {c.already_imported ? (
+                                  <span className="plugin-imported-tag">{t("Imported", "已入库")}</span>
+                                ) : null}
+                                <div className="lib-cap">
+                                  <span className="lib-cap-name" title={ctxHint || c.title}>
+                                    {c.title} {fmtBytes(c.size_bytes) ? `· ${fmtBytes(c.size_bytes)}` : ""}
+                                  </span>
+                                </div>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                      {nextOffsetId > 0 ? (
+                        <div style={{ display: "flex", justifyContent: "center", marginTop: 14 }}>
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={candidatesLoading}
+                            onClick={() => void handleBrowseArchiveCandidates(true)}
+                          >
+                            {candidatesLoading ? <SpinnerGap size={14} className="spin" /> : null}
+                            <span>{t("Load More Media", "加载更多媒体")}</span>
+                          </button>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    <Empty title={t("Ready to import", "选好会话，随时导入")}>
+                      {t(
+                        "Click 'Browse & Pick' to preview thumbnails and select items, or click 'Import All' to batch import this session.",
+                        "点「浏览缩略图勾选」精挑细选，或直接点「导入全部」批量导入该会话中的图片与视频。",
+                      )}
+                    </Empty>
+                  )}
+                </>
+              ) : (
+                <Empty title={t("Scan a chat export folder", "请先扫描聊天记录目录")}>
+                  {t(
+                    "Paste a local WeChat (MemoTrace/WeFlow) or QQ (QCE/QQExporter) export folder path above, or any local media cache directory.",
+                    "在上方填入微信（MemoTrace / WeFlow）或 QQ（QCE / QQExporter）导出的聊天记录文件夹路径，或本地缓存目录后点击「扫描目录」。",
+                  )}
+                </Empty>
+              )}
+            </section>
+          </div>
+        </div>
       ) : (
         /* Generic Schema-Driven Plugin Workspace */
         <div className="plugin-generic-layout">
@@ -1063,6 +1640,25 @@ export default function PluginWorkspacePage() {
                 placeholder="D:\tg_export\ChatExport_2026-12-12"
                 required
               />
+              {hasStoreOriginalOption ? (
+                <label className="check-row" style={{ marginTop: 12 }}>
+                  <input
+                    type="checkbox"
+                    checked={storeOriginalEnabled}
+                    disabled={cfgBusy}
+                    onChange={(e) => void handleToggleStoreOriginal(e.target.checked)}
+                  />
+                  <span>
+                    <strong>{t("Save original photos & videos to library", "保留原图与原视频到本体库")}</strong>
+                    <small style={{ display: "block", opacity: 0.65 }}>
+                      {t(
+                        "Unchecked = save only covers, keyframe embeddings & source links (zero-retention mode).",
+                        "不勾选则仅保存封面、关键帧向量与原链接（零保留省空间模式）。",
+                      )}
+                    </small>
+                  </span>
+                </label>
+              ) : null}
               <div className="panel-actions" style={{ marginTop: 14 }}>
                 <button type="button" className="btn ghost" onClick={() => setExportOpen(false)}>
                   {t("Cancel", "取消")}
