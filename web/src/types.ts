@@ -49,6 +49,8 @@ export type Asset = {
   storyboard_url?: string | null;
   last_position_seconds?: number | null;
   last_viewed_at?: string | null;
+  series?: string | null;
+  attributes?: Record<string, unknown> | null;
   tags_count?: number;
   external_ref?: Record<string, unknown> | null;
   source_url?: string | null;
@@ -135,7 +137,7 @@ export type SystemStatus = {
 };
 
 export type SampleSettings = {
-  mode: "interval_seconds" | "uniform_total" | "frames_per_minute";
+  mode: "interval_seconds" | "uniform_total" | "frames_per_minute" | "adaptive";
   interval_seconds: number;
   uniform_total: number;
   frames_per_minute: number;
@@ -345,6 +347,11 @@ export type SearchHit = {
   is_private?: boolean;
   duration_seconds?: number | null;
   last_position_seconds?: number | null;
+  series?: string | null;
+  attributes?: Record<string, unknown> | null;
+  plot_excerpt?: string | null;
+  plot_score?: number | null;
+  visual_score?: number | null;
   subtitle_hits?: { unit_index: number; time_seconds: number | null; score: number; excerpt?: string | null }[];
   person_id?: string | null;
   person_name?: string | null;

@@ -21,12 +21,50 @@ import type {
   SystemStatus,
 } from "./types";
 
-export function authorizedMediaUrl(path: string) {
+const MOBILE_SERVER_KEY = "cinevec_mobile_server_url";
+
+export function getApiBaseUrl(): string {
+  try {
+    const raw = (localStorage.getItem(MOBILE_SERVER_KEY) || "").trim();
+    if (!raw) return "";
+    return raw.replace(/\/+$/, "");
+  } catch {
+    return "";
+  }
+}
+
+export function setApiBaseUrl(url: string) {
+  try {
+    const cleaned = url.trim().replace(/\/+$/, "");
+    if (!cleaned) {
+      localStorage.removeItem(MOBILE_SERVER_KEY);
+    } else {
+      localStorage.setItem(MOBILE_SERVER_KEY, cleaned);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function resolveApiUrl(path: string): string {
   if (!path) return path;
+  if (/^https?:\/\//i.test(path)) return path;
+  const base = getApiBaseUrl();
+  if (!base) return path;
+  return path.startsWith("/") ? `${base}${path}` : `${base}/${path}`;
+}
+
+export function authorizedMediaUrl(path: string, opts?: { width?: number }) {
+  if (!path) return path;
+  let full = resolveApiUrl(path);
+  if (opts?.width && full.includes("/cover") && !full.includes("w=")) {
+    const joinW = full.includes("?") ? "&" : "?";
+    full = `${full}${joinW}w=${opts.width}`;
+  }
   const stored = readToken();
-  if (!stored?.token) return path;
-  const join = path.includes("?") ? "&" : "?";
-  return `${path}${join}access_token=${encodeURIComponent(stored.token)}`;
+  if (!stored?.token) return full;
+  const join = full.includes("?") ? "&" : "?";
+  return `${full}${join}access_token=${encodeURIComponent(stored.token)}`;
 }
 
 export class ApiError extends Error {
@@ -60,7 +98,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...privacyHeader(),
     ...((init?.headers as Record<string, string>) ?? {}),
   };
-  const response = await fetch(path, { ...init, headers });
+  const response = await fetch(resolveApiUrl(path), { ...init, headers });
   const text = await response.text();
   const data = text ? JSON.parse(text) : {};
   if (!response.ok) {
@@ -76,7 +114,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 async function postFormData<T>(path: string, body: FormData): Promise<T> {
   const headers = { ...authorizationHeader(readToken()), ...privacyHeader() };
-  const response = await fetch(path, { method: "POST", headers, body });
+  const response = await fetch(resolveApiUrl(path), { method: "POST", headers, body });
   const text = await response.text();
   const data = text ? JSON.parse(text) : {};
   if (!response.ok) {
@@ -170,8 +208,31 @@ export const api = {
     request<{ items: string[] }>(`/api/assets/${assetId}/tags/${encodeURIComponent(tag)}`, { method: "DELETE" }),
   updateAsset: (
     assetId: string,
-    body: { description?: string; display_name?: string; source_url?: string; tags?: string[]; is_favorite?: boolean; is_private?: boolean },
+    body: {
+      description?: string;
+      display_name?: string;
+      source_url?: string;
+      tags?: string[];
+      is_favorite?: boolean;
+      is_private?: boolean;
+      series?: string | null;
+      attributes?: Record<string, unknown> | null;
+    },
   ) => request<Asset>(`/api/assets/${assetId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  patchAsset: (
+    assetId: string,
+    body: {
+      description?: string;
+      display_name?: string;
+      source_url?: string;
+      tags?: string[];
+      is_favorite?: boolean;
+      is_private?: boolean;
+      series?: string | null;
+      attributes?: Record<string, unknown> | null;
+    },
+  ) => request<Asset>(`/api/assets/${assetId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  backfillMeta: () => request<{ indexed: number; skipped: number }>("/api/meta/backfill", { method: "POST" }),
   uploadCover: async (assetId: string, file: File) => {
     const body = new FormData();
     body.append("cover", file, file.name || "cover.jpg");
@@ -238,7 +299,10 @@ export const api = {
   resumeJob: (id: string) => request<Job>(`/api/jobs/${id}/resume`, { method: "POST" }),
   cancelJob: (id: string) => request<Job>(`/api/jobs/${id}/cancel`, { method: "POST" }),
   deleteJob: (id: string) => request<{ ok: boolean }>(`/api/jobs/${id}`, { method: "DELETE" }),
-  search: (query: string, extra?: Record<string, unknown>) =>
+  search: (
+    query: string,
+    extra?: Record<string, unknown> & { search_scope?: "all" | "visual" | "plot" },
+  ) =>
     request<SearchResponse>("/api/search", { method: "POST", body: JSON.stringify({ query, has_image: false, ...(extra ?? {}) }) }),
   searchImage: async (
     image: File,

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation, useOutlet } from "react-router-dom";
-import { AnimatePresence, motion } from "motion/react";
+import { motion } from "motion/react";
 import { Eye, EyeSlash, Lock, LockOpen, ShieldCheck, SignOut } from "@phosphor-icons/react";
 import { useAuth } from "../AuthContext";
 import { usePrivacy } from "../PrivacyContext";
@@ -9,6 +9,7 @@ import { SUPPORTED_LANGS, useI18n, type Lang } from "../i18n";
 import { EASE } from "../motion";
 import AboutSystemDrawer from "../cinema/AboutSystemDrawer";
 import Preloader from "../cinema/Preloader";
+import CinemaSelect from "./CinemaSelect";
 import OnboardingTour, { ONBOARDING_STORAGE_KEY } from "./OnboardingTour";
 import RebuildFab from "./RebuildFab";
 import { Portal } from "./ui";
@@ -178,19 +179,15 @@ export default function Layout() {
             </button>
           ) : null}
 
-          <select
-            className="cinema-lang-select"
+          <CinemaSelect
+            compact
+            className="cinema-lang-cselect"
             value={lang}
-            onChange={(e) => setLang(e.target.value as Lang)}
-            aria-label={t("Switch language", "切换语言")}
+            options={SUPPORTED_LANGS.map((item) => ({ value: item.code, label: item.label }))}
+            onChange={(val) => setLang(val as Lang)}
+            ariaLabel={t("Switch language", "切换语言")}
             title={t("Switch language", "切换语言")}
-          >
-            {SUPPORTED_LANGS.map((item) => (
-              <option key={item.code} value={item.code}>
-                {item.label}
-              </option>
-            ))}
-          </select>
+          />
 
           <button
             type="button"
@@ -267,18 +264,15 @@ export default function Layout() {
       </header>
 
       <main className={isCinemaHome ? "cinema-main-home" : "cinema-main-console"}>
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div
-            key={location.pathname}
-            className={isCinemaHome ? "cinema-page-home" : "page cinema-page-console"}
-            initial={{ opacity: 0, y: isCinemaHome ? 0 : 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: isCinemaHome ? 0 : -8, transition: { duration: 0.16, ease: "easeIn" } }}
-            transition={{ duration: 0.38, ease: EASE }}
-          >
-            {outlet}
-          </motion.div>
-        </AnimatePresence>
+        <motion.div
+          key={location.pathname}
+          className={isCinemaHome ? "cinema-page-home" : "page cinema-page-console"}
+          initial={{ opacity: 0, y: isCinemaHome ? 0 : 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: EASE }}
+        >
+          {outlet}
+        </motion.div>
         <RebuildFab />
       </main>
 
@@ -294,7 +288,7 @@ export default function Layout() {
       {shortcutsOpen ? (
         <Portal>
           <div className="shortcuts-backdrop" onClick={() => setShortcutsOpen(false)}>
-            <div className="shortcuts-card" onClick={(e) => e.stopPropagation()}>
+            <div role="dialog" aria-modal="true" aria-label={t("Keyboard Shortcuts", "快捷键速查")} className="shortcuts-card" onClick={(e) => e.stopPropagation()}>
               <div className="shortcuts-head">
                 <strong>{t("Keyboard Shortcuts", "快捷键速查")}</strong>
                 <button type="button" className="dock-icon-btn" onClick={() => setShortcutsOpen(false)} aria-label="Close">
@@ -324,6 +318,9 @@ export default function Layout() {
         <Portal>
           <div className="modal-backdrop" onClick={() => setPinOpen(false)}>
             <form
+              role="dialog"
+              aria-modal="true"
+              aria-label={pinConfigured ? t("Unlock Protected Space", "解锁受保护空间") : t("Set Protected Space PIN", "设置受保护空间 PIN 码")}
               className="modal-card pin-modal"
               onClick={(e) => e.stopPropagation()}
               onSubmit={(e) => void submitPin(e)}

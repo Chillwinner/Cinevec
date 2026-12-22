@@ -227,7 +227,7 @@ function Gauge({
   const { t } = useI18n();
   const known = percent != null && !Number.isNaN(percent);
   const value = known ? Math.max(0, Math.min(100, percent)) : 0;
-  const tone = value > 85 ? "var(--danger)" : value > 60 ? "var(--warn)" : "var(--accent)";
+  const tone = value > 85 ? "#e05a5a" : value > 60 ? "#e06a3e" : "#d4a853";
   return (
     <motion.div
       className="gauge-card"
@@ -243,33 +243,35 @@ function Gauge({
         <span className={`gauge-state${known ? " on" : ""}`}>{known ? t("Live", "实时") : t("N/A", "暂无")}</span>
       </div>
 
-      <div className="gauge-value">
-        {known ? (
-          <>
-            <AnimatedNumber value={value} format={(latest) => Math.round(latest).toString()} />
-            <span className="gauge-unit">%</span>
-          </>
-        ) : (
-          <span className="gauge-unknown">—</span>
-        )}
-      </div>
+      <div className="gauge-dial">
+        <svg viewBox="0 0 120 64" className="gauge-arc" aria-hidden="true">
+          {/* 圆心 (60,56) 半径 46：弧顶留出 stroke 空间，避免被卡片 overflow 裁切 */}
+          <path d="M14 56 A46 46 0 0 1 106 56" fill="none" stroke="rgba(247, 247, 247, 0.14)" strokeWidth="6" strokeLinecap="round" />
+          {known ? (
+            <motion.path
+              d="M14 56 A46 46 0 0 1 106 56"
+              fill="none"
+              stroke={tone}
+              strokeWidth="6"
+              strokeLinecap="round"
+              initial={{ pathLength: 0 }}
+              animate={{ pathLength: value / 100 }}
+              transition={{ duration: 1.1, ease: EASE }}
+            />
+          ) : null}
+        </svg>
 
-      <svg viewBox="0 0 120 64" className="gauge-arc" aria-hidden="true">
-        {/* 圆心 (60,56) 半径 46：弧顶留出 stroke 空间，避免被卡片 overflow 裁切 */}
-        <path d="M14 56 A46 46 0 0 1 106 56" fill="none" stroke="var(--line-2)" strokeWidth="6" strokeLinecap="round" />
-        {known ? (
-          <motion.path
-            d="M14 56 A46 46 0 0 1 106 56"
-            fill="none"
-            stroke={tone}
-            strokeWidth="6"
-            strokeLinecap="round"
-            initial={{ pathLength: 0 }}
-            animate={{ pathLength: value / 100 }}
-            transition={{ duration: 1.1, ease: EASE }}
-          />
-        ) : null}
-      </svg>
+        <div className="gauge-value">
+          {known ? (
+            <>
+              <AnimatedNumber value={value} format={(latest) => Math.round(latest).toString()} />
+              <span className="gauge-unit">%</span>
+            </>
+          ) : (
+            <span className="gauge-unknown">—</span>
+          )}
+        </div>
+      </div>
 
       <p className="gauge-sub">{known ? sub : sub || t("No telemetry available on this host", "这台机器暂时没有这项数据")}</p>
     </motion.div>
@@ -613,9 +615,9 @@ export default function ActivityPage() {
                 title={t("Total ready items (click to inspect Index stage)", "检索就绪总数（点击查看写入索引明细）")}
               >
                 <span className="topology-monitor-frame">
-                  <svg viewBox="0 0 88 64" className="topology-monitor-svg" aria-hidden="true">
-                    <rect x="6" y="7" width="76" height="44" rx="4" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                    <path d="M36 51v6M52 51v6M28 57h32" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                  <svg viewBox="0 0 100 68" className="topology-monitor-svg" aria-hidden="true">
+                    <rect x="5" y="6" width="90" height="46" rx="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+                    <path d="M41 52v6M59 52v6M33 58h34" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
                   </svg>
                   <span className="topology-monitor-value">
                     <strong>{readyCount}</strong>

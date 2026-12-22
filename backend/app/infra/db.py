@@ -725,6 +725,42 @@ def init_db(conn: sqlite3.Connection) -> None:
             "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (18, ?)",
             (iso(),),
         )
+    if _current_version(conn) < 19:
+        _add_columns(
+            conn,
+            "assets",
+            [
+                ("series", "TEXT"),
+                ("attributes", "TEXT"),
+            ],
+        )
+        conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_assets_series ON assets(series);
+            """
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (19, ?)",
+            (iso(),),
+        )
+    if _current_version(conn) < 20:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS asset_text_chunks (
+                asset_id TEXT NOT NULL,
+                chunk_index INTEGER NOT NULL,
+                text TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (asset_id, chunk_index),
+                FOREIGN KEY(asset_id) REFERENCES assets(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_asset_text_chunks_asset ON asset_text_chunks(asset_id);
+            """
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (20, ?)",
+            (iso(),),
+        )
     conn.commit()
 
 

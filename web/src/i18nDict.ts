@@ -2,26 +2,31 @@ export type ExtraLang = "ja" | "ko" | "es";
 
 export const SEARCH_EXAMPLES: Record<
   "en" | "zh" | "ja" | "ko" | "es",
-  { text: string[]; lexical: string[] }
+  { text: string[]; plot: string[]; lexical: string[] }
 > = {
   en: {
     text: ["sunset by the sea", "elephant", "lit street in the rain", "oranges on kitchen table"],
+    plot: ["childhood friends reunite years later", "unexpected secret after returning home early", "mystery at a remote hot spring inn"],
     lexical: ["IMG_2043", "birthday", "mp4"],
   },
   zh: {
     text: ["海边的黄昏", "大象", "雨里亮着灯的街", "厨房桌上的橘子"],
+    plot: ["出差提前回家意外发现秘密", "青梅竹马多年后重逢", "偏远温泉旅馆发生的悬疑故事"],
     lexical: ["IMG_2043", "生日", "mp4"],
   },
   ja: {
     text: ["海辺の夕暮れ", "象", "雨に濡れた夜の街灯", "キッチンのオレンジ"],
+    plot: ["幼なじみが数年後に再会する物語", "早く帰宅して秘密を知ってしまう", "人里離れた温泉宿でのミステリー"],
     lexical: ["IMG_2043", "誕生日", "mp4"],
   },
   ko: {
     text: ["바닷가 노을", "코끼리", "비 오는 밤 불 켜진 거리", "주방 테이블 위 오렌지"],
+    plot: ["오랜만에 재회한 소꿉친구 이야기", "일찍 귀가했다가 알게 된 비밀", "외딴 온천 여관에서 벌어진 미스터리"],
     lexical: ["IMG_2043", "생일", "mp4"],
   },
   es: {
     text: ["atardecer junto al mar", "elefante", "calle iluminada bajo la lluvia", "naranjas en la mesa"],
+    plot: ["amigos de la infancia se reencuentran", "secreto inesperado al volver antes a casa", "misterio en una posada termal remota"],
     lexical: ["IMG_2043", "cumpleaños", "mp4"],
   },
 };

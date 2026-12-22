@@ -5,6 +5,7 @@ import { api } from "../api";
 import { translate, useI18n, type Lang } from "../i18n";
 import { modal as modalVariants, overlay as overlayVariants } from "../motion";
 import type { Source } from "../types";
+import CinemaSelect from "./CinemaSelect";
 import { Portal } from "./ui";
 
 const emptyForm = {
@@ -75,6 +76,8 @@ export default function ConnectDrive({
         onClick={onClose}
       >
         <motion.div
+          role="dialog"
+          aria-modal="true"
           className="modal connect-modal"
           variants={modalVariants}
           initial="hidden"
@@ -131,11 +134,17 @@ export default function ConnectDrive({
               </label>
               <label className="field span-2">
                 <span>{t("Role", "用途")}</span>
-                <select className="input" value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value })}>
-                  <option value="input">{t("Pick existing files from this bucket", "从这里挑选已有文件")}</option>
-                  <option value="storage">{t("Store newly uploaded original files", "用来存放上传的原文件")}</option>
-                  <option value="both">{t("Use this bucket for both", "两边都用这个桶")}</option>
-                </select>
+                <CinemaSelect
+                  variant="field"
+                  ariaLabel={t("Role", "用途")}
+                  value={form.role}
+                  options={[
+                    { value: "input", label: t("Pick existing files from this bucket", "从这里挑选已有文件") },
+                    { value: "storage", label: t("Store newly uploaded original files", "用来存放上传的原文件") },
+                    { value: "both", label: t("Use this bucket for both", "两边都用这个桶") },
+                  ]}
+                  onChange={(val) => setForm({ ...form, role: val })}
+                />
               </label>
               <label className="check-row span-2">
                 <input

@@ -118,6 +118,11 @@ def apply_asset_patch(container: Container, asset_id: str, payload: dict[str, An
         updates["is_favorite"] = bool(payload["is_favorite"])
     if "is_private" in payload and payload["is_private"] is not None:
         updates["is_private"] = bool(payload["is_private"])
+    if "series" in payload and payload["series"] is not None:
+        updates["series"] = str(payload["series"]).strip() or None
+    if "attributes" in payload and payload["attributes"] is not None:
+        if isinstance(payload["attributes"], dict):
+            updates["attributes"] = payload["attributes"] or None
     updated = metadata.update_asset(asset_id, **updates) if updates else asset
     tags_svc = container.tags
     if "tags" in payload and payload["tags"] is not None:
@@ -132,6 +137,17 @@ def apply_asset_patch(container: Container, asset_id: str, payload: dict[str, An
             if t not in existing_tags:
                 tags_svc.add(asset_id, t)
     tags = tags_svc.list_for_asset(asset_id) if tags_svc else []
+    meta_changed = any(
+        k in payload and payload[k] is not None
+        for k in ("display_name", "description", "series", "attributes", "tags")
+    )
+    meta_svc = getattr(container, "meta_index", None)
+    if meta_changed and meta_svc is not None:
+        try:
+            meta_svc.reindex_asset_meta(asset_id)
+        except Exception:
+            # 编码器离线或暂不可用时静默降级，不阻塞元数据保存
+            pass
     return updated, tags
 
 
@@ -158,12 +174,30 @@ def media_range_response(container: Container, asset_id: str, range_header: str 
     )
 
 
-def cover_image_response(container: Container, asset_id: str) -> Response:
+def cover_image_response(container: Container, asset_id: str, width: int | None = None) -> Response:
     data, content_type = container.search.cover_bytes(asset_id)
+    cache_ttl = 60
+    if width is not None and 64 <= width <= 1080:
+        try:
+            import io
+            from PIL import Image
+
+            with Image.open(io.BytesIO(data)) as img:
+                if img.width > width:
+                    ratio = width / float(img.width)
+                    new_h = max(1, int(img.height * ratio))
+                    img = img.convert("RGB").resize((width, new_h), Image.Resampling.LANCZOS)
+                    buf = io.BytesIO()
+                    img.save(buf, format="WEBP", quality=78, method=4)
+                    data = buf.getvalue()
+                    content_type = "image/webp"
+            cache_ttl = 86400
+        except Exception:
+            pass
     return Response(
         content=data,
         media_type=content_type,
-        headers={"Cache-Control": "private, max-age=60"},
+        headers={"Cache-Control": f"private, max-age={cache_ttl}"},
     )
 
 

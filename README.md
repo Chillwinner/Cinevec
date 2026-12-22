@@ -240,6 +240,19 @@ cd web && npm install && npm run dev
 
 ---
 
+## 📝 Changelog
+
+### 2026/12/22 (`v2.4`)
+- **Semantic Plot / Synopsis Search (`[All | Visual | Plot]`)**: Reuses `google/embeddinggemma-2` with zero extra model overhead to index `description`, `series`, `attributes`, `tags`, and `people` into an isolated Milvus `meta` collection. Supports dual-path RRF fusion, live millisecond re-indexing on edits (deletes old plot vectors and inserts new ones without re-extracting frames), and `POST /api/meta/backfill`.
+- **Extended Universal Import API**: Added `series`, `attributes` (arbitrary key-value metadata), `is_private`, `is_favorite`, and `people[].avatar_base64` to `POST /api/v1/imports` and `PATCH /api/v1/assets/{id}`.
+- **Zero-Loss Import Speedup (~3x Faster) & Adaptive Long-Video Sampling**: Added 4-way parallel segmented FFmpeg frame extraction, true batched GPU image encoding (`/api/v1/embed/images`), single-transaction SQLite vector association, and a new **Adaptive Sampling** preset (`≤15m: 5s/f`, `15–45m: 10s/f`, `>45m: 15s/f`, capped at 360 frames).
+- **Full-Site Dark-Gold Cinema UI Polish**: Eliminated route-switch black flashes, replaced all native `<select>` menus with rounded frosted-glass `<CinemaSelect />`, upgraded all modals (Settings, Guide, About, Screening Room, Plugin drawers) to unified `20px` rounded glass cards with smooth motion, and added sliding pill transitions in CineChat.
+
+### 2026/12/21 (`v2.3`)
+- Added **CineChat** plugin (`archive` workspace) for offline WeChat & QQ media importing with native folder picker and per-platform directory memory, plus one-click `Save Originals` toolbar toggle.
+
+---
+
 ## 🤝 Community & Acknowledgments
 
 [![LINUX DO](https://img.shields.io/badge/Community-LINUX_DO-111827?style=flat-square)](https://linux.do/)

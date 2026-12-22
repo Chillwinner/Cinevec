@@ -10,8 +10,8 @@ type Particle = { id: number; x: number; y: number; vx: number; vy: number };
 function TargetIcon({ ok }: { ok: boolean }) {
   return (
     <svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true" className="about-cap-icon">
-      <circle cx="8" cy="8" r="6.5" stroke="currentColor" strokeOpacity={ok ? 0.85 : 0.35} strokeWidth="1.2" />
-      <circle cx="8" cy="8" r="2.2" fill={ok ? "#16a34a" : "currentColor"} fillOpacity={ok ? 1 : 0.4} />
+      <circle cx="8" cy="8" r="6.5" stroke={ok ? "#d4a853" : "currentColor"} strokeOpacity={ok ? 0.9 : 0.35} strokeWidth="1.2" />
+      <circle cx="8" cy="8" r="2.2" fill={ok ? "#e5c27b" : "currentColor"} fillOpacity={ok ? 1 : 0.4} />
     </svg>
   );
 }
@@ -99,13 +99,14 @@ export default function AboutSystemDrawer({
               onClick={onClose}
             />
 
-            <motion.aside
+            <motion.section
               id="about-panel"
               className="about-panel"
-              initial={{ clipPath: "inset(0 0 0 100%)", opacity: 0.6 }}
-              animate={{ clipPath: "inset(0 0 0 0%)", opacity: 1 }}
-              exit={{ clipPath: "inset(0 0 0 100%)", opacity: 0.6 }}
-              transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+              initial={{ opacity: 0, scale: 0.96, y: 10 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97, y: 6 }}
+              transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
             >
               <header className="about-head">
                 <span className="about-eyebrow">About · System Telemetry</span>
@@ -173,6 +174,7 @@ export default function AboutSystemDrawer({
               <footer className="about-foot">
                 <button
                   type="button"
+                  className="btn ghost"
                   onClick={() => {
                     onClose();
                     navigate("/library");
@@ -182,6 +184,7 @@ export default function AboutSystemDrawer({
                 </button>
                 <button
                   type="button"
+                  className="btn ghost"
                   onClick={() => {
                     onClose();
                     navigate("/activity");
@@ -189,8 +192,8 @@ export default function AboutSystemDrawer({
                 >
                   {t("Activity", "仪表盘")}
                 </button>
-                <button type="button" className="about-copy-btn" onClick={copyCollection}>
-                  <span>{copied ? "Collection Copied" : "Copy Collection"}</span>
+                <button type="button" className="btn primary about-copy-btn" onClick={copyCollection}>
+                  <span>{copied ? t("Collection Copied", "已复制集合名") : t("Copy Collection", "复制向量集合名")}</span>
                   {particles.map((pt) => (
                     <span
                       key={pt.id}
@@ -205,7 +208,7 @@ export default function AboutSystemDrawer({
                   ))}
                 </button>
               </footer>
-            </motion.aside>
+            </motion.section>
           </div>
         ) : null}
       </AnimatePresence>

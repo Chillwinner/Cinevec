@@ -17,6 +17,7 @@ from app.application.upload_service import UploadService
 from app.application.auth_service import AuthService
 from app.application.api_token_service import ApiTokenService
 from app.application.face_service import FaceService
+from app.application.meta_index_service import MetaIndexService
 from app.application.plugin_host_service import PluginHostService
 from app.infra.auth import DefaultAuthorizationPolicy
 from app.application.rebuild_service import RebuildService
@@ -46,3 +47,4 @@ class Container:
     api_tokens: ApiTokenService | None = None
     faces: FaceService | None = None
     plugin_host: PluginHostService | None = None
+    meta_index: MetaIndexService | None = None

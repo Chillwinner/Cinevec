@@ -18,6 +18,7 @@ import {
   MagnifyingGlass,
   MagnifyingGlassMinus,
   MagnifyingGlassPlus,
+  PencilSimple,
   PictureInPicture,
   Play,
   Plus,
@@ -53,6 +54,11 @@ export type ScreeningTarget = {
   score?: number | null;
   hitSource?: string | null;
   subtitleExcerpt?: string | null;
+  plotExcerpt?: string | null;
+  plotScore?: number | null;
+  visualScore?: number | null;
+  series?: string | null;
+  attributes?: Record<string, unknown> | null;
   objectKey?: string | null;
   collection?: string | null;
   dim?: number | null;
@@ -75,10 +81,11 @@ export type ScreeningTarget = {
 };
 
 const hitMethodMap: Record<string, [string, string]> = {
-  visual: ["Visual Vector", "画面向量"],
+  visual: ["Visual Vector", "画面命中"],
+  plot: ["Plot Match", "剧情命中"],
   subtitle: ["Subtitle Semantic", "字幕语义"],
   face: ["Face Match", "人脸匹配"],
-  mixed: ["Visual + Subtitle", "画面 + 字幕"],
+  mixed: ["Visual + Plot", "画面 + 剧情"],
   visual_only: ["Visual Only", "仅画面"],
   subtitle_only: ["Subtitle Only", "仅字幕"],
   visual_and_subtitle: ["Visual + Subtitle", "画面 + 字幕"],
@@ -117,6 +124,8 @@ function assetToQuickTarget(a: Asset): ScreeningTarget {
     excluded: a.excluded,
     durationSeconds: a.duration_seconds ?? null,
     lastPositionSeconds: a.last_position_seconds ?? null,
+    series: a.series ?? null,
+    attributes: a.attributes ?? null,
   };
 }
 
@@ -163,6 +172,15 @@ export default function ScreeningRoom({
   const [description, setDescription] = useState<string>(target.description ?? "");
   const [descBusy, setDescBusy] = useState(false);
   const [descNotice, setDescNotice] = useState<string | null>(null);
+  const [seriesDraft, setSeriesDraft] = useState<string>(target.series ?? "");
+  const [seriesEditing, setSeriesEditing] = useState(false);
+  const [seriesBusy, setSeriesBusy] = useState(false);
+  const [attrsMap, setAttrsMap] = useState<Record<string, string>>({});
+  const [attrAddOpen, setAttrAddOpen] = useState(false);
+  const [attrKeyInput, setAttrKeyInput] = useState("");
+  const [attrValInput, setAttrValInput] = useState("");
+  const [attrsBusy, setAttrsBusy] = useState(false);
+  const [metaNotice, setMetaNotice] = useState<string | null>(null);
   const [coverBusy, setCoverBusy] = useState(false);
   const [activeTime, setActiveTime] = useState<number | null>(target.startSeconds ?? null);
   const [frames, setFrames] = useState<FrameRecord[]>([]);
@@ -267,6 +285,21 @@ export default function ScreeningRoom({
     setVideoCover(target.videoCoverLocator ?? target.coverLocator ?? null);
     setDescription(target.description ?? "");
     setDescNotice(null);
+    setSeriesDraft(target.series ?? "");
+    setSeriesEditing(false);
+    const normalizedAttrs: Record<string, string> = {};
+    if (target.attributes && typeof target.attributes === "object") {
+      for (const [k, v] of Object.entries(target.attributes)) {
+        if (k && v != null && String(v).trim() !== "") {
+          normalizedAttrs[k] = String(v);
+        }
+      }
+    }
+    setAttrsMap(normalizedAttrs);
+    setAttrAddOpen(false);
+    setAttrKeyInput("");
+    setAttrValInput("");
+    setMetaNotice(null);
     setActiveTime(target.startSeconds ?? null);
     setTags(target.tags ?? []);
     setFrames([]);
@@ -736,9 +769,64 @@ export default function ScreeningRoom({
     try {
       const updated = await api.updateAsset(target.assetId, { description });
       setDescription(updated.description ?? description);
-      setDescNotice(t("Saved", "已保存"));
+      setDescNotice(t("Saved · Plot index updated", "已保存 · 已更新剧情索引"));
+      onAssetChanged?.();
     } finally {
       setDescBusy(false);
+    }
+  }
+
+  async function handleSaveSeries(e?: FormEvent) {
+    e?.preventDefault();
+    if (seriesBusy) return;
+    setSeriesBusy(true);
+    setMetaNotice(null);
+    try {
+      const cleaned = seriesDraft.trim();
+      const updated = await api.updateAsset(target.assetId, { series: cleaned || null });
+      setSeriesDraft(updated.series ?? "");
+      setSeriesEditing(false);
+      setMetaNotice(t("Updated · Plot index refreshed", "已更新 · 已同步剧情索引"));
+      onAssetChanged?.();
+    } finally {
+      setSeriesBusy(false);
+    }
+  }
+
+  async function handleAddAttribute(e: FormEvent) {
+    e.preventDefault();
+    const k = attrKeyInput.trim();
+    const v = attrValInput.trim();
+    if (!k || !v || attrsBusy) return;
+    setAttrsBusy(true);
+    setMetaNotice(null);
+    try {
+      const next = { ...attrsMap, [k]: v };
+      await api.updateAsset(target.assetId, { attributes: next });
+      setAttrsMap(next);
+      setAttrKeyInput("");
+      setAttrValInput("");
+      setAttrAddOpen(false);
+      setMetaNotice(t("Updated · Plot index refreshed", "已更新 · 已同步剧情索引"));
+      onAssetChanged?.();
+    } finally {
+      setAttrsBusy(false);
+    }
+  }
+
+  async function handleRemoveAttribute(key: string) {
+    if (attrsBusy) return;
+    setAttrsBusy(true);
+    setMetaNotice(null);
+    try {
+      const next = { ...attrsMap };
+      delete next[key];
+      await api.updateAsset(target.assetId, { attributes: next });
+      setAttrsMap(next);
+      setMetaNotice(t("Updated · Plot index refreshed", "已更新 · 已同步剧情索引"));
+      onAssetChanged?.();
+    } finally {
+      setAttrsBusy(false);
     }
   }
 
@@ -931,6 +1019,9 @@ export default function ScreeningRoom({
         onClick={onClose}
       >
         <motion.div
+          role="dialog"
+          aria-modal="true"
+          aria-label={target.title}
           className={`screening-shell${inspectorOpen ? " inspector-open" : " inspector-closed"}${theaterMode ? " is-theater" : ""}`}
           initial={{ opacity: 0, scale: 0.97, y: 12 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -953,7 +1044,7 @@ export default function ScreeningRoom({
                   {activeIndex + 1} / {items.length}
                 </span>
               ) : null}
-              {activeTime != null && target.kind === "video" ? (
+              {activeTime != null && target.kind === "video" && target.hitSource !== "plot" ? (
                 <span className="screening-tc">TC {fmtTime(activeTime)}</span>
               ) : null}
             </div>
@@ -1387,6 +1478,17 @@ export default function ScreeningRoom({
 
             {/* 可折叠右侧检视信息面板 */}
             <aside className="screening-inspector" aria-hidden={!inspectorOpen}>
+              <div className="screening-inspector-head">
+                <span>{t("Details", "资产详情")}</span>
+                <button
+                  type="button"
+                  className="screening-inspector-close"
+                  onClick={() => setInspectorOpen(false)}
+                  aria-label={t("Close inspector", "收起详情")}
+                >
+                  <X size={13} />
+                </button>
+              </div>
               <div className="inspector-block">
                 <div className="inspector-label">
                   {target.kind === "video" ? t("Video Cover", "视频封面") : t("Asset Cover", "资产封面")}
@@ -1409,6 +1511,98 @@ export default function ScreeningRoom({
                   <Plus size={12} />
                   {coverBusy ? t("Uploading…", "上传中…") : t("Replace Cover", "更换封面")}
                 </label>
+              </div>
+
+              {/* 作品档案：系列 Series & 扩展属性 Attributes */}
+              <div className="inspector-block">
+                <div className="inspector-label-row">
+                  <span className="inspector-label">{t("SERIES & ATTRIBUTES", "系列与扩展属性")}</span>
+                  <div className="inspector-mini-actions">
+                    {!seriesEditing ? (
+                      <button
+                        type="button"
+                        className="inspector-mini-btn"
+                        onClick={() => setSeriesEditing(true)}
+                        title={t("Edit series", "编辑系列")}
+                      >
+                        <PencilSimple size={11} />
+                        <span>{seriesDraft ? t("Series", "改系列") : t("+ Series", "+ 系列")}</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="inspector-mini-btn"
+                      onClick={() => setAttrAddOpen((v) => !v)}
+                      title={t("Add attribute", "添加属性")}
+                    >
+                      <Plus size={11} />
+                      <span>{t("Attr", "属性")}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {seriesEditing ? (
+                  <form className="inspector-tag-form" onSubmit={(e) => void handleSaveSeries(e)}>
+                    <input
+                      value={seriesDraft}
+                      onChange={(e) => setSeriesDraft(e.target.value)}
+                      placeholder={t("Series / franchise name...", "输入所属系列名称...")}
+                      disabled={seriesBusy}
+                      autoFocus
+                    />
+                    <button type="submit" disabled={seriesBusy} aria-label={t("Save series", "保存系列")}>
+                      <Plus size={13} weight="bold" />
+                    </button>
+                  </form>
+                ) : seriesDraft ? (
+                  <div className="inspector-series-row">
+                    <span className="inspector-series-pill" title={seriesDraft}>
+                      <span className="series-prefix">SERIES</span>
+                      <span className="series-name">{seriesDraft}</span>
+                    </span>
+                  </div>
+                ) : null}
+
+                {Object.keys(attrsMap).length > 0 ? (
+                  <div className="inspector-attr-grid">
+                    {Object.entries(attrsMap).map(([k, v]) => (
+                      <div key={k} className="inspector-attr-pill">
+                        <span className="attr-k">{k}</span>
+                        <span className="attr-v" title={v}>{v}</span>
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveAttribute(k)}
+                          disabled={attrsBusy}
+                          aria-label={t(`Remove ${k}`, `移除 ${k}`)}
+                        >
+                          <X size={10} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {attrAddOpen ? (
+                  <form className="inspector-attr-form" onSubmit={(e) => void handleAddAttribute(e)}>
+                    <input
+                      value={attrKeyInput}
+                      onChange={(e) => setAttrKeyInput(e.target.value)}
+                      placeholder={t("Key (e.g. Code)", "键（如 编号/年份）")}
+                      disabled={attrsBusy}
+                    />
+                    <input
+                      value={attrValInput}
+                      onChange={(e) => setAttrValInput(e.target.value)}
+                      placeholder={t("Value", "值")}
+                      disabled={attrsBusy}
+                    />
+                    <button type="submit" disabled={attrsBusy || !attrKeyInput.trim() || !attrValInput.trim()} aria-label={t("Add attribute", "添加属性")}>
+                      <Plus size={13} weight="bold" />
+                    </button>
+                  </form>
+                ) : null}
+
+                {metaNotice ? <span className="inspector-saved">{metaNotice}</span> : null}
               </div>
 
               {/* 合集 / 待看清单 */}
@@ -1504,12 +1698,18 @@ export default function ScreeningRoom({
               </div>
 
               <div className="inspector-block">
-                <div className="inspector-label">{t("Description & Source", "描述与来源")}</div>
+                <div className="inspector-label">{t("Synopsis & Source", "剧情简介与来源")}</div>
+                {target.plotExcerpt ? (
+                  <blockquote className="inspector-quote">
+                    <span className="quote-badge">{t("Matched Plot Excerpt", "命中的剧情摘要")}</span>
+                    <p>“{target.plotExcerpt}”</p>
+                  </blockquote>
+                ) : null}
                 <textarea
                   className="inspector-textarea"
                   rows={3}
                   value={description}
-                  placeholder={t("Add image or video description (searchable via metadata search)", "补充图片或视频描述（支持元数据文本检索）")}
+                  placeholder={t("Add plot synopsis or description (searchable via Plot Semantic Search)", "补充剧情简介或视频描述（支持按剧情语义检索）")}
                   onChange={(e) => {
                     setDescription(e.target.value);
                     setDescNotice(null);

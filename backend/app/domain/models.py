@@ -62,6 +62,8 @@ class Asset:
     storyboard_key: str | None = None
     last_position_seconds: float | None = None
     last_viewed_at: str | None = None
+    series: str | None = None
+    attributes: dict[str, Any] | None = None
 
 
 def asset_source_url(asset: Any) -> str | None:

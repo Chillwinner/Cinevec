@@ -64,8 +64,8 @@ class SettingsService:
                 raise AppError("invalid", f"不支持的采样设置项：{key}")
             current[key] = value
         sample = SampleSettings(**current)
-        if sample.mode not in {"interval_seconds", "uniform_total", "frames_per_minute"}:
-            raise AppError("invalid", "采样模式只能是按间隔、按总帧数或每分钟帧数")
+        if sample.mode not in {"interval_seconds", "uniform_total", "frames_per_minute", "adaptive"}:
+            raise AppError("invalid", "采样模式只能是按间隔、按总帧数、每分钟帧数或长片自适应")
         if sample.interval_seconds <= 0:
             raise AppError("invalid", "采样间隔必须大于 0 秒")
         if int(sample.uniform_total) < 1:

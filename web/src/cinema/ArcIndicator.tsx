@@ -10,6 +10,8 @@ export type CinemaSlideMeta = {
   score?: number | null;
   timeSeconds?: number | null;
   hitSource?: string | null;
+  hitRaw?: string | null;
+  series?: string | null;
   subtitleExcerpt?: string | null;
 };
 
@@ -46,7 +48,7 @@ export default function ArcIndicator({
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
   };
 
-  const tc = current.kind === "video" ? formatTime(current.timeSeconds) : null;
+  const tc = current.kind === "video" && current.hitRaw !== "plot" ? formatTime(current.timeSeconds) : null;
 
   return (
     <div className="arc-indicator-wrap">
@@ -108,6 +110,11 @@ export default function ArcIndicator({
                   <ImageSquare size={13} className="arc-kind-icon" />
                 )}
                 <span className="arc-name">{current.title}</span>
+                {current.hitRaw === "plot" || current.hitRaw === "mixed" ? (
+                  <span className={`arc-source-pill${current.hitRaw === "plot" ? " is-plot" : " is-mixed"}`}>
+                    {current.hitRaw === "plot" ? t("Plot", "剧情") : t("Visual+Plot", "双命中")}
+                  </span>
+                ) : null}
                 {current.score != null ? (
                   <span className="arc-score tabular-nums">{current.score.toFixed(3)}</span>
                 ) : null}

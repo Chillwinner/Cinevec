@@ -87,6 +87,7 @@ const searchStrictnessPresets = [
 
 const modeDefs: { value: SampleSettings["mode"]; labelEn: string; labelZh: string; hintEn: string; hintZh: string; icon: ReactNode }[] = [
   { value: "interval_seconds", labelEn: "Interval (sec)", labelZh: "按时间间隔", hintEn: "Default: 1 frame every 5s.", hintZh: "默认每 5 秒取 1 帧。", icon: <Clock size={17} /> },
+  { value: "adaptive", labelEn: "Adaptive (Recommended)", labelZh: "长片自适应（推荐）", hintEn: "≤15m: 5s/f · 15–45m: 10s/f · >45m: 15s/f (max 360f).", hintZh: "≤15分每5秒 · 15-45分每10秒 · 长电影每15秒(上限360帧)。", icon: <Timer size={17} /> },
   { value: "uniform_total", labelEn: "Uniform Total", labelZh: "按总帧数均匀", hintEn: "Fixed frame count evenly across the video.", hintZh: "整段视频均匀取固定数量。", icon: <Rows size={17} /> },
   { value: "frames_per_minute", labelEn: "Frames / Min", labelZh: "每分钟帧数", hintEn: "e.g. 12 frames per minute.", hintZh: "例如每分钟 12 帧。", icon: <Timer size={17} /> },
 ];
@@ -603,7 +604,12 @@ export default function SettingsPage() {
         <div className="form" style={{ marginTop: 12 }}>
           <label className="field">
             <span>{t("Name", "名称")}</span>
-            <input className="input" value={tokenName} onChange={(event) => setTokenName(event.target.value)} />
+            <input
+              className="input"
+              style={{ maxWidth: 360 }}
+              value={tokenName}
+              onChange={(event) => setTokenName(event.target.value)}
+            />
           </label>
           <div className="panel-actions">
             <button
@@ -799,7 +805,10 @@ export default function SettingsPage() {
 
             {settings?.model ? (
               <div className="panel flat">
-                <h3>{t("Model & Vector DB", "模型和向量库")}</h3>
+                <h3 className="panel-flat-title">
+                  <Rows size={15} weight="duotone" aria-hidden="true" />
+                  <span>{t("Model & Vector DB", "模型和向量库")}</span>
+                </h3>
                 <p className="hint">{settings.model.note} {t("Saving sampling settings does not mark the model healthy or switch indexes.", "保存取样不会当成模型已经健康，也不会自动换索引。")}</p>
                 <div className="meta-list">
                   <span>{t("Active:", "当前：")} {settings.model.active_family || t("Unset", "未指定")}</span>
@@ -808,11 +817,12 @@ export default function SettingsPage() {
               </div>
             ) : null}
 
-            <PluginCenterPanel />
-
       {draft && settings ? (
               <div className="panel flat">
-                <h3>{t("Custom Video Sampling & Frame Filter Thresholds", "自定义抽帧模式与帧过滤阈值")}</h3>
+                <h3 className="panel-flat-title">
+                  <SlidersHorizontal size={15} weight="duotone" aria-hidden="true" />
+                  <span>{t("Custom Video Sampling & Frame Filter Thresholds", "自定义抽帧模式与帧过滤阈值")}</span>
+                </h3>
                 <p className="hint">{t("Fine-tune sampling modes, black/blur/duplicate frame filtering, and preview quality.", "精细调整抽帧方式、黑帧/模糊/重复帧过滤阈值与预览图尺寸质量。")}</p>
                 <div className="mode-grid" style={{ marginBottom: 12 }}>
                   {modeDefs.map((mode) => {
@@ -831,15 +841,15 @@ export default function SettingsPage() {
                     );
                   })}
                 </div>
-                <div className="settings-grid">
+                <div className="settings-grid settings-grid-4">
                   {draft.mode === "interval_seconds" ? (
-                    <label className="field"><span>{t("Interval (seconds)", "间隔（秒）")}</span><input className="input" type="number" min={0.1} step={0.1} value={draft.interval_seconds} onChange={(event) => field("interval_seconds", Number(event.target.value))} /></label>
+                    <label className="field field-span-2"><span>{t("Interval (seconds)", "间隔（秒）")}</span><input className="input" type="number" min={0.1} step={0.1} value={draft.interval_seconds} onChange={(event) => field("interval_seconds", Number(event.target.value))} /></label>
                   ) : null}
                   {draft.mode === "uniform_total" ? (
-                    <label className="field"><span>{t("Total frames", "总共抽几帧")}</span><input className="input" type="number" min={1} step={1} value={draft.uniform_total} onChange={(event) => field("uniform_total", Number(event.target.value))} /></label>
+                    <label className="field field-span-2"><span>{t("Total frames", "总共抽几帧")}</span><input className="input" type="number" min={1} step={1} value={draft.uniform_total} onChange={(event) => field("uniform_total", Number(event.target.value))} /></label>
                   ) : null}
                   {draft.mode === "frames_per_minute" ? (
-                    <label className="field"><span>{t("Frames per minute", "每分钟帧数")}</span><input className="input" type="number" min={0.1} step={0.1} value={draft.frames_per_minute} onChange={(event) => field("frames_per_minute", Number(event.target.value))} /></label>
+                    <label className="field field-span-2"><span>{t("Frames per minute", "每分钟帧数")}</span><input className="input" type="number" min={0.1} step={0.1} value={draft.frames_per_minute} onChange={(event) => field("frames_per_minute", Number(event.target.value))} /></label>
                   ) : null}
                   <label className="field"><span>{t("Black frame max mean", "全黑判定")}</span><input className="input" type="number" value={draft.black_max_mean} onChange={(event) => field("black_max_mean", Number(event.target.value))} /></label>
                   <label className="field"><span>{t("White frame min mean", "全白判定")}</span><input className="input" type="number" value={draft.white_min_mean} onChange={(event) => field("white_min_mean", Number(event.target.value))} /></label>
@@ -856,9 +866,12 @@ export default function SettingsPage() {
 
             {settings ? (
               <div className="panel flat">
-                <h3>{t("Fine Search, Upload & Face Thresholds", "精细检索、上传上限与人脸聚类阈值")}</h3>
+                <h3 className="panel-flat-title">
+                  <MagnifyingGlass size={15} weight="duotone" aria-hidden="true" />
+                  <span>{t("Fine Search, Upload & Face Thresholds", "精细检索、上传上限与人脸聚类阈值")}</span>
+                </h3>
                 <p className="hint">{t("Visual semantic search returns unified image/video results. Leave score threshold empty to disable cutoff.", "画面语义搜索按相似度统一排序图片与视频；相关阈值留空即为关闭。")}</p>
-                <div className="settings-grid">
+                <div className="settings-grid settings-grid-4 settings-grid-4-align">
                   <label className="field"><span>{t("Top N", "返回条数")}</span>
                     <input
                       className="input"
@@ -943,7 +956,10 @@ export default function SettingsPage() {
 
             {settings ? (
               <div className="panel flat">
-                <h3>{t("Source Refresh", "来源定时巡检")}</h3>
+                <h3 className="panel-flat-title">
+                  <Timer size={15} weight="duotone" aria-hidden="true" />
+                  <span>{t("Source Refresh", "来源定时巡检")}</span>
+                </h3>
                 <label className="check-row" style={{ marginBottom: 12 }}>
                   <input
                     type="checkbox"

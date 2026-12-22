@@ -20,6 +20,7 @@ import {
 } from "@phosphor-icons/react";
 import { api, authorizedMediaUrl } from "../api";
 import ScreeningRoom, { type ScreeningTarget } from "../cinema/ScreeningRoom";
+import CinemaSelect from "../components/CinemaSelect";
 import { Banner, Empty, PageHead, Pill } from "../components/ui";
 import { useI18n } from "../i18n";
 import { EASE } from "../motion";
@@ -39,6 +40,8 @@ function personItemToTarget(item: PersonAssetItem): ScreeningTarget {
     startSeconds: item.best_time_seconds,
     objectKey: item.object_key,
     tags: item.tags ?? [],
+    series: (item as { series?: string | null }).series ?? null,
+    attributes: (item as { attributes?: Record<string, unknown> | null }).attributes ?? null,
     previews: [
       {
         frame_index: item.best_frame_index,
@@ -287,7 +290,7 @@ export default function PeoplePage() {
             {faceStatus ? (
               <Pill status={faceStatus.enabled ? (faceStatus.available ? "ok" : "warn") : "unconfigured"}>
                 {faceStatus.enabled
-                  ? `${faceStatus.people_count} ${t("people", "个人物")} · ${faceStatus.faces_count} ${t("faces", "张脸")}`
+                  ? `${faceStatus.people_count} ${t(faceStatus.people_count === 1 ? "person" : "people", "个人物")} · ${faceStatus.faces_count} ${t(faceStatus.faces_count === 1 ? "face" : "faces", "张脸")}`
                   : t("Face Recognition Off", "人脸识别未开启")}
               </Pill>
             ) : null}
@@ -367,7 +370,7 @@ export default function PeoplePage() {
               <div className="person-detail-meta">
                 <span className="eyebrow">PERSON PROFILE</span>
                 <span>
-                  {detail.person.asset_count} {t("media", "媒体")} · {detail.person.face_count} {t("faces", "张人脸")}
+                  {detail.person.asset_count} {t("media", "媒体")} · {detail.person.face_count} {t(detail.person.face_count === 1 ? "face" : "faces", "张人脸")}
                 </span>
               </div>
               <form
@@ -439,26 +442,22 @@ export default function PeoplePage() {
                         {item.faces.map((face) => (
                           <div className="person-face-item" key={face.id}>
                             <img src={authorizedMediaUrl(face.crop_url)} alt="" />
-                            <select
-                              aria-label={t("Reassign face", "迁移此人脸")}
-                              defaultValue=""
+                            <CinemaSelect
+                              compact
+                              variant="field"
+                              ariaLabel={t("Reassign face", "迁移此人脸")}
+                              value=""
                               disabled={busy}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                e.target.value = "";
+                              options={[
+                                { value: "", label: t("Move face...", "纠偏迁移...") },
+                                { value: "__new__", label: t("+ Split into new person", "+ 拆分为新人物") },
+                                ...otherPeople.map((p) => ({ value: p.id, label: p.display_name })),
+                              ]}
+                              onChange={(val) => {
+                                if (!val) return;
                                 void handleReassignFace(face.id, val);
                               }}
-                            >
-                              <option value="" disabled>
-                                {t("Move face...", "纠偏迁移...")}
-                              </option>
-                              <option value="__new__">{t("+ Split into new person", "+ 拆分为新人物")}</option>
-                              {otherPeople.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.display_name}
-                                </option>
-                              ))}
-                            </select>
+                            />
                           </div>
                         ))}
                       </div>
@@ -630,7 +629,7 @@ export default function PeoplePage() {
                         <>
                           <strong className="person-name">{person.display_name}</strong>
                           <span className="person-counts">
-                            {person.asset_count} {t("media", "媒体")} · {person.face_count} {t("faces", "脸")}
+                            {person.asset_count} {t("media", "媒体")} · {person.face_count} {t(person.face_count === 1 ? "face" : "faces", "脸")}
                           </span>
                         </>
                       )}

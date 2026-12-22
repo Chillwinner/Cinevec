@@ -58,6 +58,7 @@ class UploadService:
         max_files_getter=None,
         tags=None,
         faces=None,
+        meta_index=None,
     ) -> None:
         self._metadata = metadata
         self._store = file_store
@@ -66,6 +67,7 @@ class UploadService:
         self._max_files_getter = max_files_getter
         self._tags = tags
         self._faces = faces
+        self._meta_index = meta_index
 
     def set_asset_cover(self, asset_id: str, cover_bytes: bytes) -> Any:
         asset = self._metadata.get_asset(asset_id)
@@ -264,6 +266,10 @@ class UploadService:
                 pending_covers.append((key, cover_bytes_by_rel[relative]))
 
             plugin_id = str(item_meta.get("plugin_id") or default_plugin_id or "").strip() or None
+            raw_series = str(item_meta.get("series") or "").strip() or None
+            raw_attrs = item_meta.get("attributes") if isinstance(item_meta.get("attributes"), dict) else (
+                item_meta.get("metadata") if isinstance(item_meta.get("metadata"), dict) else None
+            )
             row: dict[str, Any] = {
                 "object_key": key,
                 "vectorize": vectorize,
@@ -276,6 +282,10 @@ class UploadService:
                 "plugin_id": plugin_id,
                 "force_reimport": _truthy(item_meta.get("force_reimport"), False),
                 "duration_seconds": item_meta.get("duration_seconds"),
+                "series": raw_series,
+                "attributes": raw_attrs,
+                "is_private": _truthy(item_meta.get("is_private"), False) if "is_private" in item_meta else None,
+                "is_favorite": _truthy(item_meta.get("is_favorite"), False) if "is_favorite" in item_meta else None,
             }
             if ref:
                 row["external_ref"] = ref
@@ -301,18 +311,34 @@ class UploadService:
 
         assets, jobs = self._imports.import_items(platform.id, import_items)
         self._attach_local_work(assets, jobs, local_spools)
-        # 若插件直接提供 duration_seconds，或本地落盘了视频文件，立即记录时长
+        # 写入时长、系列、通用扩展属性与隐私/收藏标记
         by_key_dur = {a.object_key: a for a in assets}
+        updated_assets: dict[str, Any] = {}
         for item_row in import_items:
-            raw_dur = item_row.get("duration_seconds")
             target = by_key_dur.get(item_row.get("object_key", ""))
-            if target is not None and target.kind == "video" and raw_dur is not None:
+            if target is None:
+                continue
+            extra_updates: dict[str, Any] = {}
+            raw_dur = item_row.get("duration_seconds")
+            if target.kind == "video" and raw_dur is not None:
                 try:
                     d = float(raw_dur)
                     if d > 0:
-                        self._imports._metadata.update_asset(target.id, duration_seconds=d)
+                        extra_updates["duration_seconds"] = d
                 except Exception:
                     pass
+            if item_row.get("series"):
+                extra_updates["series"] = str(item_row["series"]).strip()
+            if isinstance(item_row.get("attributes"), dict) and item_row["attributes"]:
+                extra_updates["attributes"] = item_row["attributes"]
+            if item_row.get("is_private") is not None:
+                extra_updates["is_private"] = bool(item_row["is_private"])
+            if item_row.get("is_favorite") is not None:
+                extra_updates["is_favorite"] = bool(item_row["is_favorite"])
+            if extra_updates:
+                updated_assets[target.id] = self._imports._metadata.update_asset(target.id, **extra_updates)
+        if updated_assets:
+            assets = [updated_assets.get(a.id, a) for a in assets]
         for sp in local_spools:
             if sp.get("kind") == "video":
                 target = by_key_dur.get(sp.get("object_key", ""))
@@ -351,6 +377,12 @@ class UploadService:
                         people_specs,
                         avatar_blobs=avatar_bytes_by_rel,
                     )
+        if self._meta_index is not None:
+            for asset in assets:
+                try:
+                    self._meta_index.reindex_asset_meta(asset.id)
+                except Exception:
+                    pass
         return {
             "batch_id": batch_id,
             "prefix": f"originals/{batch_id}/" if any(item.get("origin") == "hosted" for item in import_items) else None,

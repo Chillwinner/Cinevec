@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 from fastapi.responses import Response
@@ -103,6 +104,8 @@ def asset_out(a: Asset, tags: list[str] | None = None) -> dict:
         "storyboard_url": f"/api/assets/{a.id}/storyboard" if getattr(a, "kind", "") == "video" else None,
         "last_position_seconds": getattr(a, "last_position_seconds", None),
         "last_viewed_at": getattr(a, "last_viewed_at", None),
+        "series": getattr(a, "series", None),
+        "attributes": getattr(a, "attributes", None),
         "external_ref": getattr(a, "external_ref", None),
         "source_url": asset_source_url(a),
         "tags": list(tags or []),
@@ -184,6 +187,7 @@ class SearchIn(BaseModel):
     plugin_id: str | None = None
     min_duration: float | None = None
     max_duration: float | None = None
+    search_scope: str = "all"
 
 
 class TagIn(BaseModel):
@@ -197,6 +201,8 @@ class AssetPatchIn(BaseModel):
     tags: list[str] | None = None
     is_favorite: bool | None = None
     is_private: bool | None = None
+    series: str | None = None
+    attributes: dict[str, Any] | None = None
 
 
 class BatchAssetsIn(BaseModel):
@@ -615,8 +621,8 @@ def patch_asset(request: Request, asset_id: str, body: AssetPatchIn) -> dict:
 
 
 @router.get("/assets/{asset_id}/cover")
-def asset_cover(request: Request, asset_id: str):
-    return cover_image_response(_c(request), asset_id)
+def asset_cover(request: Request, asset_id: str, w: int | None = None):
+    return cover_image_response(_c(request), asset_id, width=w)
 
 
 @router.post("/assets/{asset_id}/cover")
@@ -757,6 +763,7 @@ def search(request: Request, body: SearchIn) -> dict:
         min_duration=body.min_duration,
         max_duration=body.max_duration,
         include_private=_privacy_unlocked(request),
+        search_scope=body.search_scope,
     )
 
 
@@ -776,7 +783,16 @@ def search_text(request: Request, body: SearchIn) -> dict:
         min_duration=body.min_duration,
         max_duration=body.max_duration,
         include_private=_privacy_unlocked(request),
+        search_scope=body.search_scope,
     )
+
+
+@router.post("/meta/backfill")
+def backfill_meta_vectors(request: Request) -> dict:
+    svc = getattr(_c(request), "meta_index", None)
+    if svc is None:
+        raise AppError("invalid", "剧情/元数据语义索引服务尚未装配。")
+    return svc.backfill_all()
 
 
 @router.post("/search/image")

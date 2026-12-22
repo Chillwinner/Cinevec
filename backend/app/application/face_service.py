@@ -491,6 +491,17 @@ class FaceService:
                 pname = str(spec.get("name") or "").strip()
                 avatar_rel = str(spec.get("avatar_relative_path") or spec.get("avatar_path") or "").strip()
                 avatar_data = blobs.get(avatar_rel) if avatar_rel else None
+                if avatar_data is None:
+                    raw_b64 = str(spec.get("avatar_base64") or "").strip()
+                    if raw_b64:
+                        try:
+                            import base64
+
+                            if "," in raw_b64 and raw_b64.startswith("data:"):
+                                raw_b64 = raw_b64.split(",", 1)[1]
+                            avatar_data = base64.b64decode(raw_b64)
+                        except Exception:
+                            avatar_data = None
                 if pid:
                     person = self._metadata.get_person(pid)
                     if person is None:
