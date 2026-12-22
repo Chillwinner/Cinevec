@@ -111,3 +111,6 @@ class AssetResult:
     collection: str | None = None
     profile: str | None = None
     subtitle_hits: list[dict] = field(default_factory=list)
+    plot_excerpt: str | None = None
+    plot_score: float | None = None
+    visual_score: float | None = None

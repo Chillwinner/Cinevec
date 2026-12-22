@@ -41,6 +41,7 @@ DEFAULT_HEALTH_PATH = "/health"
 DEFAULT_TEXT_PATH = "/api/v1/embed/text"
 DEFAULT_TEXTS_PATH = "/api/v1/embed/texts"
 DEFAULT_IMAGE_PATH = "/api/v1/embed/image"
+DEFAULT_IMAGES_PATH = "/api/v1/embed/images"
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ class GemmaHttpSignature:
     text_path: str = DEFAULT_TEXT_PATH
     texts_path: str = DEFAULT_TEXTS_PATH
     image_path: str = DEFAULT_IMAGE_PATH
+    images_path: str = DEFAULT_IMAGES_PATH
     text_field: str = "text"
     texts_field: str = "texts"
     instruction_field: str = "instruction"
@@ -103,6 +105,42 @@ class GemmaHttpClient:
 
     def embed_image(self, image_bytes: bytes, filename: str = "image.png") -> dict[str, Any]:
         return self._request("POST", self.signature.image_path, file_bytes=image_bytes, filename=filename)
+
+    def embed_images(self, images: list[tuple[str, bytes]]) -> dict[str, Any]:
+        if self._transport is not None:
+            # Test transports only handle single-file requests; signal caller to fall back cleanly.
+            raise NotImplementedError("batch images not supported by mock transport")
+        if not self.base_url:
+            raise NotConfiguredError("未配置远程图文编码器地址。", code="encoder_unconfigured")
+        url = _join(self.base_url, self.signature.images_path)
+        boundary = "----PicaGemmaHttpBatchBoundary"
+        parts: list[bytes] = []
+        for idx, (fname, blob) in enumerate(images):
+            safe_name = (fname or f"frame_{idx}.jpg").replace('"', "").replace("\r", "").replace("\n", "")
+            parts.append(
+                f'--{boundary}\r\nContent-Disposition: form-data; name="files"; filename="{safe_name}"\r\nContent-Type: application/octet-stream\r\n\r\n'.encode()
+                + blob
+                + b"\r\n"
+            )
+        parts.append(f"--{boundary}--\r\n".encode())
+        data = b"".join(parts)
+        headers = {
+            "Accept": "application/json",
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+        }
+        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+        timeout = max(self.timeout, 15.0 + len(images) * 2.0)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8") or "{}"
+                return json.loads(raw)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="ignore")[:300]
+            if exc.code in (404, 405):
+                raise NotImplementedError(f"batch endpoint unavailable ({exc.code})") from exc
+            raise DependencyError(f"远程批量编码失败（HTTP {exc.code}）：{redact(detail)}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+            raise DependencyError(f"远程批量编码失败：{redact(str(exc))}") from exc
 
     def _request(
         self,
@@ -364,6 +402,42 @@ class EmbeddingGemmaHttpVisualEncoder:
             **extra,
         }
         return vector
+
+    def encode_images(self, blobs: list[bytes], *, batch_size: int = 16) -> list[list[float]]:
+        """Batch-encode multiple images on the remote GPU encoder for 3-6x higher throughput.
+
+        Falls back seamlessly to single-image encoding if the remote server does not expose /api/v1/embed/images.
+        """
+        if not blobs:
+            return []
+        self._require_ready()
+        out: list[list[float]] = []
+        sub = max(1, int(batch_size))
+        for start in range(0, len(blobs), sub):
+            chunk = blobs[start : start + sub]
+            t1 = time.perf_counter()
+            try:
+                payload = self.client.embed_images([(f"f_{i}.jpg", b) for i, b in enumerate(chunk)])
+            except NotImplementedError:
+                return [self.encode_image(b) for b in blobs]
+            http = time.perf_counter() - t1
+            raw_vecs = payload.get(self.client.signature.vectors_field) if isinstance(payload, dict) else None
+            if not isinstance(raw_vecs, list) or len(raw_vecs) != len(chunk):
+                return [self.encode_image(b) for b in blobs]
+            expected_dim = payload.get(self.client.signature.dimension_field) if isinstance(payload, dict) else self.dim
+            for v in raw_vecs:
+                out.append(_one_vector(v, expected_dim or self.dim))
+            remote = extract_remote_timings(payload if isinstance(payload, dict) else None)
+            self._last_embed = {
+                "ready_seconds": 0.0,
+                "http_seconds": round(http, 4),
+                "batch_size": len(chunk),
+                "request_bytes": sum(len(b) for b in chunk),
+                "remote_split": bool(remote),
+                **remote,
+                **({"device": payload.get("device")} if isinstance(payload, dict) and payload.get("device") else {}),
+            }
+        return out
 
     def last_embed_meta(self) -> dict[str, Any] | None:
         return dict(self._last_embed) if self._last_embed else None

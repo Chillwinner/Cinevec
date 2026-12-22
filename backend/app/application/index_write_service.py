@@ -78,6 +78,7 @@ class IndexWriteService:
         preprocess_version: str = "",
         space=None,
         face_service=None,
+        meta_index=None,
     ) -> None:
         self._metadata = metadata
         self._tasks = tasks
@@ -92,6 +93,7 @@ class IndexWriteService:
         self._preprocess_version = preprocess_version or ""
         self._space = space
         self._face_service = face_service
+        self._meta_index = meta_index
         self._timing_lock = threading.Lock()
 
     def process_frames(self, job: Job) -> str:
@@ -132,6 +134,11 @@ class IndexWriteService:
                     self._enqueue_face_index(asset)
             except Exception:
                 # Face recognition is opt-in enrichment and never blocks primary visual indexing.
+                pass
+        if outcome == "completed" and self._meta_index is not None:
+            try:
+                self._meta_index.reindex_asset_meta(asset.id)
+            except Exception:
                 pass
         return outcome
 
@@ -244,7 +251,20 @@ class IndexWriteService:
             first_vid = batch[0]["vid"]
             self._checkpoint(job.id, checkpoint, embed, stage="encoding", current=first_vid)
             timing_start(checkpoint, "encode")
-            if encode_image and len(batch) > 1:
+            batch_image_enc = getattr(encoder, "encode_images", None) if encode_image else None
+            if encode_image and len(batch) > 1 and callable(batch_image_enc):
+                with ThreadPoolExecutor(max_workers=min(4, len(batch))) as pool:
+                    loaded = list(pool.map(lambda item: self._load_encode_bytes(asset, item["unit"]), batch))
+                blobs = [b for b, _ in loaded]
+                timing_start(checkpoint, "encode_http")
+                vectors = batch_image_enc(blobs)
+                timing_end(checkpoint, "encode_http")
+                last = getattr(encoder, "last_embed_meta", None)
+                meta = last() if callable(last) else None
+                if meta:
+                    timing_note(checkpoint, "encode_remote", **meta)
+                encoded_items = list(zip(batch, vectors))
+            elif encode_image and len(batch) > 1:
                 with ThreadPoolExecutor(max_workers=min(4, len(batch))) as pool:
                     encoded_items = list(
                         pool.map(
@@ -295,9 +315,10 @@ class IndexWriteService:
                 remote_id=last_item["remote_id"],
             )
             timing_start(checkpoint, "associate")
+            unit_rows = []
             for item, _ in encoded_items:
                 unit = item["unit"]
-                self._metadata.upsert_vector_unit(
+                unit_rows.append(
                     {
                         "vector_id": item["vid"],
                         "asset_id": asset.id,
@@ -316,6 +337,13 @@ class IndexWriteService:
                         "remote_vector_id": item["remote_id"],
                     }
                 )
+            batch_upsert = getattr(self._metadata, "upsert_vector_units_batch", None)
+            if callable(batch_upsert):
+                batch_upsert(unit_rows)
+            else:
+                for row in unit_rows:
+                    self._metadata.upsert_vector_unit(row)
+            for item, _ in encoded_items:
                 done.add(item["vid"])
             timing_end(checkpoint, "associate")
             embed["associated_ids"] = sorted(done)

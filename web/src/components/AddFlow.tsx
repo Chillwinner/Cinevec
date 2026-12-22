@@ -17,6 +17,7 @@ import { useI18n } from "../i18n";
 import { EASE, modal as modalVariants, overlay as overlayVariants, softSpring } from "../motion";
 import type { Asset, ObjectEntry, Source } from "../types";
 import ConnectDrive, { probeLabel } from "./ConnectDrive";
+import CinemaSelect from "./CinemaSelect";
 import { Banner, Empty, Portal } from "./ui";
 
 type Choice = { selected: boolean; vectorize: boolean; subtitle?: string };
@@ -381,13 +382,16 @@ export default function AddFlow({ open, onClose }: { open: boolean; onClose: () 
       <div className="browser-toolbar">
         <label className="field grow">
           <span>{t("Connected Storage", "已连接的位置")}</span>
-          <select className="input" value={sourceId} onChange={(event) => setSourceId(event.target.value)}>
-            {sources.map((source) => (
-              <option key={source.id} value={source.id}>
-                {source.name} · {probeLabel(source, lang)}
-              </option>
-            ))}
-          </select>
+          <CinemaSelect
+            variant="field"
+            ariaLabel={t("Connected Storage", "已连接的位置")}
+            value={sourceId}
+            options={sources.map((source) => ({
+              value: source.id,
+              label: `${source.name} · ${probeLabel(source, lang)}`,
+            }))}
+            onChange={(val) => setSourceId(val)}
+          />
         </label>
         <button type="button" className="btn" disabled={busy || !sourceId} onClick={() => void probe(sourceId)}>{t("Test Connection", "试连接")}</button>
         <button type="button" className="btn ghost" disabled={busy} onClick={() => browse(prefix)}>{t("Refresh", "重新列出")}</button>
@@ -472,34 +476,37 @@ export default function AddFlow({ open, onClose }: { open: boolean; onClose: () 
                         {t("Index", "加入检索")}
                       </label>
                       {isVideo(entry.key) ? (
-                        <select
-                          className="input select-sm"
+                        <CinemaSelect
+                          compact
+                          ariaLabel={t("Attach subtitle", "关联字幕")}
                           disabled={!choices[entry.key]?.selected}
                           value={choices[entry.key]?.subtitle || ""}
-                          onChange={(event) =>
+                          options={[
+                            { value: "", label: t("Attach subtitle later", "稍后添加字幕") },
+                            ...entries
+                              .filter((item) => !item.is_dir && isSubtitle(item.key))
+                              .sort((a, b) => Number(stem(b.key) === stem(entry.key)) - Number(stem(a.key) === stem(entry.key)))
+                              .map((sub) => ({
+                                value: sub.key,
+                                label: `${stem(sub.key) === stem(entry.key) ? t("Suggested: ", "建议：") : ""}${sub.key.split("/").pop() || sub.key}`,
+                              })),
+                            ...assets
+                              .filter((asset) => asset.kind === "subtitle")
+                              .map((sub) => ({
+                                value: sub.object_key,
+                                label: sub.display_name || sub.object_key.split("/").pop() || sub.object_key,
+                              })),
+                          ]}
+                          onChange={(val) =>
                             setChoices((prev) => ({
                               ...prev,
                               [entry.key]: {
                                 ...(prev[entry.key] ?? { selected: true, vectorize: true }),
-                                subtitle: event.target.value,
+                                subtitle: val,
                               },
                             }))
                           }
-                        >
-                          <option value="">{t("Attach subtitle later", "稍后添加字幕")}</option>
-                          {entries
-                            .filter((item) => !item.is_dir && isSubtitle(item.key))
-                            .sort((a, b) => Number(stem(b.key) === stem(entry.key)) - Number(stem(a.key) === stem(entry.key)))
-                            .map((sub) => (
-                              <option key={sub.key} value={sub.key}>
-                                {stem(sub.key) === stem(entry.key) ? t("Suggested: ", "建议：") : ""}
-                                {sub.key.split("/").pop()}
-                              </option>
-                            ))}
-                          {assets.filter((asset) => asset.kind === "subtitle").map((sub) => (
-                            <option key={sub.id} value={sub.object_key}>{sub.display_name || sub.object_key.split("/").pop()}</option>
-                          ))}
-                        </select>
+                        />
                       ) : null}
                     </div>
                   </>

@@ -31,6 +31,7 @@ import { api, authorizedMediaUrl } from "../api";
 import { usePrivacy } from "../PrivacyContext";
 import { translate, useI18n, type Lang } from "../i18n";
 import { SEARCH_EXAMPLES } from "../i18nDict";
+import CinemaSelect from "../components/CinemaSelect";
 import ArcIndicator from "../cinema/ArcIndicator";
 import CinemaCarousel, { type CinemaCarouselHandle, type CinemaSlideItem } from "../cinema/CinemaCarousel";
 import ScreeningRoom, { type ScreeningTarget } from "../cinema/ScreeningRoom";
@@ -42,15 +43,17 @@ import { formatDuration } from "../utils/formatDuration";
 import type { Asset, DetectedFaceChoice, LexicalHit, PersonSummary, PopularTag, SearchHit, SearchResponse, SystemStatus } from "../types";
 
 type Mode = "semantic" | "face" | "lexical";
+type SearchScope = "all" | "visual" | "plot";
 type HitFilter = "all" | "image" | "video";
 type ViewMode = "cinema" | "grid";
 
 function getSourceLabel(lang: Lang, key: string) {
   const map: Record<string, [string, string]> = {
-    visual: ["Visual", "画面"],
+    visual: ["Visual Match", "画面命中"],
+    plot: ["Plot Match", "剧情命中"],
     subtitle: ["Subtitle", "字幕"],
     face: ["Face Match", "人脸匹配"],
-    mixed: ["Visual + Subtitle", "画面 + 字幕"],
+    mixed: ["Visual + Plot", "画面 + 剧情"],
     visual_only: ["Visual only", "仅画面"],
     subtitle_only: ["Subtitle only", "仅字幕"],
     visual_and_subtitle: ["Visual + Subtitle", "画面 + 字幕"],
@@ -65,6 +68,7 @@ function fileName(item: { display_name?: string; object_key: string }) {
 
 function hitToTarget(hit: SearchHit): ScreeningTarget {
   const cover = hit.previews[0]?.locator || `/api/previews/${hit.asset_id}/frames/0`;
+  const rawSource = hit.hit_source || hit.hit_method;
   return {
     assetId: hit.asset_id,
     kind: hit.kind,
@@ -74,11 +78,16 @@ function hitToTarget(hit: SearchHit): ScreeningTarget {
     description: hit.description ?? "",
     sourceUrl: hit.source_url ?? null,
     storeOriginal: hit.store_original ?? (hit.origin ? hit.origin === "hosted" : undefined),
-    startSeconds: hit.time_seconds,
+    startSeconds: rawSource === "plot" ? null : hit.time_seconds,
     sourceMissing: hit.source_available === false,
     score: hit.score,
-    hitSource: hit.hit_method || hit.hit_source,
+    hitSource: rawSource,
     subtitleExcerpt: hit.subtitle_excerpt,
+    plotExcerpt: hit.plot_excerpt ?? null,
+    plotScore: hit.plot_score ?? null,
+    visualScore: hit.visual_score ?? null,
+    series: hit.series ?? null,
+    attributes: hit.attributes ?? null,
     objectKey: hit.object_key,
     collection: hit.collection,
     dim: hit.dim,
@@ -111,6 +120,8 @@ function assetToTarget(item: LexicalHit | Asset): ScreeningTarget {
     excluded: item.excluded,
     durationSeconds: item.duration_seconds ?? null,
     lastPositionSeconds: item.last_position_seconds ?? null,
+    series: item.series ?? null,
+    attributes: item.attributes ?? null,
   };
 }
 
@@ -191,6 +202,7 @@ export default function SearchPage() {
     }
   }, []);
   const [mode, setMode] = useState<Mode>("semantic");
+  const [searchScope, setSearchScope] = useState<SearchScope>("all");
   const [query, setQuery] = useState("");
   const [topN, setTopN] = useState(20);
   const [threshold, setThreshold] = useState<string>("0");
@@ -386,6 +398,7 @@ export default function SearchPage() {
     ...(excludePersonIds.length > 0 ? { exclude_person_ids: excludePersonIds } : {}),
     ...(favoriteOnly ? { favorite_only: true } : {}),
     ...(pluginFilter ? { plugin_id: pluginFilter } : {}),
+    ...(mode === "semantic" && !imageFile ? { search_scope: searchScope } : {}),
     ...durationRange,
   };
 
@@ -499,6 +512,7 @@ export default function SearchPage() {
     if (result) {
       for (const hit of visibleHits) {
         const target = hitToTarget(hit);
+        const rawHitSrc = hit.hit_source || hit.hit_method;
         nextSlides.push({
           id: hit.asset_id,
           assetId: hit.asset_id,
@@ -506,9 +520,11 @@ export default function SearchPage() {
           kind: hit.kind,
           coverUrl: target.coverLocator || `/api/previews/${hit.asset_id}/frames/0`,
           score: hit.score,
-          timeSeconds: hit.kind === "video" ? hit.time_seconds : null,
-          hitSource: getSourceLabel(lang, hit.hit_method || hit.hit_source),
-          subtitleExcerpt: hit.subtitle_excerpt,
+          timeSeconds: hit.kind === "video" && rawHitSrc !== "plot" ? hit.time_seconds : null,
+          hitSource: getSourceLabel(lang, rawHitSrc || "visual"),
+          hitRaw: rawHitSrc,
+          series: hit.series ?? null,
+          subtitleExcerpt: hit.plot_excerpt || hit.subtitle_excerpt,
           sourceMissing: hit.source_available === false,
         });
         map.set(hit.asset_id, target);
@@ -1139,31 +1155,29 @@ export default function SearchPage() {
               >
                 ★ {t("Starred", "仅收藏")}
               </button>
-              <select
-                className="cinema-select compact"
+              <CinemaSelect
+                compact
                 value={durationBucket}
-                onChange={(e) => setDurationBucket(e.target.value as "all" | "short" | "medium" | "long")}
-                aria-label={t("Duration", "时长")}
-              >
-                <option value="all">{t("Any duration", "不限时长")}</option>
-                <option value="short">{t("Short (<1m)", "短视频 <1分")}</option>
-                <option value="medium">{t("Medium (1-5m)", "中视频 1-5分")}</option>
-                <option value="long">{t("Long (>5m)", "长视频 >5分")}</option>
-              </select>
+                options={[
+                  { value: "all", label: t("Any duration", "不限时长") },
+                  { value: "short", label: t("Short (<1m)", "短视频 <1分") },
+                  { value: "medium", label: t("Medium (1-5m)", "中视频 1-5分") },
+                  { value: "long", label: t("Long (>5m)", "长视频 >5分") },
+                ]}
+                onChange={(val) => setDurationBucket(val as "all" | "short" | "medium" | "long")}
+                ariaLabel={t("Duration", "时长")}
+              />
               {pluginIds.length > 0 ? (
-                <select
-                  className="cinema-select compact"
+                <CinemaSelect
+                  compact
                   value={pluginFilter}
-                  onChange={(e) => setPluginFilter(e.target.value)}
-                  aria-label={t("Source plugin", "来源插件")}
-                >
-                  <option value="">{t("All sources", "全部来源")}</option>
-                  {pluginIds.map((pid) => (
-                    <option key={pid} value={pid}>
-                      {pid}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: "", label: t("All sources", "全部来源") },
+                    ...pluginIds.map((pid) => ({ value: pid, label: pid })),
+                  ]}
+                  onChange={(val) => setPluginFilter(val)}
+                  ariaLabel={t("Source plugin", "来源插件")}
+                />
               ) : null}
             </motion.div>
           ) : null}
@@ -1327,12 +1341,34 @@ export default function SearchPage() {
                           ? t(`Searching across ${selectedPeople.length} selected people...`, `已选 ${selectedPeople.length} 个人物（并集），输入画面描述...`)
                           : undefined
                   }
-                  aria-label={t("Visual scene description", "画面语义描述")}
+                  aria-label={t("Visual or plot description", "画面或剧情语义描述")}
                 />
                 {!query && !imageFile && selectedPeople.length === 0 ? (
-                  <RotatingPlaceholder examples={SEARCH_EXAMPLES[lang].text} />
+                  <RotatingPlaceholder
+                    examples={searchScope === "plot" ? SEARCH_EXAMPLES[lang].plot : SEARCH_EXAMPLES[lang].text}
+                  />
                 ) : null}
               </div>
+              {!imageFile ? (
+                <div className="dock-scope-switch" role="group" aria-label={t("Search scope", "语义范围")}>
+                  {(
+                    [
+                      { key: "all", label: t("All", "综合") },
+                      { key: "visual", label: t("Visual", "画面") },
+                      { key: "plot", label: t("Plot", "剧情") },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      className={searchScope === opt.key ? "active" : ""}
+                      onClick={() => setSearchScope(opt.key)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               {query ? (
                 <button
                   type="button"
@@ -1614,12 +1650,16 @@ function SearchHitCard({
   onOpen: (target: ScreeningTarget) => void;
 }) {
   const { lang, t } = useI18n();
-  const method = getSourceLabel(lang, item.hit_method || item.hit_source);
+  const rawSource = item.hit_source || item.hit_method || "visual";
+  const isPlotOnly = rawSource === "plot";
+  const isMixed = rawSource === "mixed";
+  const method = getSourceLabel(lang, rawSource);
   const cover = item.previews[0]?.locator;
   const fill = scoreFill(item.score);
   const durLabel = item.kind === "video" ? formatDuration(item.duration_seconds) : null;
   const [starred, setStarred] = useState(Boolean(item.is_favorite));
   const scrub = useVideoScrub(item.asset_id, item.kind === "video", item.duration_seconds);
+  const excerptText = item.plot_excerpt || item.subtitle_excerpt;
 
   return (
     <motion.article
@@ -1655,7 +1695,7 @@ function SearchHitCard({
             {t("No preview", "无预览")}
           </span>
         )}
-        {item.kind === "video" && item.previews.length > 1 && !scrub.scrubbing ? (
+        {!isPlotOnly && item.kind === "video" && item.previews.length > 1 && !scrub.scrubbing ? (
           <span className="aurora-hit-rail" aria-hidden="true">
             {item.previews.map((fr, fi) => {
               const maxT = Math.max(...item.previews.map((p) => Number(p.time_seconds ?? 0)), 1);
@@ -1677,7 +1717,7 @@ function SearchHitCard({
           {item.kind === "video" ? t("Video", "视频") : t("Image", "图片")}
         </span>
         {durLabel ? <span className="duration-badge">{durLabel}</span> : null}
-        {item.kind === "video" && item.time_seconds != null ? (
+        {!isPlotOnly && item.kind === "video" && item.time_seconds != null ? (
           <span className="hit-time">{item.time_seconds.toFixed(1)}s</span>
         ) : null}
         <span
@@ -1717,9 +1757,10 @@ function SearchHitCard({
             </span>
           )
         ) : null}
+        {item.series ? <span className="hit-series-chip">{item.series}</span> : null}
         <strong className="hit-name">{fileName(item)}</strong>
         <p className="hit-meta">
-          <span>{method}</span>
+          <span className={`hit-source-pill${isPlotOnly ? " is-plot" : isMixed ? " is-mixed" : ""}`}>{method}</span>
           <span className="meta-dot" />
           <span>{item.source_available ? t("Source available", "源文件可用") : t("Source unavailable", "源文件不可用")}</span>
         </p>
@@ -1736,7 +1777,9 @@ function SearchHitCard({
           </span>
         </div>
 
-        {item.subtitle_excerpt ? <p className="hit-excerpt">{item.subtitle_excerpt}</p> : null}
+        {excerptText ? (
+          <p className={`hit-excerpt${isPlotOnly || isMixed || item.plot_excerpt ? " is-plot" : ""}`}>{excerptText}</p>
+        ) : null}
 
         <Link className="hit-link" to={`/library?id=${item.asset_id}`}>
           {t("Open in Library", "在资料库打开")}

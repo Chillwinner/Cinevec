@@ -14,6 +14,7 @@ from app.application.import_service import ImportService
 from app.application.job_service import JobService
 from app.application.lexical_search import LexicalSearchService
 from app.application.media_service import MediaService
+from app.application.meta_index_service import MetaIndexService
 from app.application.tag_service import TagService
 from app.application.upload_service import UploadService
 from app.application.api_token_service import ApiTokenService
@@ -66,7 +67,9 @@ from app.presentation.deps import Container
 from app.presentation.security import AuthMiddleware
 
 CORS_ORIGIN_REGEX = (
-    r"https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+    r"https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|100\.\d+\.\d+\.\d+)(:\d+)?$"
+    r"|capacitor://localhost"
+    r"|ionic://localhost"
     r"|chrome-extension://[a-p]{32}"
     r"|moz-extension://[0-9a-f-]+"
 )
@@ -502,6 +505,7 @@ def build_container(
         settings_getter=app_settings.get_merge,
         work_root=work_dir,
     )
+    meta_index = MetaIndexService(metadata, enc, vec, current_space=current_space)
     imports._subtitles = subtitles
     uploads = UploadService(
         metadata,
@@ -511,6 +515,7 @@ def build_container(
         max_files_getter=lambda: app_settings.get_upload()["max_upload_files"],
         tags=tags,
         faces=faces,
+        meta_index=meta_index,
     )
     api_tokens = ApiTokenService(metadata)
     refresh = RefreshService(
@@ -534,6 +539,7 @@ def build_container(
         preprocess_version=(current_space.preprocess_version if current_space else (settings.preprocess_version or "")),
         space=current_space,
         face_service=faces,
+        meta_index=meta_index,
     )
     lifecycle = LifecycleService(
         metadata, tasks, vec, settings_getter=app_settings.get_lifecycle, file_store=store, face_service=faces
@@ -617,6 +623,7 @@ def build_container(
         api_tokens=api_tokens,
         faces=faces,
         plugin_host=plugin_host,
+        meta_index=meta_index,
     )
     dispatcher = JobDispatcher(jobs, settings, work_root=work_dir)
     container_extras = {

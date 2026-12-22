@@ -3,7 +3,8 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any
 
-from app.application.search_aggregate import aggregate_hits, batch_limits, preview_locator
+from app.application.meta_index_service import extract_display_excerpt
+from app.application.search_aggregate import LIFECYCLE_LABELS, aggregate_hits, batch_limits, counts_toward_topn, preview_locator
 from app.domain.errors import AppError, NotConfiguredError, NotFoundError
 from app.domain.ports import FileStore, ImageTextEncoder, MetadataRepository, SubtitleEncoder, VectorIndex
 from app.domain.search import SCORE_MEANING, AssetResult, FrameHit, SearchSettings, vector_visibility
@@ -79,6 +80,7 @@ class SearchService:
         min_duration: float | None = None,
         max_duration: float | None = None,
         include_private: bool = False,
+        search_scope: str = "all",
     ) -> dict[str, Any]:
         if self._jobs is not None:
             self._jobs.set_query_priority(True)
@@ -116,8 +118,14 @@ class SearchService:
                 include_private=include_private,
             )
 
-            # 画面查询与文本语义查询均只查 frame 路，不再检索 subtitle 向量
+            scope = str(search_scope or "all").strip().lower()
+            if scope not in {"all", "visual", "plot"}:
+                scope = "all"
+            if image_bytes:
+                scope = "visual"
+
             visual_hits: list[FrameHit] = []
+            meta_hits: list[FrameHit] = []
             subtitle_hits: list[FrameHit] = []
             if not short_circuit:
                 if image_bytes:
@@ -125,23 +133,32 @@ class SearchService:
                 else:
                     encode_task = getattr(self._encoder, "encode_text_for_task", None)
                     qvec = encode_task(text, role="query") if callable(encode_task) else self._encoder.encode_text(text)
-                visual_hits = self._recall("frame", qvec, settings, assets, filter_expr=filter_expr)
+                if scope in {"all", "visual"}:
+                    visual_hits = self._recall("frame", qvec, settings, assets, filter_expr=filter_expr)
+                if scope in {"all", "plot"}:
+                    meta_hits = self._recall_meta(qvec, settings, assets, filter_expr=filter_expr, tolerant=(scope == "all"))
 
-            excerpts: dict[str, str] = {}
-            hit_asset_ids = {hit.asset_id for hit in visual_hits}
-            if hasattr(self._metadata, "list_frames"):
-                for aid in hit_asset_ids:
-                    asset = assets.get(aid)
-                    if asset is None:
-                        continue
-                    frames = self._metadata.list_frames(aid)
-                    kept = [f for f in frames if f.get("kept") and f.get("preview_key")]
-                    if kept:
-                        setattr(asset, "preview_frames", kept)
-            results = aggregate_hits(visual_hits, subtitle_hits, assets, settings, excerpts)
+            if scope == "visual":
+                excerpts: dict[str, str] = {}
+                hit_asset_ids = {hit.asset_id for hit in visual_hits}
+                if hasattr(self._metadata, "list_frames"):
+                    for aid in hit_asset_ids:
+                        asset = assets.get(aid)
+                        if asset is None:
+                            continue
+                        frames = self._metadata.list_frames(aid)
+                        kept = [f for f in frames if f.get("kept") and f.get("preview_key")]
+                        if kept:
+                            setattr(asset, "preview_frames", kept)
+                results = aggregate_hits(visual_hits, subtitle_hits, assets, settings, excerpts)
+                for res in results:
+                    res.visual_score = res.score
+            else:
+                results = self._aggregate_visual_and_plot(visual_hits, meta_hits, assets, settings, scope=scope)
             items = [self._with_provenance(item, assets[item.asset_id]) for item in results]
             return {
                 "items": items,
+                "search_scope": scope,
                 "filters": {
                     "person_ids": active_person_ids,
                     "person_mode": "and" if str(person_mode or "or").lower() == "and" else "or",
@@ -151,6 +168,7 @@ class SearchService:
                     "plugin_id": (plugin_id or "").strip() or None,
                     "min_duration": min_duration,
                     "max_duration": max_duration,
+                    "search_scope": scope,
                 },
                 "metric": settings.metric,
                 "score_meaning": SCORE_MEANING,
@@ -192,6 +210,9 @@ class SearchService:
         data["origin"] = getattr(asset, "origin", "external")
         data["display_name"] = getattr(asset, "display_name", None) or asset.object_key
         data["description"] = getattr(asset, "description", "") or ""
+        data["series"] = getattr(asset, "series", None)
+        raw_attrs = getattr(asset, "attributes", None)
+        data["attributes"] = dict(raw_attrs) if isinstance(raw_attrs, dict) else {}
         ext_ref = getattr(asset, "external_ref", None)
         data["external_ref"] = ext_ref
         source_url = None
@@ -208,7 +229,7 @@ class SearchService:
         data["storyboard_url"] = f"/api/assets/{asset.id}/storyboard" if getattr(asset, "storyboard_key", None) else None
         lister = getattr(self._metadata, "list_tags", None) if self._metadata is not None else None
         data["tags"] = list(lister(asset.id)) if callable(lister) else []
-        if getattr(asset, "cover_key", None) or data.get("previews"):
+        if getattr(asset, "cover_key", None) or data.get("previews") or getattr(asset, "kind", None) in {"image", "video"}:
             ver = str(getattr(asset, "cover_key", None) or "").rsplit("/", 1)[-1]
             data["video_cover_locator"] = f"/api/assets/{asset.id}/cover" + (f"?v={ver}" if ver else "")
         else:
@@ -431,6 +452,192 @@ class SearchService:
             if len(raw) < limit:
                 break
         return hits
+
+    def _recall_meta(
+        self,
+        vector: list[float],
+        settings: SearchSettings,
+        assets_by_id: dict,
+        *,
+        filter_expr: str | None = None,
+        tolerant: bool = False,
+    ) -> list[FrameHit]:
+        limit = max(int(settings.top_n) * 4, 40)
+        limit = min(limit, max(int(settings.max_scan), limit))
+        try:
+            raw = self._index.search("meta", vector, limit=limit, offset=0, filter_expr=filter_expr)
+        except Exception:
+            if tolerant:
+                return []
+            raise
+        hits: list[FrameHit] = []
+        for row in raw or []:
+            asset = assets_by_id.get(row.get("asset_id"))
+            if asset is None or getattr(asset, "excluded", False):
+                continue
+            hits.append(
+                FrameHit(
+                    asset_id=asset.id,
+                    version=int(row.get("version") or 0),
+                    modality="meta",
+                    unit_index=int(row.get("unit_index") or 0),
+                    time_seconds=None,
+                    preview_key=row.get("preview_key") or None,
+                    score=float(row.get("score") or 0),
+                    vector_id=row.get("id"),
+                )
+            )
+        return hits
+
+    def _aggregate_visual_and_plot(
+        self,
+        visual_hits: list[FrameHit],
+        meta_hits: list[FrameHit],
+        assets_by_id: dict,
+        settings: SearchSettings,
+        *,
+        scope: str,
+    ) -> list[AssetResult]:
+        from collections import defaultdict
+
+        thresh = settings.score_threshold
+        # Text-to-text cosine baseline in EmbeddingGemma 2 sits around 0.58-0.63 for unrelated text.
+        # Guard composite ("all") fusion with a stricter semantic floor so unrelated plots never hijack visual hits.
+        plot_thresh = max(0.68, float(thresh or 0.0)) if scope == "all" else thresh
+        visual_by: dict[str, list[FrameHit]] = defaultdict(list)
+        meta_by: dict[str, list[FrameHit]] = defaultdict(list)
+        for h in visual_hits:
+            if thresh is None or h.score >= thresh:
+                visual_by[h.asset_id].append(h)
+        for h in meta_hits:
+            if plot_thresh is None or h.score >= plot_thresh:
+                meta_by[h.asset_id].append(h)
+
+        def _robust_visual_score(hs: list[FrameHit]) -> float:
+            ordered = sorted((h.score for h in hs), reverse=True)
+            if len(ordered) >= 4:
+                # Dampen single-frame outlier luck on long videos while preserving genuine multi-frame matches
+                top3_avg = sum(ordered[:3]) / 3.0
+                return round(0.75 * ordered[0] + 0.25 * top3_avg, 6)
+            return ordered[0]
+
+        visual_score = {aid: _robust_visual_score(hs) for aid, hs in visual_by.items()}
+        plot_best: dict[str, FrameHit] = {aid: max(hs, key=lambda h: h.score) for aid, hs in meta_by.items()}
+        plot_score = {aid: h.score for aid, h in plot_best.items()}
+
+        def _ranks(smap: dict[str, float]) -> dict[str, int]:
+            ordered = sorted(smap, key=lambda k: smap[k], reverse=True)
+            return {aid: idx + 1 for idx, aid in enumerate(ordered)}
+
+        v_rank = _ranks(visual_score)
+        p_rank = _ranks(plot_score)
+
+        rrf_k = 40.0
+        ids = set(plot_score) if scope == "plot" else (set(visual_score) | set(plot_score))
+        scored: list[tuple[float, str, str]] = []
+        for aid in ids:
+            asset = assets_by_id.get(aid)
+            if asset is None or getattr(asset, "excluded", False):
+                continue
+            has_v = aid in visual_score
+            has_p = aid in plot_score
+            if scope == "plot":
+                if not has_p:
+                    continue
+                rank_score = plot_score[aid]
+                display_score = plot_score[aid]
+                source = "plot"
+            else:
+                rank_score = (1.0 / (rrf_k + v_rank[aid]) if has_v else 0.0) + (
+                    1.0 / (rrf_k + p_rank[aid]) if has_p else 0.0
+                )
+                if has_v and has_p:
+                    v_s = float(visual_score[aid])
+                    p_s = float(plot_score[aid])
+                    display_score = round(min(0.99, max(v_s, p_s) + 0.12 * min(v_s, p_s)), 4)
+                    source = "mixed"
+                elif has_v:
+                    display_score = round(float(visual_score[aid]), 4)
+                    source = "visual"
+                else:
+                    display_score = round(float(plot_score[aid]), 4)
+                    source = "plot"
+            scored.append((rank_score, display_score, aid, source))
+
+        scored.sort(key=lambda row: (-row[0], -row[1]))
+
+        chunks_map: dict[str, dict[int, str]] = {}
+        chunk_getter = getattr(self._metadata, "get_asset_text_chunks_many", None)
+        if callable(chunk_getter) and plot_best:
+            chunks_map = chunk_getter(list(plot_best.keys()))
+
+        images: list[AssetResult] = []
+        videos: list[AssetResult] = []
+        combined: list[AssetResult] = []
+        for _rank_score, score, aid, source in scored:
+            asset = assets_by_id[aid]
+            kind = getattr(asset, "kind", "other")
+            if not counts_toward_topn(kind, settings):
+                continue
+            bucket = images if kind == "image" else videos
+            if len(bucket) >= settings.top_n:
+                continue
+
+            vis = vector_visibility(asset, **self._visibility_kwargs(asset))
+            if vis == "not_indexed" and source in {"plot", "mixed"}:
+                vis = "searchable"
+
+            previews: list[dict] = []
+            if source in {"visual", "mixed"}:
+                frames = sorted(visual_by.get(aid, []), key=lambda h: h.score, reverse=True)
+                for hit in frames[: settings.max_previews_per_video]:
+                    previews.append(
+                        {
+                            "frame_index": hit.unit_index,
+                            "time_seconds": hit.time_seconds,
+                            "preview_key": hit.preview_key,
+                            "locator": preview_locator(aid, hit.unit_index, "frame"),
+                            "score": hit.score,
+                        }
+                    )
+
+            excerpt: str | None = None
+            if source in {"plot", "mixed"} and aid in plot_best:
+                best_hit = plot_best[aid]
+                chunk_text = (chunks_map.get(aid) or {}).get(best_hit.unit_index) or best_hit.preview_key
+                excerpt = extract_display_excerpt(chunk_text, getattr(asset, "description", None))
+
+            label = LIFECYCLE_LABELS.get(getattr(asset, "lifecycle", ""), getattr(asset, "lifecycle", ""))
+            hit_method = {
+                "visual": "visual_only",
+                "plot": "plot_only",
+                "mixed": "visual_and_plot",
+            }.get(source, source)
+            time_seconds = None if source == "plot" else (previews[0]["time_seconds"] if previews else None)
+
+            item = AssetResult(
+                asset_id=aid,
+                kind=kind,
+                object_key=getattr(asset, "object_key", ""),
+                lifecycle=getattr(asset, "lifecycle", "active"),
+                lifecycle_label=label,
+                visibility=vis,
+                score=score,
+                metric=settings.metric,
+                score_meaning=SCORE_MEANING,
+                hit_source=source,
+                hit_method=hit_method,
+                previews=previews,
+                time_seconds=time_seconds,
+                plot_excerpt=excerpt,
+                plot_score=plot_score.get(aid),
+                visual_score=visual_score.get(aid),
+            )
+            bucket.append(item)
+            combined.append(item)
+            if len(images) >= settings.top_n and len(videos) >= settings.top_n:
+                break
+        return combined
 
     def _excerpts(self, hits: list[FrameHit]) -> dict[str, str]:
         out: dict[str, str] = {}

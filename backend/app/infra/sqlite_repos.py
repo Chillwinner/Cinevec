@@ -75,6 +75,8 @@ def _asset_from_row(row: sqlite3.Row) -> Asset:
         storyboard_key=_row_val(row, "storyboard_key"),
         last_position_seconds=float(row["last_position_seconds"]) if _row_val(row, "last_position_seconds") is not None else None,
         last_viewed_at=_row_val(row, "last_viewed_at"),
+        series=_row_val(row, "series"),
+        attributes=_parse_json_obj(_row_val(row, "attributes")),
     )
 
 
@@ -681,7 +683,7 @@ class SqliteMetadataRepository:
             "artifact_purge_status", "artifact_purge_message",
             "origin", "display_name", "external_ref", "description", "cover_key",
             "plugin_id", "is_favorite", "is_private", "duration_seconds", "storyboard_key",
-            "last_position_seconds", "last_viewed_at",
+            "last_position_seconds", "last_viewed_at", "series", "attributes",
         }
         updates: dict[str, Any] = {}
         for key, value in fields.items():
@@ -689,7 +691,7 @@ class SqliteMetadataRepository:
                 continue
             if key in {"vectorize", "excluded", "source_deleted", "is_favorite", "is_private"}:
                 value = int(bool(value))
-            if key == "external_ref" and not isinstance(value, str):
+            if key in {"external_ref", "attributes"} and not isinstance(value, str):
                 value = _dump_json_obj(value)
             updates[key] = value
         if not updates:
@@ -1129,7 +1131,7 @@ class SqliteMetadataRepository:
         ).fetchone()
         return dict(row) if row else None
 
-    def upsert_vector_unit(self, unit: dict[str, Any]) -> None:
+    def upsert_vector_unit(self, unit: dict[str, Any], *, commit: bool = True) -> None:
         incoming_remote = unit.get("remote_vector_id") or ""
         existing = self.find_vector_unit_in_space(
             unit["asset_id"],
@@ -1168,7 +1170,8 @@ class SqliteMetadataRepository:
                     existing["vector_id"],
                 ),
             )
-            self._conn.commit()
+            if commit:
+                self._conn.commit()
             return
         self._conn.execute(
             """
@@ -1213,6 +1216,14 @@ class SqliteMetadataRepository:
                 remote,
             ),
         )
+        if commit:
+            self._conn.commit()
+
+    def upsert_vector_units_batch(self, units: list[dict[str, Any]]) -> None:
+        if not units:
+            return
+        for unit in units:
+            self.upsert_vector_unit(unit, commit=False)
         self._conn.commit()
 
     def get_vector_unit(self, vector_id: str) -> dict[str, Any] | None:
@@ -2234,6 +2245,58 @@ class SqliteMetadataRepository:
             (asset_id,),
         ).fetchall()
         return [r["collection_id"] for r in rows]
+
+    # ---- Asset Text Chunks (Migration v20: plot / description semantic index) ----
+
+    def replace_asset_text_chunks(self, asset_id: str, chunks: list[str]) -> list[dict[str, Any]]:
+        ts = iso()
+        self._conn.execute("DELETE FROM asset_text_chunks WHERE asset_id = ?", (asset_id,))
+        out: list[dict[str, Any]] = []
+        for idx, raw in enumerate(chunks):
+            text = str(raw or "").strip()
+            if not text:
+                continue
+            self._conn.execute(
+                """
+                INSERT INTO asset_text_chunks(asset_id, chunk_index, text, updated_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (asset_id, idx, text, ts),
+            )
+            out.append({"asset_id": asset_id, "chunk_index": idx, "text": text, "updated_at": ts})
+        self._conn.commit()
+        return out
+
+    def get_asset_text_chunks(self, asset_id: str) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            """
+            SELECT asset_id, chunk_index, text, updated_at
+            FROM asset_text_chunks
+            WHERE asset_id = ?
+            ORDER BY chunk_index ASC
+            """,
+            (asset_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_asset_text_chunks_many(self, asset_ids: list[str]) -> dict[str, dict[int, str]]:
+        cleaned = [str(a).strip() for a in asset_ids if str(a or "").strip()]
+        if not cleaned:
+            return {}
+        placeholders = ",".join("?" for _ in cleaned)
+        rows = self._conn.execute(
+            f"""
+            SELECT asset_id, chunk_index, text
+            FROM asset_text_chunks
+            WHERE asset_id IN ({placeholders})
+            ORDER BY asset_id ASC, chunk_index ASC
+            """,
+            tuple(cleaned),
+        ).fetchall()
+        out: dict[str, dict[int, str]] = {}
+        for r in rows:
+            out.setdefault(r["asset_id"], {})[int(r["chunk_index"])] = str(r["text"] or "")
+        return out
 
 
 EMBED_LANE_STAGES = (

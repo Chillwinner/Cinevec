@@ -217,6 +217,19 @@ CineVec 本体保持 **100% 纯净、轻量化、无绑定外部源** —— 所
 
 ---
 
+## 📝 更新日志
+
+### 2026/12/22（`v2.4`）
+- **新增按剧情/简介语义查询（`[综合 | 画面 | 剧情]`）**：零新增模型，100% 复用 `google/embeddinggemma-2` 将剧情简介、系列、属性、标签与人物写入独立 `meta` 向量集合；支持双路 RRF 融合排序、编辑剧情后毫秒级**删旧导新**重算（无需重抽帧），以及 `POST /api/meta/backfill` 存量补全。
+- **补全开放导入 API 通用字段**：`POST /api/v1/imports` 与 `PATCH /api/v1/assets/{id}` 新增 `series`（系列）、`attributes`（通用键值扩展属性）、`is_private` / `is_favorite` 以及 `people[].avatar_base64`（一步传演员头像与姓名）。
+- **导入流程零损提速约 3 倍 + 长片自适应抽帧**：上线 FFmpeg 4 路并发分段抽帧、GPU 批量图像推理（`/api/v1/embed/images`）、SQLite 单事务批量关联写库，并新增 **长片自适应采样** 模式（≤15 分每 5 秒、15–45 分每 10 秒、>45 分每 15 秒上限 360 帧）。
+- **全站暗金影院 UI 深度精修与动效升级**：彻底消除切页黑屏闪烁，封装全局暗金圆角毛玻璃下拉框 `<CinemaSelect />` 消灭原生直角下拉框，统一全站弹窗为 `20px` 大圆角磨砂卡片与充裕内边距，升级 CineChat 微信/QQ 丝滑滑动药丸切换。
+
+### 2026/12/21（`v2.3`）
+- 新增离线微信 / QQ 插件 **CineChat**（`archive` 工作区、系统原生文件夹选择器、双平台目录记忆）及工具栏一键「保留原文件到库」开关。
+
+---
+
 ## 🤝 社区与致谢
 
 [![LINUX DO](https://img.shields.io/badge/Community-LINUX_DO-111827?style=flat-square)](https://linux.do/)

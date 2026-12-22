@@ -149,17 +149,17 @@ export default function PluginCenterPanel() {
   return (
     <section className="panel">
       <div className="panel-head">
+        <span className="panel-icon" aria-hidden="true">
+          <PuzzlePiece size={17} />
+        </span>
         <div className="panel-title-wrap">
-          <span className="panel-icon"><PuzzlePiece size={17} /></span>
-          <div>
-            <h2 className="panel-title">{t("Plugin Center & Marketplace", "插件中心与动态扩展")}</h2>
-            <p className="panel-hint">
-              {t(
-                "Install plugins from any GitHub registry.json URL or local .zip package. Enabled plugins mount directly into CineVec's navigation bar and disappear immediately when uninstalled.",
-                "支持添加任意 GitHub 插件仓库源（registry.json）或上传本地 .zip 插件包。安装后自动签发隔离 Token 并立即生效；带工作台的插件会直接出现在顶栏，卸载即消失。",
-              )}
-            </p>
-          </div>
+          <h3 className="panel-title">{t("Plugin Center & Marketplace", "插件中心与动态扩展")}</h3>
+          <p className="hint panel-hint">
+            {t(
+              "Install plugins from any GitHub registry.json URL or local .zip package. Enabled plugins mount directly into CineVec's navigation bar and disappear immediately when uninstalled.",
+              "支持添加任意 GitHub 插件仓库源（registry.json）或上传本地 .zip 插件包。安装后自动签发隔离 Token 并立即生效；带工作台的插件会直接出现在顶栏，卸载即消失。",
+            )}
+          </p>
         </div>
       </div>
       {error ? <Banner kind="danger" title={t("Error", "出错了")}>{error}</Banner> : null}

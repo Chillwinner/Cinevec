@@ -53,6 +53,10 @@ class V1AssetPatchIn(BaseModel):
     source_url: str | None = None
     tags: list[str] | None = None
     lifecycle: str | None = None
+    series: str | None = None
+    attributes: dict[str, Any] | None = None
+    is_favorite: bool | None = None
+    is_private: bool | None = None
 
 
 class V1TagIn(BaseModel):
@@ -72,6 +76,7 @@ class V1TextSearchIn(BaseModel):
     plugin_id: str | None = None
     min_duration: float | None = None
     max_duration: float | None = None
+    search_scope: str = "all"
 
 
 class V1BookmarkIn(BaseModel):
@@ -245,8 +250,8 @@ def v1_patch_asset(request: Request, asset_id: str, body: V1AssetPatchIn) -> dic
 
 
 @v1_router.get("/assets/{asset_id}/cover")
-def v1_asset_cover(request: Request, asset_id: str):
-    return cover_image_response(_c(request), asset_id)
+def v1_asset_cover(request: Request, asset_id: str, w: int | None = None):
+    return cover_image_response(_c(request), asset_id, width=w)
 
 
 @v1_router.post("/assets/{asset_id}/cover")
@@ -321,6 +326,7 @@ def v1_search_text(request: Request, body: V1TextSearchIn) -> dict[str, Any]:
             plugin_id=body.plugin_id,
             min_duration=body.min_duration,
             max_duration=body.max_duration,
+            search_scope=body.search_scope,
         )
     )
 

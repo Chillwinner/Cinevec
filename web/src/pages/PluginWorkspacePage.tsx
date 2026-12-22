@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { motion } from "motion/react";
 import {
   Check,
   CloudArrowDown,
@@ -20,6 +21,7 @@ import {
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import { usePrivacy } from "../PrivacyContext";
+import CinemaSelect from "../components/CinemaSelect";
 import { Banner, Empty, PageHead, Portal } from "../components/ui";
 import { formatDuration } from "../utils/formatDuration";
 import type { InstalledPlugin, PluginCandidate, PluginConfigField, PluginRun } from "../types";
@@ -87,6 +89,15 @@ export default function PluginWorkspacePage() {
   // Archive workspace state (offline WeChat & QQ plugins)
   const [archivePlatform, setArchivePlatform] = useState<"wechat" | "qq">("wechat");
   const [archiveDirs, setArchiveDirs] = useState<{ wechat: string; qq: string }>({ wechat: "", qq: "" });
+  const [archiveSessionCache, setArchiveSessionCache] = useState<Record<"wechat" | "qq", ChatEntry[]>>({
+    wechat: [],
+    qq: [],
+  });
+  const [archiveLoadedPlatforms, setArchiveLoadedPlatforms] = useState<Record<"wechat" | "qq", boolean>>({
+    wechat: false,
+    qq: false,
+  });
+  const [archiveSwitching, setArchiveSwitching] = useState(false);
   const [archivePicking, setArchivePicking] = useState(false);
   const [archiveScanning, setArchiveScanning] = useState(false);
   const [archiveDays, setArchiveDays] = useState<number>(0);
@@ -139,6 +150,8 @@ export default function PluginWorkspacePage() {
           };
           setArchiveDirs(saved);
           const list = data.sessions || [];
+          setArchiveSessionCache((prev) => ({ ...prev, wechat: list }));
+          setArchiveLoadedPlatforms((prev) => ({ ...prev, wechat: true }));
           setChats(list);
           if (list.length > 0) setSelectedChat((cur) => cur || list[0]);
         } catch {
@@ -415,6 +428,8 @@ export default function PluginWorkspacePage() {
         setArchiveDirs((prev) => ({ ...prev, [platform]: data.root_dir || prev[platform] }));
       }
       const list = data.sessions || [];
+      setArchiveSessionCache((prev) => ({ ...prev, [platform]: list }));
+      setArchiveLoadedPlatforms((prev) => ({ ...prev, [platform]: true }));
       setChats(list);
       setChatCache({});
       setPickedRefs([]);
@@ -433,12 +448,22 @@ export default function PluginWorkspacePage() {
 
   async function handleSwitchArchivePlatform(nextPlatform: "wechat" | "qq") {
     if (!plugin || nextPlatform === archivePlatform) return;
+    const prevPlatform = archivePlatform;
+    setArchiveSessionCache((prev) => ({ ...prev, [prevPlatform]: chats }));
     setArchivePlatform(nextPlatform);
     setError(null);
     setNotice(null);
-    setChatCache({});
     setPickedRefs([]);
-    setSelectedChat(null);
+
+    const hasCached = archiveLoadedPlatforms[nextPlatform];
+    if (hasCached) {
+      const cached = archiveSessionCache[nextPlatform] || [];
+      setChats(cached);
+      setSelectedChat(cached[0] || null);
+    } else {
+      setArchiveSwitching(true);
+    }
+
     try {
       const sc = await api.runPluginAction(plugin.id, "scan_source", { platform: nextPlatform }, false);
       const data = (sc.data || {}) as {
@@ -453,10 +478,22 @@ export default function PluginWorkspacePage() {
         });
       }
       const list = data.sessions || [];
+      setArchiveSessionCache((prev) => ({ ...prev, [nextPlatform]: list }));
+      setArchiveLoadedPlatforms((prev) => ({ ...prev, [nextPlatform]: true }));
       setChats(list);
-      if (list.length > 0) setSelectedChat(list[0]);
+      setSelectedChat((cur) => {
+        if (cur && list.some((c) => c.id === cur.id)) return cur;
+        return list[0] || null;
+      });
     } catch {
-      setChats([]);
+      if (!hasCached) {
+        setArchiveSessionCache((prev) => ({ ...prev, [nextPlatform]: [] }));
+        setArchiveLoadedPlatforms((prev) => ({ ...prev, [nextPlatform]: true }));
+        setChats([]);
+        setSelectedChat(null);
+      }
+    } finally {
+      setArchiveSwitching(false);
     }
   }
 
@@ -754,17 +791,13 @@ export default function PluginWorkspacePage() {
       <div className="field" key={f.key} style={{ marginBottom: 12 }}>
         <label>{f.label}</label>
         {f.type === "select" && f.options ? (
-          <select
-            className="cinema-select"
+          <CinemaSelect
+            variant="field"
+            ariaLabel={f.label}
             value={String(val)}
-            onChange={(e) => setCfgDraft((prev) => ({ ...prev, [f.key]: e.target.value }))}
-          >
-            {f.options.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
+            options={f.options.map((opt) => ({ value: opt.value, label: opt.label }))}
+            onChange={(nextVal) => setCfgDraft((prev) => ({ ...prev, [f.key]: nextVal }))}
+          />
         ) : f.type === "textarea" ? (
           <textarea
             className="input"
@@ -792,7 +825,7 @@ export default function PluginWorkspacePage() {
     );
   }
 
-  if (loading) {
+  if (loading && !plugin) {
     return (
       <div className="lib-loading">
         <SpinnerGap size={26} className="spin" />
@@ -1084,34 +1117,25 @@ export default function PluginWorkspacePage() {
                         {candidatesLoading ? <SpinnerGap size={14} className="spin" /> : <MagnifyingGlass size={14} />}
                         <span>{t("Browse & Pick", "浏览缩略图勾选")}</span>
                       </button>
-                      <select
-                        className="cinema-select"
+                      <CinemaSelect
                         value={String(syncDays)}
-                        onChange={(e) => setSyncDays(Number(e.target.value))}
-                        aria-label={t("History range", "拉取时间范围")}
-                      >
-                        <option value="7">{t("Last 7 Days", "最近 7 天")}</option>
-                        <option value="30">{t("Last 30 Days", "最近 30 天")}</option>
-                        <option value="90">{t("Last 90 Days", "最近 90 天")}</option>
-                        <option value="0">{t("All History", "全部历史")}</option>
-                      </select>
+                        options={[
+                          { value: "7", label: t("Last 7 Days", "最近 7 天") },
+                          { value: "30", label: t("Last 30 Days", "最近 30 天") },
+                          { value: "90", label: t("Last 90 Days", "最近 90 天") },
+                          { value: "0", label: t("All History", "全部历史") },
+                        ]}
+                        onChange={(val) => setSyncDays(Number(val))}
+                        ariaLabel={t("History range", "拉取时间范围")}
+                      />
                       <button type="button" className="btn primary" onClick={() => void handleSyncRecent(syncDays)}>
                         <CloudArrowDown size={14} />
                         <span>{syncDays > 0 ? t(`Sync ${syncDays}d`, `拉取最近 ${syncDays} 天`) : t("Sync All", "拉取全部历史")}</span>
                       </button>
                       {hasStoreOriginalOption ? (
                         <label
-                          className="check-row"
-                          style={{
-                            margin: 0,
-                            padding: "5px 10px",
-                            borderRadius: 999,
-                            border: "1px solid rgba(255,255,255,0.12)",
-                            background: storeOriginalEnabled ? "rgba(212,163,115,0.14)" : "rgba(255,255,255,0.03)",
-                            fontSize: 12,
-                            cursor: cfgBusy ? "wait" : "pointer",
-                            whiteSpace: "nowrap",
-                          }}
+                          className={`check-row plugin-save-orig-pill${storeOriginalEnabled ? " active" : ""}`}
+                          style={{ cursor: cfgBusy ? "wait" : "pointer" }}
                           title={t(
                             "When checked, full original photos and videos are stored in CineVec storage; when unchecked, only covers, keyframes and source links are saved.",
                             "勾选后将把完整原图/原视频保存到本体库中；不勾选则仅保存封面、关键帧切片与来源链接以节省空间。",
@@ -1254,23 +1278,36 @@ export default function PluginWorkspacePage() {
             className="plugin-link-bar"
             style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "10px 14px" }}
           >
-            <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-              <button
-                type="button"
-                className={`btn${archivePlatform === "wechat" ? " primary" : " ghost"}`}
-                onClick={() => void handleSwitchArchivePlatform("wechat")}
-                disabled={archivePicking || archiveScanning}
-              >
-                <span>{t("WeChat", "微信")}</span>
-              </button>
-              <button
-                type="button"
-                className={`btn${archivePlatform === "qq" ? " primary" : " ghost"}`}
-                onClick={() => void handleSwitchArchivePlatform("qq")}
-                disabled={archivePicking || archiveScanning}
-              >
-                <span>QQ</span>
-              </button>
+            <div className="archive-platform-switch" role="tablist" aria-label={t("Chat platform", "聊天平台")}>
+              {(
+                [
+                  { id: "wechat", label: t("WeChat", "微信") },
+                  { id: "qq", label: "QQ" },
+                ] as const
+              ).map((tab) => {
+                const isActive = archivePlatform === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`archive-platform-btn${isActive ? " active" : ""}`}
+                    onClick={() => void handleSwitchArchivePlatform(tab.id)}
+                    disabled={archivePicking || archiveScanning}
+                  >
+                    {isActive ? (
+                      <motion.span
+                        layoutId="archive-platform-pill"
+                        className="archive-platform-pill"
+                        transition={{ type: "spring", stiffness: 420, damping: 32 }}
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                    <span className="archive-platform-label">{tab.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
             <div
@@ -1335,7 +1372,7 @@ export default function PluginWorkspacePage() {
           </div>
 
           {/* Split workspace: Left Session List + Right Media Stage */}
-          <div className="plugin-collector-split">
+          <div className={`plugin-collector-split archive-split${archiveSwitching ? " is-switching" : ""}`}>
             <aside className="plugin-chat-sidebar">
               <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
                 <div className="lib-search-box" style={{ flex: 1, minWidth: 0 }}>
@@ -1408,34 +1445,25 @@ export default function PluginWorkspacePage() {
                         {candidatesLoading ? <SpinnerGap size={14} className="spin" /> : <MagnifyingGlass size={14} />}
                         <span>{t("Browse & Pick", "浏览缩略图勾选")}</span>
                       </button>
-                      <select
-                        className="cinema-select"
+                      <CinemaSelect
                         value={String(archiveDays)}
-                        onChange={(e) => setArchiveDays(Number(e.target.value))}
-                        aria-label={t("History range", "时间范围")}
-                      >
-                        <option value="0">{t("All History", "全部历史")}</option>
-                        <option value="7">{t("Last 7 Days", "最近 7 天")}</option>
-                        <option value="30">{t("Last 30 Days", "最近 30 天")}</option>
-                        <option value="90">{t("Last 90 Days", "最近 90 天")}</option>
-                      </select>
+                        options={[
+                          { value: "0", label: t("All History", "全部历史") },
+                          { value: "7", label: t("Last 7 Days", "最近 7 天") },
+                          { value: "30", label: t("Last 30 Days", "最近 30 天") },
+                          { value: "90", label: t("Last 90 Days", "最近 90 天") },
+                        ]}
+                        onChange={(val) => setArchiveDays(Number(val))}
+                        ariaLabel={t("History range", "时间范围")}
+                      />
                       <button type="button" className="btn primary" onClick={() => void handleImportArchive(false)}>
                         <CloudArrowDown size={14} />
                         <span>{archiveDays > 0 ? t(`Import ${archiveDays}d`, `导入最近 ${archiveDays} 天`) : t("Import All", "导入全部")}</span>
                       </button>
                       {hasStoreOriginalOption ? (
                         <label
-                          className="check-row"
-                          style={{
-                            margin: 0,
-                            padding: "5px 10px",
-                            borderRadius: 999,
-                            border: "1px solid rgba(255,255,255,0.12)",
-                            background: storeOriginalEnabled ? "rgba(212,163,115,0.14)" : "rgba(255,255,255,0.03)",
-                            fontSize: 12,
-                            cursor: cfgBusy ? "wait" : "pointer",
-                            whiteSpace: "nowrap",
-                          }}
+                          className={`check-row plugin-save-orig-pill${storeOriginalEnabled ? " active" : ""}`}
+                          style={{ cursor: cfgBusy ? "wait" : "pointer" }}
                           title={t(
                             "When checked, full original photos and videos are stored in CineVec storage; when unchecked, only covers and keyframe embeddings are saved.",
                             "勾选后将把完整原图/原视频保存到本体库中（推荐，避免删掉导出目录后无法播放）；不勾选则仅保存封面与关键帧切片。",
@@ -1616,6 +1644,9 @@ export default function PluginWorkspacePage() {
         <Portal>
           <div className="modal-backdrop" onClick={() => setExportOpen(false)}>
             <form
+              role="dialog"
+              aria-modal="true"
+              aria-label={t("Import Telegram Desktop Export", "手动导入 Telegram 导出聊天记录")}
               className="modal-card plugin-adv-modal"
               onClick={(e) => e.stopPropagation()}
               onSubmit={(e) => void handleImportExport(e)}
@@ -1626,40 +1657,42 @@ export default function PluginWorkspacePage() {
                   <X size={14} />
                 </button>
               </header>
-              <p className="hint" style={{ marginBottom: 12 }}>
-                {t(
-                  "Enter the local folder path exported from Telegram Desktop (containing result.json + photos/video_files). Duplicate items are skipped automatically.",
-                  "填入 Telegram Desktop 导出的本地文件夹路径（包含 result.json 与 photos/video_files 目录），支持自动去重与保留文案标签。",
-                )}
-              </p>
-              <input
-                className="input"
-                autoFocus
-                value={exportDir}
-                onChange={(e) => setExportDir(e.target.value)}
-                placeholder="D:\tg_export\ChatExport_2026-12-12"
-                required
-              />
-              {hasStoreOriginalOption ? (
-                <label className="check-row" style={{ marginTop: 12 }}>
-                  <input
-                    type="checkbox"
-                    checked={storeOriginalEnabled}
-                    disabled={cfgBusy}
-                    onChange={(e) => void handleToggleStoreOriginal(e.target.checked)}
-                  />
-                  <span>
-                    <strong>{t("Save original photos & videos to library", "保留原图与原视频到本体库")}</strong>
-                    <small style={{ display: "block", opacity: 0.65 }}>
-                      {t(
-                        "Unchecked = save only covers, keyframe embeddings & source links (zero-retention mode).",
-                        "不勾选则仅保存封面、关键帧向量与原链接（零保留省空间模式）。",
-                      )}
-                    </small>
-                  </span>
-                </label>
-              ) : null}
-              <div className="panel-actions" style={{ marginTop: 14 }}>
+              <div className="plugin-adv-body">
+                <p className="hint" style={{ marginBottom: 14 }}>
+                  {t(
+                    "Enter the local folder path exported from Telegram Desktop (containing result.json + photos/video_files). Duplicate items are skipped automatically.",
+                    "填入 Telegram Desktop 导出的本地文件夹路径（包含 result.json 与 photos/video_files 目录），支持自动去重与保留文案标签。",
+                  )}
+                </p>
+                <input
+                  className="input"
+                  autoFocus
+                  value={exportDir}
+                  onChange={(e) => setExportDir(e.target.value)}
+                  placeholder="D:\tg_export\ChatExport_2026-12-12"
+                  required
+                />
+                {hasStoreOriginalOption ? (
+                  <label className="check-row" style={{ marginTop: 14 }}>
+                    <input
+                      type="checkbox"
+                      checked={storeOriginalEnabled}
+                      disabled={cfgBusy}
+                      onChange={(e) => void handleToggleStoreOriginal(e.target.checked)}
+                    />
+                    <span>
+                      <strong>{t("Save original photos & videos to library", "保留原图与原视频到本体库")}</strong>
+                      <small style={{ display: "block", opacity: 0.65 }}>
+                        {t(
+                          "Unchecked = save only covers, keyframe embeddings & source links (zero-retention mode).",
+                          "不勾选则仅保存封面、关键帧向量与原链接（零保留省空间模式）。",
+                        )}
+                      </small>
+                    </span>
+                  </label>
+                ) : null}
+              </div>
+              <div className="panel-actions plugin-adv-foot">
                 <button type="button" className="btn ghost" onClick={() => setExportOpen(false)}>
                   {t("Cancel", "取消")}
                 </button>
@@ -1678,6 +1711,9 @@ export default function PluginWorkspacePage() {
         <Portal>
           <div className="modal-backdrop" onClick={() => setAdvOpen(false)}>
             <form
+              role="dialog"
+              aria-modal="true"
+              aria-label={t(`${plugin.name} · Advanced Settings`, `${plugin.name} · 高级设置`)}
               className="modal-card plugin-adv-modal"
               onClick={(e) => e.stopPropagation()}
               onSubmit={(e) => void handleSaveConfig(e)}
@@ -1695,7 +1731,7 @@ export default function PluginWorkspacePage() {
                   schemaFields.map(renderSchemaField)
                 )}
               </div>
-              <div className="panel-actions" style={{ marginTop: 14 }}>
+              <div className="panel-actions plugin-adv-foot">
                 <button type="button" className="btn ghost" onClick={() => setAdvOpen(false)}>
                   {t("Cancel", "取消")}
                 </button>

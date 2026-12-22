@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
-SampleMode = Literal["interval_seconds", "uniform_total", "frames_per_minute"]
+SampleMode = Literal["interval_seconds", "uniform_total", "frames_per_minute", "adaptive"]
 
 
 @dataclass

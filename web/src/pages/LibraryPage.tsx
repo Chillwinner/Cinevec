@@ -16,6 +16,7 @@ import { api, authorizedMediaUrl } from "../api";
 import ScreeningRoom, { type ScreeningTarget } from "../cinema/ScreeningRoom";
 import { usePrivacy } from "../PrivacyContext";
 import { useI18n } from "../i18n";
+import CinemaSelect from "../components/CinemaSelect";
 import { Banner, Empty, PageHead, Pill, Segmented } from "../components/ui";
 import { formatScrubTime, useVideoScrub } from "../components/useVideoScrub";
 import { EASE, spring } from "../motion";
@@ -49,6 +50,8 @@ function assetToScreening(asset: Asset): ScreeningTarget {
     indexState: asset.index_state,
     durationSeconds: asset.duration_seconds ?? null,
     lastPositionSeconds: asset.last_position_seconds ?? null,
+    series: asset.series ?? null,
+    attributes: asset.attributes ?? null,
   };
 }
 
@@ -320,55 +323,50 @@ export default function LibraryPage() {
           filter === "duplicates"
             ? t(`${total} near-duplicate groups found`, `共发现 ${total} 组近似重复资产`)
             : t(
-                `${total} registered media items · click any card to open Screening Room`,
-                `共 ${total} 条已登记资产 · 点击任意卡片直接进入放映室`,
+                `${total} indexed items · Click any card to screen`,
+                `共 ${total} 条已登记资产 · 点击卡片进入放映室`,
               )
         }
         actions={
           <form className="lib-toolbar-controls" onSubmit={onSearchSubmit}>
             {filter !== "duplicates" ? (
               <>
-                <select
-                  className="cinema-select"
+                <CinemaSelect
                   value={sortMode}
-                  onChange={(e) => setSortMode(e.target.value as SortMode)}
-                  aria-label={t("Sort order", "排序方式")}
-                >
-                  <option value="recent">{t("Newest", "最新入库")}</option>
-                  <option value="duration_desc">{t("Longest first", "时长从长到短")}</option>
-                  <option value="duration_asc">{t("Shortest first", "时长从短到长")}</option>
-                  <option value="last_viewed">{t("Recently watched", "最近看过")}</option>
-                  <option value="random">{t("Shuffle", "随机排序")}</option>
-                </select>
+                  options={[
+                    { value: "recent", label: t("Newest", "最新入库") },
+                    { value: "duration_desc", label: t("Longest first", "时长从长到短") },
+                    { value: "duration_asc", label: t("Shortest first", "时长从短到长") },
+                    { value: "last_viewed", label: t("Recently watched", "最近看过") },
+                    { value: "random", label: t("Shuffle", "随机排序") },
+                  ]}
+                  onChange={(val) => setSortMode(val as SortMode)}
+                  ariaLabel={t("Sort order", "排序方式")}
+                />
                 {collections.length > 0 ? (
-                  <select
-                    className="cinema-select"
+                  <CinemaSelect
                     value={collectionFilter}
-                    onChange={(e) => setCollectionFilter(e.target.value)}
-                    aria-label={t("Filter by collection", "按合集筛选")}
-                  >
-                    <option value="">{t("All Collections", "全部合集")}</option>
-                    {collections.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({c.item_count})
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: "", label: t("All Collections", "全部合集") },
+                      ...collections.map((c) => ({
+                        value: c.id,
+                        label: `${c.name} (${c.item_count})`,
+                      })),
+                    ]}
+                    onChange={(val) => setCollectionFilter(val)}
+                    ariaLabel={t("Filter by collection", "按合集筛选")}
+                  />
                 ) : null}
                 {pluginIds.length > 0 ? (
-                  <select
-                    className="cinema-select"
+                  <CinemaSelect
                     value={pluginFilter}
-                    onChange={(e) => setPluginFilter(e.target.value)}
-                    aria-label={t("Filter by plugin", "按插件来源筛选")}
-                  >
-                    <option value="">{t("All Sources", "全部来源")}</option>
-                    {pluginIds.map((pid) => (
-                      <option key={pid} value={pid}>
-                        {pid}
-                      </option>
-                    ))}
-                  </select>
+                    options={[
+                      { value: "", label: t("All Sources", "全部来源") },
+                      ...pluginIds.map((pid) => ({ value: pid, label: pid })),
+                    ]}
+                    onChange={(val) => setPluginFilter(val)}
+                    ariaLabel={t("Filter by plugin", "按插件来源筛选")}
+                  />
                 ) : null}
                 <button
                   type="button"

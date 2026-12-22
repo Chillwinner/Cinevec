@@ -13,6 +13,8 @@ export type CinemaSlideItem = {
   score?: number | null;
   timeSeconds?: number | null;
   hitSource?: string | null;
+  hitRaw?: string | null;
+  series?: string | null;
   subtitleExcerpt?: string | null;
   sourceMissing?: boolean;
 };

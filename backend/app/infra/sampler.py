@@ -24,6 +24,15 @@ def build_sample_plan(info: VideoInfo, settings: SampleSettings) -> list[SampleP
         rate = max(float(settings.frames_per_minute), 0.001)
         interval = 60.0 / rate
         times = _interval_times(duration, interval)
+    elif mode == "adaptive":
+        # Short clips (<=15m): 5s/frame; medium (15-45m): 10s/frame; long films (>45m): 15s/frame capped at 360 frames
+        if duration <= 900.0:
+            times = _interval_times(duration, 5.0)
+        elif duration <= 2700.0:
+            times = _interval_times(duration, 10.0)
+        else:
+            interval = max(15.0, duration / 360.0)
+            times = _interval_times(duration, interval)
     else:
         times = _interval_times(duration, max(float(settings.interval_seconds), 0.001))
     return [SamplePoint(index=i, time_seconds=t) for i, t in enumerate(times)]
