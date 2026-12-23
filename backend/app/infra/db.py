@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import weakref
 from pathlib import Path
 
 from app.infra.clock import iso
@@ -274,24 +275,97 @@ class _LockedCursor:
         return getattr(self._cursor, name)
 
 
-class SerialConnection:
-    """同一 SQLite 连接可被调度线程与请求线程共享，串行化访问避免 InterfaceError。"""
+class _ReadConnHolder:
+    """持有线程局部只读连接；线程退出被 GC 时自动关闭连接，防止短生命周期线程泄漏句柄。"""
 
     def __init__(self, conn: sqlite3.Connection) -> None:
+        self.conn: sqlite3.Connection | None = conn
+
+    def close(self) -> None:
+        c = self.conn
+        if c is not None:
+            self.conn = None
+            try:
+                c.close()
+            except Exception:
+                pass
+
+    def __del__(self) -> None:
+        self.close()
+
+
+class SerialConnection:
+    """同一 SQLite 连接可被调度线程与请求线程共享：写操作串行化，纯 SELECT 自动走线程局部只读 WAL 连接。"""
+
+    def __init__(self, conn: sqlite3.Connection, db_path: Path | None = None) -> None:
         self._conn = conn
+        self._db_path = db_path
         self._lock = threading.RLock()
+        self._write_depth = 0
+        self._closed = False
+        self._local = threading.local()
+        self._read_holders: weakref.WeakSet[_ReadConnHolder] = weakref.WeakSet()
+        self._read_conns_lock = threading.Lock()
+
+    def _get_read_conn(self) -> sqlite3.Connection | None:
+        if self._db_path is None or str(self._db_path) == ":memory:":
+            return None
+        holder: _ReadConnHolder | None = getattr(self._local, "holder", None)
+        if holder is not None and holder.conn is not None and not self._closed:
+            return holder.conn
+        with self._read_conns_lock:
+            if self._closed:
+                return None
+            holder = getattr(self._local, "holder", None)
+            if holder is not None and holder.conn is not None:
+                return holder.conn
+            rconn = sqlite3.connect(str(self._db_path), timeout=30.0, check_same_thread=False)
+            rconn.row_factory = sqlite3.Row
+            rconn.execute("PRAGMA query_only = ON")
+            rconn.execute("PRAGMA busy_timeout = 30000")
+            holder = _ReadConnHolder(rconn)
+            self._local.holder = holder
+            self._read_holders.add(holder)
+            return rconn
+
+    def _can_use_read_conn(self, sql: object) -> bool:
+        if self._closed or not isinstance(sql, str):
+            return False
+        stripped = sql.lstrip()
+        upper = stripped[:12].upper()
+        if not upper.startswith("SELECT"):
+            return False
+        if self._write_depth > 0 or self._conn.in_transaction:
+            return False
+        return True
 
     def execute(self, *args, **kwargs):
+        if args and self._can_use_read_conn(args[0]):
+            rconn = self._get_read_conn()
+            if rconn is not None:
+                return rconn.execute(*args, **kwargs)
         with self._lock:
-            return _LockedCursor(self._conn.execute(*args, **kwargs), self._lock)
+            self._write_depth += 1
+            try:
+                return _LockedCursor(self._conn.execute(*args, **kwargs), self._lock)
+            finally:
+                self._write_depth -= 1
 
     def executemany(self, *args, **kwargs):
         with self._lock:
-            return _LockedCursor(self._conn.executemany(*args, **kwargs), self._lock)
+            self._write_depth += 1
+            try:
+                return _LockedCursor(self._conn.executemany(*args, **kwargs), self._lock)
+            finally:
+                self._write_depth -= 1
 
     def executescript(self, *args, **kwargs):
         with self._lock:
-            return self._conn.executescript(*args, **kwargs)
+            self._write_depth += 1
+            try:
+                return self._conn.executescript(*args, **kwargs)
+            finally:
+                self._write_depth -= 1
 
     def commit(self):
         with self._lock:
@@ -302,6 +376,13 @@ class SerialConnection:
             return self._conn.rollback()
 
     def close(self):
+        with self._read_conns_lock:
+            self._closed = True
+            for holder in list(self._read_holders):
+                holder.close()
+            self._read_holders.clear()
+            if hasattr(self._local, "holder"):
+                self._local.holder = None
         with self._lock:
             return self._conn.close()
 
@@ -317,7 +398,7 @@ def connect(path: Path) -> SerialConnection:
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 30000")
     conn.execute("PRAGMA synchronous = NORMAL")
-    return SerialConnection(conn)
+    return SerialConnection(conn, db_path=path)
 
 
 def _current_version(conn: sqlite3.Connection) -> int:
@@ -759,6 +840,103 @@ def init_db(conn: sqlite3.Connection) -> None:
         )
         conn.execute(
             "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (20, ?)",
+            (iso(),),
+        )
+    if _current_version(conn) < 21:
+        _add_columns(
+            conn,
+            "assets",
+            [
+                ("rating", "INTEGER NOT NULL DEFAULT 0"),
+                ("width", "INTEGER"),
+                ("height", "INTEGER"),
+                ("aspect_bucket", "TEXT"),
+                ("batch_id", "TEXT"),
+                ("norm_code", "TEXT"),
+                ("watch_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("stack_id", "TEXT"),
+                ("stack_primary", "INTEGER NOT NULL DEFAULT 0"),
+            ],
+        )
+        _add_columns(
+            conn,
+            "asset_bookmarks",
+            [
+                ("title", "TEXT NOT NULL DEFAULT ''"),
+                ("tags_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("updated_at", "TEXT"),
+            ],
+        )
+        conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_assets_norm_code ON assets(norm_code);
+            CREATE INDEX IF NOT EXISTS idx_assets_stack ON assets(stack_id);
+            CREATE INDEX IF NOT EXISTS idx_assets_batch ON assets(batch_id);
+            CREATE INDEX IF NOT EXISTS idx_assets_rating ON assets(rating);
+
+            CREATE TABLE IF NOT EXISTS smart_collections (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                icon TEXT NOT NULL DEFAULT 'sparkles',
+                filter_json TEXT NOT NULL DEFAULT '{}',
+                sort_by TEXT NOT NULL DEFAULT 'recent',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS tag_definitions (
+                name TEXT PRIMARY KEY,
+                canonical_name TEXT,
+                parent_tag TEXT,
+                color TEXT,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS duplicate_ignores (
+                asset_a TEXT NOT NULL,
+                asset_b TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (asset_a, asset_b)
+            );
+
+            CREATE TABLE IF NOT EXISTS watched_folders (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                path TEXT NOT NULL UNIQUE,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                recursive INTEGER NOT NULL DEFAULT 1,
+                interval_seconds INTEGER NOT NULL DEFAULT 60,
+                default_tags_json TEXT NOT NULL DEFAULT '[]',
+                default_series TEXT,
+                default_collection_id TEXT,
+                default_private INTEGER NOT NULL DEFAULT 0,
+                last_scan_at TEXT,
+                last_status TEXT NOT NULL DEFAULT 'idle',
+                last_message TEXT NOT NULL DEFAULT '',
+                last_added INTEGER NOT NULL DEFAULT 0,
+                last_removed INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            """
+        )
+        try:
+            conn.executescript(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts USING fts5(
+                    asset_id UNINDEXED,
+                    display_name,
+                    series,
+                    description,
+                    tags,
+                    attributes
+                );
+                """
+            )
+        except sqlite3.OperationalError:
+            pass
+        conn.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (21, ?)",
             (iso(),),
         )
     conn.commit()

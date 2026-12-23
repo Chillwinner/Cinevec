@@ -58,6 +58,8 @@ export default function AddFlow({ open, onClose }: { open: boolean; onClose: () 
   const [storeOriginal, setStoreOriginal] = useState(true);
   const [uploadSourceUrl, setUploadSourceUrl] = useState("");
   const [uploadDescription, setUploadDescription] = useState("");
+  const [presetSeries, setPresetSeries] = useState("");
+  const [presetTags, setPresetTags] = useState("");
   const [uploadSubtitle, setUploadSubtitle] = useState<File | null>(null);
   const [uploadCover, setUploadCover] = useState<File | null>(null);
   const [uploadProgress, setUploadProgress] = useState<string | null>(null);
@@ -100,7 +102,7 @@ export default function AddFlow({ open, onClose }: { open: boolean; onClose: () 
       setEntries(data.items);
     } catch (err) {
       setEntries([]);
-      setError(err instanceof Error ? err.message : t("Unable to list files; storage may not be connected", "列不出文件，多半是还没连上"));
+      setError(err instanceof Error ? err.message : t("Unable to list files; storage may not be connected", "无法列出文件，请检查存储是否已连接"));
     } finally {
       setBusy(false);
     }
@@ -127,10 +129,10 @@ export default function AddFlow({ open, onClose }: { open: boolean; onClose: () 
     try {
       const source = await api.probeSource(id);
       await loadSources();
-      if (source.last_probe_status === "ok") setNotice(t("Connected.", "连上了。"));
-      else setError(t("Invalid endpoint or credentials; failed to connect.", "地址或密钥不对，没连上。"));
+      if (source.last_probe_status === "ok") setNotice(t("Connected.", "连接成功。"));
+      else setError(t("Invalid endpoint or credentials; failed to connect.", "地址或密钥有误，连接失败。"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Connection failed", "没连上"));
+      setError(err instanceof Error ? err.message : t("Connection failed", "连接失败"));
     } finally {
       setBusy(false);
     }
@@ -159,7 +161,7 @@ export default function AddFlow({ open, onClose }: { open: boolean; onClose: () 
       const keys = await api.objectKeys(sourceId);
       setKnownKeys(new Set(keys.items));
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Import failed", "没加上"));
+      setError(err instanceof Error ? err.message : t("Import failed", "导入失败"));
     } finally {
       setBusy(false);
     }
@@ -199,7 +201,17 @@ export default function AddFlow({ open, onClose }: { open: boolean; onClose: () 
         },
         uploadCover,
       );
-      setNotice(`${result.message || t("Copied to default storage.", "已经拷进家里的存放位置。")} ${t("Check Activity for progress.", "要看进度去「仪表盘」。")}`);
+      const uploadedIds = (result.assets || []).map((a) => a.id).filter(Boolean);
+      if (uploadedIds.length > 0) {
+        if (presetSeries.trim()) {
+          await api.batchAssets(uploadedIds, "set_series", { series: presetSeries.trim() }).catch(() => undefined);
+        }
+        const tagsToApply = presetTags.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+        for (const tg of tagsToApply) {
+          await api.batchAssets(uploadedIds, "tag", { tag: tg }).catch(() => undefined);
+        }
+      }
+      setNotice(`${result.message || t("Copied to default storage.", "已上传到默认存储。")} ${t("Check Activity for progress.", "可在「任务」页查看处理进度。")}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("Upload failed", "上传失败"));
     } finally {
@@ -244,10 +256,12 @@ export default function AddFlow({ open, onClose }: { open: boolean; onClose: () 
 
   const banners = (
     <>
-      {error ? <Banner kind="warn" title={t("Action failed", "这次没做成")}>{error}</Banner> : null}
+      {error ? <Banner kind="warn" title={t("Action failed", "操作失败")}>{error}</Banner> : null}
       {notice ? (
-        <Banner kind="info" title={t("Done", "好了")}>
-          {notice} <Link to="/activity" onClick={onClose}>{t("Go to Activity", "去仪表盘")}</Link>
+        <Banner kind="info" title={t("Done", "已完成")}>
+          {notice}{" "}
+          <Link to="/activity" onClick={onClose}>{t("Go to Activity", "前往任务中心")}</Link>{" · "}
+          <Link to="/library?untagged=1" onClick={onClose}>{t("Curate Inbox", "整理无标签文件")}</Link>
         </Banner>
       ) : null}
     </>
@@ -296,6 +310,37 @@ export default function AddFlow({ open, onClose }: { open: boolean; onClose: () 
           onChange={(event) => setUploadDescription(event.target.value)}
         />
       </label>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+        <label className="field">
+          <span>{t("Preset Series (optional)", "入库预设系列（可选）")}</span>
+          <input
+            className="input"
+            type="text"
+            placeholder={t("e.g. DemoSeries", "例如：系列名")}
+            disabled={busy}
+            value={presetSeries}
+            onChange={(event) => setPresetSeries(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span>{t("Preset Tags (comma-separated)", "入库预设标签（逗号分隔）")}</span>
+          <input
+            className="input"
+            type="text"
+            placeholder={t("tag1, tag2", "标签1, 标签2")}
+            disabled={busy}
+            value={presetTags}
+            onChange={(event) => setPresetTags(event.target.value)}
+          />
+        </label>
+      </div>
+      <div className="hint" style={{ fontSize: 12 }}>
+        {t("Want auto-sync for a local directory?", "希望自动同步本地文件夹中新增或删除的文件？")}{" "}
+        <Link to="/settings?tab=watch" onClick={onClose} style={{ color: "#e5c17b" }}>
+          {t("Configure Watched Folders →", "前往设置配置本地文件夹同步 →")}
+        </Link>
+      </div>
 
       <div
         className={`upload-dropzone${dropActive ? " is-active" : ""}${busy ? " is-busy" : ""}`}
@@ -393,7 +438,7 @@ export default function AddFlow({ open, onClose }: { open: boolean; onClose: () 
             onChange={(val) => setSourceId(val)}
           />
         </label>
-        <button type="button" className="btn" disabled={busy || !sourceId} onClick={() => void probe(sourceId)}>{t("Test Connection", "试连接")}</button>
+        <button type="button" className="btn" disabled={busy || !sourceId} onClick={() => void probe(sourceId)}>{t("Test Connection", "测试连接")}</button>
         <button type="button" className="btn ghost" disabled={busy} onClick={() => browse(prefix)}>{t("Refresh", "重新列出")}</button>
         <button type="button" className="btn ghost" onClick={() => setConnectOpen(true)}>{t("Connect Storage", "连接网盘")}</button>
       </div>
@@ -570,7 +615,7 @@ export default function AddFlow({ open, onClose }: { open: boolean; onClose: () 
                     onClick={(event) => event.stopPropagation()}
                   >
                     <header className="add-menu-head">
-                      <p className="eyebrow">{t("ADD · IMPORT MEDIA", "ADD · 添加文件")}</p>
+                      <p className="eyebrow">{t("ADD · IMPORT MEDIA", "添加媒体")}</p>
                       <button type="button" className="icon-btn" onClick={onClose} aria-label={t("Close", "关闭")}>
                         <X size={17} />
                       </button>

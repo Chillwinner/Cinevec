@@ -51,19 +51,22 @@ def local_path_for(checkpoint: dict[str, Any] | None, unit_index: int) -> str | 
 def cleanup_encode_work(checkpoint: dict[str, Any] | None) -> None:
     if not checkpoint:
         return
+    readonly_local = bool(checkpoint.get("local_watch_readonly"))
     folders: set[Path] = set()
     work = checkpoint.get("work_path")
-    if work:
+    if work and not readonly_local:
         safe_unlink(Path(work))
         folders.add(Path(work).parent)
     for item in checkpoint.get("encode_units") or []:
         path = item.get("local_path")
         if path:
+            if readonly_local and work and str(path) == str(work):
+                continue
             p = Path(path)
             if p.parent.name == "encode":
                 folders.add(p.parent)
                 folders.add(p.parent.parent)
-            else:
+            elif not readonly_local:
                 folders.add(p.parent)
     for folder in sorted(folders, key=lambda item: len(str(item)), reverse=True):
         safe_rmtree(folder)

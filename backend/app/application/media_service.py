@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import mimetypes
 import re
+from pathlib import Path
 from typing import Any
 
 from app.domain.errors import AppError, NotFoundError
@@ -52,6 +53,40 @@ class MediaService:
             raise NotFoundError("原文件现在不在")
         content_type = mimetypes.guess_type(asset.object_key or "")[0] or "application/octet-stream"
         origin = getattr(asset, "origin", "external")
+        if origin == "local_watch":
+            ext_ref = getattr(asset, "external_ref", None) or {}
+            raw_local = str(ext_ref.get("local_path") or "").strip()
+            watch_id = str(ext_ref.get("watch_folder_id") or "").strip()
+            if not raw_local:
+                raise NotFoundError("原文件现在不在")
+            local_path = Path(raw_local)
+            if not watch_id or not hasattr(self._metadata, "get_watched_folder"):
+                raise NotFoundError("原文件路径未绑定有效监测目录")
+            folder = self._metadata.get_watched_folder(watch_id)
+            if folder is None:
+                raise NotFoundError("原文件所属监测目录不存在")
+            try:
+                local_path.resolve().relative_to(Path(folder["path"]).resolve())
+            except ValueError as exc:
+                raise NotFoundError("原文件路径越界") from exc
+            if not local_path.is_file():
+                raise NotFoundError("原文件现在不在")
+            size = int(local_path.stat().st_size)
+            start, end, partial = parse_byte_range(range_header, size)
+            if size == 0:
+                data = b""
+            else:
+                with open(local_path, "rb") as fh:
+                    fh.seek(start)
+                    data = fh.read(end - start + 1)
+            return {
+                "data": data,
+                "start": start,
+                "end": end,
+                "size": size,
+                "partial": partial,
+                "content_type": content_type,
+            }
         if origin == "hosted":
             info = self._store.head(asset.object_key)
             size = int(info.get("size") or 0)

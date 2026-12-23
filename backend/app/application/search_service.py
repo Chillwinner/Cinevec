@@ -6,6 +6,7 @@ from typing import Any
 from app.application.meta_index_service import extract_display_excerpt
 from app.application.search_aggregate import LIFECYCLE_LABELS, aggregate_hits, batch_limits, counts_toward_topn, preview_locator
 from app.domain.errors import AppError, NotConfiguredError, NotFoundError
+from app.domain.models import normalize_code
 from app.domain.ports import FileStore, ImageTextEncoder, MetadataRepository, SubtitleEncoder, VectorIndex
 from app.domain.search import SCORE_MEANING, AssetResult, FrameHit, SearchSettings, vector_visibility
 from app.infra.model_space import collection_for
@@ -81,6 +82,14 @@ class SearchService:
         max_duration: float | None = None,
         include_private: bool = False,
         search_scope: str = "all",
+        rating_min: int | None = None,
+        aspect_bucket: str | None = None,
+        min_resolution: int | None = None,
+        unwatched: bool = False,
+        playable_only: bool = False,
+        series: str | None = None,
+        tags: list[str] | None = None,
+        exclude_tags: list[str] | None = None,
     ) -> dict[str, Any]:
         if self._jobs is not None:
             self._jobs.set_query_priority(True)
@@ -116,6 +125,14 @@ class SearchService:
                 min_duration=min_duration,
                 max_duration=max_duration,
                 include_private=include_private,
+                rating_min=rating_min,
+                aspect_bucket=aspect_bucket,
+                min_resolution=min_resolution,
+                unwatched=unwatched,
+                playable_only=playable_only,
+                series=series,
+                tags=tags,
+                exclude_tags=exclude_tags,
             )
 
             scope = str(search_scope or "all").strip().lower()
@@ -123,6 +140,15 @@ class SearchService:
                 scope = "all"
             if image_bytes:
                 scope = "visual"
+
+            exact_code_assets: list[Any] = []
+            if not image_bytes and not short_circuit:
+                norm = normalize_code(text)
+                finder = getattr(self._metadata, "find_assets_by_norm_code", None)
+                if norm and callable(finder):
+                    for candidate in finder(norm, include_private=include_private):
+                        if candidate.id in assets:
+                            exact_code_assets.append(candidate)
 
             visual_hits: list[FrameHit] = []
             meta_hits: list[FrameHit] = []
@@ -156,6 +182,34 @@ class SearchService:
             else:
                 results = self._aggregate_visual_and_plot(visual_hits, meta_hits, assets, settings, scope=scope)
             items = [self._with_provenance(item, assets[item.asset_id]) for item in results]
+            if exact_code_assets:
+                exact_ids = {a.id for a in exact_code_assets}
+                boosted: list[dict] = []
+                for a in exact_code_assets:
+                    existing_match = next((it for it in items if it.get("asset_id") == a.id), None)
+                    if existing_match is not None:
+                        existing_match["match_reason"] = "exact_code"
+                        existing_match["score"] = max(float(existing_match.get("score") or 0.0), 0.9999)
+                        boosted.append(existing_match)
+                    else:
+                        label = LIFECYCLE_LABELS.get(getattr(a, "lifecycle", ""), getattr(a, "lifecycle", ""))
+                        vis = vector_visibility(a, **self._visibility_kwargs(a))
+                        res_obj = AssetResult(
+                            asset_id=a.id,
+                            kind=getattr(a, "kind", "other"),
+                            object_key=getattr(a, "object_key", ""),
+                            lifecycle=getattr(a, "lifecycle", "active"),
+                            lifecycle_label=label,
+                            visibility=vis,
+                            score=1.0,
+                            metric=settings.metric,
+                            score_meaning=SCORE_MEANING,
+                            hit_source="exact_code",
+                            hit_method="exact_code",
+                            match_reason="exact_code",
+                        )
+                        boosted.append(self._with_provenance(res_obj, a))
+                items = boosted + [it for it in items if it.get("asset_id") not in exact_ids]
             return {
                 "items": items,
                 "search_scope": scope,
@@ -168,6 +222,14 @@ class SearchService:
                     "plugin_id": (plugin_id or "").strip() or None,
                     "min_duration": min_duration,
                     "max_duration": max_duration,
+                    "rating_min": rating_min,
+                    "aspect_bucket": aspect_bucket,
+                    "min_resolution": min_resolution,
+                    "unwatched": bool(unwatched),
+                    "playable_only": bool(playable_only),
+                    "series": (series or "").strip() or None,
+                    "tags": list(tags or []),
+                    "exclude_tags": list(exclude_tags or []),
                     "search_scope": scope,
                 },
                 "metric": settings.metric,
@@ -225,6 +287,15 @@ class SearchService:
         data["is_private"] = bool(getattr(asset, "is_private", False))
         data["duration_seconds"] = getattr(asset, "duration_seconds", None)
         data["last_position_seconds"] = getattr(asset, "last_position_seconds", None)
+        data["rating"] = int(getattr(asset, "rating", 0) or 0)
+        data["width"] = getattr(asset, "width", None)
+        data["height"] = getattr(asset, "height", None)
+        data["aspect_bucket"] = getattr(asset, "aspect_bucket", None)
+        data["batch_id"] = getattr(asset, "batch_id", None)
+        data["norm_code"] = getattr(asset, "norm_code", None)
+        data["watch_count"] = int(getattr(asset, "watch_count", 0) or 0)
+        data["stack_id"] = getattr(asset, "stack_id", None)
+        data["stack_primary"] = bool(getattr(asset, "stack_primary", False))
         data["storyboard_key"] = getattr(asset, "storyboard_key", None)
         data["storyboard_url"] = f"/api/assets/{asset.id}/storyboard" if getattr(asset, "storyboard_key", None) else None
         lister = getattr(self._metadata, "list_tags", None) if self._metadata is not None else None
@@ -322,6 +393,14 @@ class SearchService:
         min_duration: float | None = None,
         max_duration: float | None = None,
         include_private: bool = False,
+        rating_min: int | None = None,
+        aspect_bucket: str | None = None,
+        min_resolution: int | None = None,
+        unwatched: bool = False,
+        playable_only: bool = False,
+        series: str | None = None,
+        tags: list[str] | None = None,
+        exclude_tags: list[str] | None = None,
     ) -> tuple[dict[str, Any], str | None, list[str], bool]:
         target_pids = [str(p).strip() for p in (person_ids or []) if str(p or "").strip()]
         raw_names = [str(n).strip() for n in (person_names or []) if str(n or "").strip()]
@@ -349,6 +428,22 @@ class SearchService:
             list_kwargs["max_duration"] = float(max_duration)
         if include_private:
             list_kwargs["include_private"] = True
+        if rating_min is not None and int(rating_min) > 0:
+            list_kwargs["rating_min"] = int(rating_min)
+        if aspect_bucket and aspect_bucket.strip():
+            list_kwargs["aspect_bucket"] = aspect_bucket.strip()
+        if min_resolution is not None and int(min_resolution) > 0:
+            list_kwargs["min_resolution"] = int(min_resolution)
+        if unwatched:
+            list_kwargs["unwatched"] = True
+        if playable_only:
+            list_kwargs["playable_only"] = True
+        if series and series.strip():
+            list_kwargs["series"] = series.strip()
+        if tags:
+            list_kwargs["tags"] = [str(t).strip() for t in tags if str(t or "").strip()]
+        if exclude_tags:
+            list_kwargs["exclude_tags"] = [str(t).strip() for t in exclude_tags if str(t or "").strip()]
 
         try:
             candidates = self._metadata.list_assets(**list_kwargs)
@@ -390,6 +485,14 @@ class SearchService:
             or (plugin_id and plugin_id.strip())
             or min_duration is not None
             or max_duration is not None
+            or (rating_min is not None and int(rating_min) > 0)
+            or bool(aspect_bucket and aspect_bucket.strip())
+            or (min_resolution is not None and int(min_resolution) > 0)
+            or unwatched
+            or playable_only
+            or bool(series and series.strip())
+            or bool(tags)
+            or bool(exclude_tags)
         )
         if has_any_filter and not filtered:
             return {}, None, target_pids, True

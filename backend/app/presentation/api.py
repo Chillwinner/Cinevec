@@ -106,6 +106,15 @@ def asset_out(a: Asset, tags: list[str] | None = None) -> dict:
         "last_viewed_at": getattr(a, "last_viewed_at", None),
         "series": getattr(a, "series", None),
         "attributes": getattr(a, "attributes", None),
+        "rating": int(getattr(a, "rating", 0) or 0),
+        "width": getattr(a, "width", None),
+        "height": getattr(a, "height", None),
+        "aspect_bucket": getattr(a, "aspect_bucket", None),
+        "batch_id": getattr(a, "batch_id", None),
+        "norm_code": getattr(a, "norm_code", None),
+        "watch_count": int(getattr(a, "watch_count", 0) or 0),
+        "stack_id": getattr(a, "stack_id", None),
+        "stack_primary": bool(getattr(a, "stack_primary", False)),
         "external_ref": getattr(a, "external_ref", None),
         "source_url": asset_source_url(a),
         "tags": list(tags or []),
@@ -188,6 +197,14 @@ class SearchIn(BaseModel):
     min_duration: float | None = None
     max_duration: float | None = None
     search_scope: str = "all"
+    rating_min: int | None = None
+    aspect_bucket: str | None = None
+    min_resolution: int | None = None
+    unwatched: bool = False
+    playable_only: bool = False
+    series: str | None = None
+    tags: list[str] | None = None
+    exclude_tags: list[str] | None = None
 
 
 class TagIn(BaseModel):
@@ -203,12 +220,19 @@ class AssetPatchIn(BaseModel):
     is_private: bool | None = None
     series: str | None = None
     attributes: dict[str, Any] | None = None
+    rating: int | None = None
+    stack_id: str | None = None
+    stack_primary: bool | None = None
 
 
 class BatchAssetsIn(BaseModel):
     ids: list[str]
     action: str
     tag: str | None = None
+    collection_id: str | None = None
+    series: str | None = None
+    rating: int | None = None
+    person_ids: list[str] | None = None
 
 
 class LexicalSearchIn(BaseModel):
@@ -476,11 +500,19 @@ def _assets_with_tags(request: Request, assets: list[Asset]) -> list[dict]:
 
 def _cover_assets(request: Request, assets: list[Asset]) -> list[dict]:
     items = _assets_with_tags(request, assets)
+    metadata = _c(request).imports._metadata
     covers = {}
-    getter = getattr(_c(request).imports._metadata, "preview_covers", None)
+    getter = getattr(metadata, "preview_covers", None)
     if callable(getter):
         covers = getter([asset.id for asset in assets])
+    stack_ids = [getattr(a, "stack_id", None) for a in assets if getattr(a, "stack_id", None)]
+    stack_counts: dict[str, int] = {}
+    sc_getter = getattr(metadata, "get_stack_counts", None)
+    if stack_ids and callable(sc_getter):
+        stack_counts = sc_getter(stack_ids)
     for item, asset in zip(items, assets):
+        sid = getattr(asset, "stack_id", None)
+        item["stack_count"] = stack_counts.get(sid, 1) if sid else 1
         idx = covers.get(asset.id)
         custom_cover = cover_locator_for(asset, "/api")
         if custom_cover:
@@ -513,6 +545,44 @@ def list_asset_object_keys(request: Request, source_id: str | None = None) -> di
     return {"items": _c(request).imports.list_object_keys(source_id)}
 
 
+@router.get("/assets/shuffle")
+def shuffle_assets(
+    request: Request,
+    kind: str | None = None,
+    favorite_only: str | None = None,
+    plugin_id: str | None = None,
+    min_duration: float | None = None,
+    max_duration: float | None = None,
+    rating_min: int | None = None,
+    aspect_bucket: str | None = None,
+    min_resolution: int | None = None,
+    unwatched: str | None = None,
+    playable_only: str | None = None,
+    series: str | None = None,
+    tag: list[str] | None = Query(None),
+    limit: int = Query(20, ge=1, le=100),
+) -> dict:
+    unlocked = _privacy_unlocked(request)
+    filters = {
+        "kind": kind,
+        "excluded": False,
+        "favorite_only": parse_bool_param(favorite_only),
+        "plugin_id": plugin_id,
+        "min_duration": min_duration,
+        "max_duration": max_duration,
+        "include_private": unlocked,
+        "rating_min": rating_min,
+        "aspect_bucket": (aspect_bucket or "").strip() or None,
+        "min_resolution": min_resolution,
+        "unwatched": parse_bool_param(unwatched),
+        "playable_only": parse_bool_param(playable_only),
+        "series": (series or "").strip() or None,
+        "tags": [t.strip() for t in (tag or []) if t and t.strip()] or None,
+    }
+    items = _c(request).imports.list_assets(None, limit=limit, offset=0, sort="random", **filters)
+    return {"items": _cover_assets(request, items), "limit": limit}
+
+
 @router.get("/assets")
 def list_assets(
     request: Request,
@@ -531,6 +601,16 @@ def list_assets(
     untagged: str | None = None,
     collection_id: str | None = None,
     recently_viewed: str | None = None,
+    rating_min: int | None = None,
+    aspect_bucket: str | None = None,
+    min_resolution: int | None = None,
+    unwatched: str | None = None,
+    series: str | None = None,
+    batch_id: str | None = None,
+    stack_id: str | None = None,
+    collapse_stacks: str | None = None,
+    tag: list[str] | None = Query(None),
+    exclude_tag: list[str] | None = Query(None),
     sort: str | None = None,
     limit: int = Query(60, ge=1, le=200),
     offset: int = Query(0, ge=0),
@@ -555,6 +635,16 @@ def list_assets(
         "untagged": parse_bool_param(untagged),
         "collection_id": (collection_id or "").strip() or None,
         "recently_viewed": parse_bool_param(recently_viewed),
+        "rating_min": rating_min,
+        "aspect_bucket": (aspect_bucket or "").strip() or None,
+        "min_resolution": min_resolution,
+        "unwatched": parse_bool_param(unwatched),
+        "series": (series or "").strip() or None,
+        "batch_id": (batch_id or "").strip() or None,
+        "stack_id": (stack_id or "").strip() or None,
+        "collapse_stacks": parse_bool_param(collapse_stacks) is True,
+        "tags": [t.strip() for t in (tag or []) if t and t.strip()] or None,
+        "exclude_tags": [t.strip() for t in (exclude_tag or []) if t and t.strip()] or None,
     }
     items = _c(request).imports.list_assets(source_id, limit=limit, offset=offset, sort=sort, **filters)
     total = _c(request).imports.count_assets(source_id, **filters)
@@ -575,15 +665,66 @@ def batch_assets(request: Request, body: BatchAssetsIn) -> dict:
         for asset_id, tags in tagged.items():
             results.append({"id": asset_id, "tags": tags})
         return {"ok": True, "action": action, "items": results}
+    if action == "remove_tag":
+        if _c(request).tags is None:
+            raise AppError("invalid", "标签服务尚未装配。")
+        cleaned_tag = (body.tag or "").strip()
+        if not cleaned_tag:
+            raise AppError("invalid", "请提供要移除的标签。")
+        for asset_id in ids:
+            _c(request).tags.remove(asset_id, cleaned_tag)
+            results.append({"id": asset_id, "tags": _c(request).tags.list_for_asset(asset_id)})
+        return {"ok": True, "action": action, "items": results}
     if action == "exclude":
         for asset_id in ids:
             asset, job = _c(request).lifecycle.exclude_asset(asset_id)
             results.append({"id": asset_id, "asset": asset_out(asset), "job": job_out(job)})
         return {"ok": True, "action": action, "items": results}
+    if action == "restore":
+        for asset_id in ids:
+            asset = _c(request).lifecycle.restore_asset(asset_id)
+            results.append({"id": asset_id, "asset": asset_out(asset)})
+        return {"ok": True, "action": action, "items": results}
     if action == "vectorize":
         for asset_id in ids:
             job = _c(request).imports.enqueue_index(asset_id)
             results.append({"id": asset_id, "job": job_out(job)})
+        return {"ok": True, "action": action, "items": results}
+    if action == "add_collection":
+        cid = (body.collection_id or "").strip()
+        if not cid:
+            raise AppError("invalid", "请指定合集 ID。")
+        added = _c(request).imports._metadata.add_to_collection(cid, ids)
+        return {"ok": True, "action": action, "collection_id": cid, "added": added}
+    if action == "remove_collection":
+        cid = (body.collection_id or "").strip()
+        if not cid:
+            raise AppError("invalid", "请指定合集 ID。")
+        removed = sum(1 for aid in ids if _c(request).imports._metadata.remove_from_collection(cid, aid))
+        return {"ok": True, "action": action, "collection_id": cid, "removed": removed}
+    if action == "set_series":
+        metadata = _c(request).imports._metadata
+        series_val = (body.series or "").strip() or None
+        for asset_id in ids:
+            asset = metadata.update_asset(asset_id, series=series_val)
+            results.append({"id": asset_id, "asset": asset_out(asset)})
+        return {"ok": True, "action": action, "items": results}
+    if action == "set_rating":
+        if body.rating is None or not (0 <= int(body.rating) <= 5):
+            raise AppError("invalid", "rating 须在 0–5 之间。")
+        metadata = _c(request).imports._metadata
+        for asset_id in ids:
+            asset = metadata.update_asset(asset_id, rating=int(body.rating))
+            results.append({"id": asset_id, "asset": asset_out(asset)})
+        return {"ok": True, "action": action, "items": results}
+    if action == "bind_people":
+        face_svc = _require_face_svc(request)
+        pids = [str(p).strip() for p in (body.person_ids or []) if str(p or "").strip()]
+        if not pids:
+            raise AppError("invalid", "请指定要绑定的人物。")
+        for asset_id in ids:
+            bound = face_svc.bind_people_to_asset(asset_id, [{"person_id": pid} for pid in pids])
+            results.append({"id": asset_id, "people": bound})
         return {"ok": True, "action": action, "items": results}
     if action in {"favorite", "unfavorite", "private", "unprivate"}:
         if action in {"private", "unprivate"} and not _privacy_unlocked(request):
@@ -764,6 +905,14 @@ def search(request: Request, body: SearchIn) -> dict:
         max_duration=body.max_duration,
         include_private=_privacy_unlocked(request),
         search_scope=body.search_scope,
+        rating_min=body.rating_min,
+        aspect_bucket=body.aspect_bucket,
+        min_resolution=body.min_resolution,
+        unwatched=body.unwatched,
+        playable_only=body.playable_only,
+        series=body.series,
+        tags=body.tags,
+        exclude_tags=body.exclude_tags,
     )
 
 
@@ -784,6 +933,14 @@ def search_text(request: Request, body: SearchIn) -> dict:
         max_duration=body.max_duration,
         include_private=_privacy_unlocked(request),
         search_scope=body.search_scope,
+        rating_min=body.rating_min,
+        aspect_bucket=body.aspect_bucket,
+        min_resolution=body.min_resolution,
+        unwatched=body.unwatched,
+        playable_only=body.playable_only,
+        series=body.series,
+        tags=body.tags,
+        exclude_tags=body.exclude_tags,
     )
 
 
@@ -1273,6 +1430,31 @@ class BookmarkIn(BaseModel):
     start_seconds: float
     end_seconds: float | None = None
     label: str = ""
+    title: str = ""
+    tags: list[str] | None = None
+
+
+class BookmarkPatchIn(BaseModel):
+    start_seconds: float | None = None
+    end_seconds: float | None = None
+    label: str | None = None
+    title: str | None = None
+    tags: list[str] | None = None
+
+
+class DuplicateMergeIn(BaseModel):
+    primary_id: str
+    duplicate_ids: list[str]
+
+
+class DuplicateStackIn(BaseModel):
+    primary_id: str
+    member_ids: list[str]
+
+
+class DuplicateIgnoreIn(BaseModel):
+    asset_a: str
+    asset_b: str
 
 
 class PrivacyPinIn(BaseModel):
@@ -1369,6 +1551,43 @@ def create_asset_bookmark(request: Request, asset_id: str, body: BookmarkIn) -> 
         start_seconds=body.start_seconds,
         end_seconds=body.end_seconds,
         label=body.label,
+        title=body.title,
+        tags=body.tags,
+    )
+
+
+@router.patch("/bookmarks/{bookmark_id}")
+def patch_asset_bookmark(request: Request, bookmark_id: str, body: BookmarkPatchIn) -> dict:
+    return _c(request).imports._metadata.update_bookmark(
+        bookmark_id,
+        start_seconds=body.start_seconds,
+        end_seconds=body.end_seconds,
+        label=body.label,
+        title=body.title,
+        tags=body.tags,
+    )
+
+
+@router.get("/clips")
+def list_clips(
+    request: Request,
+    person_id: str | None = None,
+    tag: str | None = None,
+    series: str | None = None,
+    rating_min: int | None = None,
+    shuffle: str | None = None,
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> dict:
+    return _c(request).imports._metadata.list_all_clips(
+        person_id=person_id,
+        tag=tag,
+        series=series,
+        rating_min=rating_min,
+        include_private=_privacy_unlocked(request),
+        shuffle=parse_bool_param(shuffle) is True,
+        limit=limit,
+        offset=offset,
     )
 
 
@@ -1447,23 +1666,34 @@ def list_near_duplicates(
     threshold: float = Query(0.95, ge=0.80, le=0.999),
     limit: int = Query(50, ge=1, le=200),
 ) -> dict:
-    """零新增模型近似媒体查重：复用已有内容特征/Milvus 向量或同名同尺寸/同哈希聚类。"""
+    """零新增模型近似媒体查重：复用已有内容特征/Milvus 向量或同名同尺寸/同哈希聚类，并过滤忽略/已堆叠对。"""
     c = _c(request)
     metadata = c.imports._metadata
     unlocked = _privacy_unlocked(request)
     assets = metadata.list_assets(excluded=False, include_private=unlocked, limit=500)
     by_id = {a.id: a for a in assets}
     tags_map = metadata.list_tags_for_assets(list(by_id.keys())) if hasattr(metadata, "list_tags_for_assets") else {}
+    ignored_pairs = metadata.list_duplicate_ignores() if hasattr(metadata, "list_duplicate_ignores") else set()
     groups: list[dict] = []
     seen_pairs: set[tuple[str, str]] = set()
 
-    # 1. 优先按相同 ETag 或 (kind, size > 0, display_name 近似) 快速归组
+    def _pair_ignored_or_stacked(a1: Asset, a2: Asset) -> bool:
+        pair = tuple(sorted((a1.id, a2.id)))
+        if pair in ignored_pairs:
+            return True
+        if a1.stack_id and a2.stack_id and a1.stack_id == a2.stack_id:
+            return True
+        return False
+
+    # 1. 优先按相同 ETag 快速归组
     by_etag: dict[str, list[Asset]] = {}
     for a in assets:
         if a.etag and len(a.etag) >= 8:
             by_etag.setdefault(a.etag, []).append(a)
     for etag, members in by_etag.items():
         if len(members) >= 2:
+            if len(members) == 2 and _pair_ignored_or_stacked(members[0], members[1]):
+                continue
             ids_sorted = sorted(m.id for m in members)
             key = (ids_sorted[0], ids_sorted[1])
             if key not in seen_pairs:
@@ -1488,6 +1718,8 @@ def list_near_duplicates(
                 a2, s2 = sigs[j]
                 if a1.kind != a2.kind or len(s1) != len(s2):
                     continue
+                if _pair_ignored_or_stacked(a1, a2):
+                    continue
                 pair = tuple(sorted((a1.id, a2.id)))
                 if pair in seen_pairs:
                     continue
@@ -1508,6 +1740,104 @@ def list_near_duplicates(
             items.append(view)
         out_groups.append({"reason": g["reason"], "score": g["score"], "items": items})
     return {"groups": out_groups, "total_groups": len(out_groups), "threshold": threshold}
+
+
+@router.post("/duplicates/merge")
+def merge_duplicates(request: Request, body: DuplicateMergeIn) -> dict:
+    metadata = _c(request).imports._metadata
+    res = metadata.merge_duplicate_assets(body.primary_id, body.duplicate_ids)
+    # 同步排队清理副本向量，避免残留向量被搜出
+    for did in res.get("merged_ids") or []:
+        try:
+            _c(request).lifecycle.exclude_asset(did)
+        except Exception:
+            pass
+    return {"ok": True, **res}
+
+
+@router.post("/duplicates/stack")
+def stack_duplicates(request: Request, body: DuplicateStackIn) -> dict:
+    return {"ok": True, **_c(request).imports._metadata.stack_assets(body.primary_id, body.member_ids)}
+
+
+@router.post("/duplicates/unstack")
+def unstack_duplicate(request: Request, body: dict) -> dict:
+    aid = str((body or {}).get("asset_id") or "").strip()
+    if not aid:
+        raise AppError("invalid", "请提供 asset_id。")
+    return _c(request).imports._metadata.unstack_asset(aid)
+
+
+@router.post("/duplicates/ignore")
+def ignore_duplicate_pair(request: Request, body: DuplicateIgnoreIn) -> dict:
+    _c(request).imports._metadata.add_duplicate_ignore(body.asset_a, body.asset_b)
+    return {"ok": True}
+
+
+class WatchFolderIn(BaseModel):
+    name: str = ""
+    path: str
+    recursive: bool = True
+    interval_seconds: int = 60
+    default_tags: list[str] | None = None
+    default_series: str | None = None
+    default_collection_id: str | None = None
+    default_private: bool = False
+    scan_now: bool = True
+
+
+class WatchFolderPatchIn(BaseModel):
+    name: str | None = None
+    enabled: bool | None = None
+    recursive: bool | None = None
+    interval_seconds: int | None = None
+    default_tags: list[str] | None = None
+    default_series: str | None = None
+    default_collection_id: str | None = None
+    default_private: bool | None = None
+
+
+def _require_watch_folders(request: Request):
+    svc = getattr(_c(request), "watch_folders", None)
+    if svc is None:
+        raise AppError("invalid", "本地目录监测服务尚未装配。")
+    return svc
+
+
+@router.get("/watch-folders")
+def list_watch_folders(request: Request) -> dict:
+    return {"items": _require_watch_folders(request).list_folders()}
+
+
+@router.post("/watch-folders", status_code=201)
+def create_watch_folder(request: Request, body: WatchFolderIn) -> dict:
+    return _require_watch_folders(request).create_folder(
+        name=body.name,
+        path=body.path,
+        recursive=body.recursive,
+        interval_seconds=body.interval_seconds,
+        default_tags=body.default_tags,
+        default_series=body.default_series,
+        default_collection_id=body.default_collection_id,
+        default_private=body.default_private,
+        scan_now=body.scan_now,
+    )
+
+
+@router.patch("/watch-folders/{folder_id}")
+def patch_watch_folder(request: Request, folder_id: str, body: WatchFolderPatchIn) -> dict:
+    return _require_watch_folders(request).update_folder(folder_id, **body.model_dump(exclude_unset=True))
+
+
+@router.delete("/watch-folders/{folder_id}")
+def delete_watch_folder(request: Request, folder_id: str, purge_assets: bool = False) -> dict:
+    ok = _require_watch_folders(request).delete_folder(folder_id, purge_assets=purge_assets)
+    return {"ok": ok}
+
+
+@router.post("/watch-folders/{folder_id}/scan")
+def scan_watch_folder(request: Request, folder_id: str) -> dict:
+    return _require_watch_folders(request).scan_folder(folder_id, ignore_stability=True)
 
 
 @router.post("/assets/{asset_id}/resolve-play")
@@ -1613,6 +1943,54 @@ def list_popular_tags(
     return {"items": items}
 
 
+class TagRenameIn(BaseModel):
+    old_name: str
+    new_name: str
+
+
+class TagMergeIn(BaseModel):
+    source_tags: list[str]
+    target_tag: str
+
+
+class TagDefPatchIn(BaseModel):
+    canonical_name: str | None = None
+    parent_tag: str | None = None
+    color: str | None = None
+
+
+@router.get("/tags/summary")
+def list_tags_summary(request: Request) -> dict:
+    metadata = _c(request).imports._metadata
+    return {"items": metadata.list_tags_summary(include_private=_privacy_unlocked(request))}
+
+
+@router.post("/tags/rename")
+def rename_tag(request: Request, body: TagRenameIn) -> dict:
+    return {"ok": True, **_c(request).imports._metadata.rename_tag(body.old_name, body.new_name)}
+
+
+@router.post("/tags/merge")
+def merge_tags(request: Request, body: TagMergeIn) -> dict:
+    return {"ok": True, **_c(request).imports._metadata.merge_tags(body.source_tags, body.target_tag)}
+
+
+@router.patch("/tags/{tag_name}")
+def patch_tag_definition(request: Request, tag_name: str, body: TagDefPatchIn) -> dict:
+    return _c(request).imports._metadata.upsert_tag_definition(
+        tag_name,
+        canonical_name=body.canonical_name,
+        parent_tag=body.parent_tag,
+        color=body.color,
+    )
+
+
+@router.post("/tags/cleanup")
+def cleanup_orphan_tags(request: Request) -> dict:
+    removed = _c(request).imports._metadata.cleanup_orphan_tags()
+    return {"ok": True, "removed": removed}
+
+
 @router.get("/assets/{asset_id}/related")
 def list_related_assets(
     request: Request,
@@ -1648,11 +2026,138 @@ def create_collection(request: Request, body: CollectionCreateIn) -> dict:
     return metadata.create_collection(body.name, body.description)
 
 
+class CollectionPatchIn(BaseModel):
+    name: str | None = None
+    description: str | None = None
+
+
+@router.patch("/collections/{collection_id}")
+def patch_collection(request: Request, collection_id: str, body: CollectionPatchIn) -> dict:
+    return _c(request).imports._metadata.update_collection(
+        collection_id,
+        name=body.name,
+        description=body.description,
+    )
+
+
 @router.delete("/collections/{collection_id}")
 def delete_collection(request: Request, collection_id: str) -> dict:
     metadata = _c(request).imports._metadata
     deleted = metadata.delete_collection(collection_id)
     return {"deleted": deleted}
+
+
+class SmartCollectionIn(BaseModel):
+    name: str
+    icon: str = "sparkles"
+    filter: dict[str, Any] = Field(default_factory=dict)
+    sort_by: str = "recent"
+
+
+class SmartCollectionPatchIn(BaseModel):
+    name: str | None = None
+    icon: str | None = None
+    filter: dict[str, Any] | None = None
+    sort_by: str | None = None
+
+
+@router.get("/smart-collections")
+def list_smart_collections(request: Request) -> dict:
+    return {"items": _c(request).imports._metadata.list_smart_collections()}
+
+
+@router.post("/smart-collections", status_code=201)
+def create_smart_collection(request: Request, body: SmartCollectionIn) -> dict:
+    return _c(request).imports._metadata.create_smart_collection(
+        body.name,
+        body.filter,
+        icon=body.icon,
+        sort_by=body.sort_by,
+    )
+
+
+@router.patch("/smart-collections/{sc_id}")
+def patch_smart_collection(request: Request, sc_id: str, body: SmartCollectionPatchIn) -> dict:
+    return _c(request).imports._metadata.update_smart_collection(sc_id, **body.model_dump(exclude_unset=True))
+
+
+@router.delete("/smart-collections/{sc_id}")
+def delete_smart_collection(request: Request, sc_id: str) -> dict:
+    return {"deleted": _c(request).imports._metadata.delete_smart_collection(sc_id)}
+
+
+@router.get("/smart-collections/{sc_id}/assets")
+def list_smart_collection_assets(
+    request: Request,
+    sc_id: str,
+    limit: int = Query(60, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> dict:
+    metadata = _c(request).imports._metadata
+    sc = metadata.get_smart_collection(sc_id)
+    if sc is None:
+        raise NotFoundError("智能合集不存在")
+    flt = dict(sc.get("filter") or {})
+    allowed_keys = {
+        "kind", "excluded", "pending", "indexed", "query", "favorite_only",
+        "plugin_id", "min_duration", "max_duration", "playable_only", "untagged",
+        "collection_id", "recently_viewed", "rating_min", "aspect_bucket",
+        "min_resolution", "unwatched", "series", "batch_id", "collapse_stacks",
+        "tags", "exclude_tags",
+    }
+    clean_flt = {k: v for k, v in flt.items() if k in allowed_keys}
+    clean_flt.setdefault("excluded", False)
+    clean_flt["include_private"] = _privacy_unlocked(request)
+    sort = flt.get("sort") or sc.get("sort_by") or "recent"
+    items = _c(request).imports.list_assets(None, limit=limit, offset=offset, sort=sort, **clean_flt)
+    total = _c(request).imports.count_assets(None, **clean_flt)
+    return {"items": _cover_assets(request, items), "total": total, "limit": limit, "offset": offset, "smart_collection": sc}
+
+
+@router.get("/health/archive")
+def archive_health(request: Request) -> dict:
+    return _c(request).imports._metadata.archive_health_summary(include_private=_privacy_unlocked(request))
+
+
+@router.get("/export/metadata.json")
+def export_metadata_json(request: Request, limit: int = Query(10000, ge=1, le=50000)) -> dict:
+    return _c(request).imports._metadata.export_metadata_snapshot(include_private=_privacy_unlocked(request), limit=limit)
+
+
+@router.post("/jobs/retry-failed")
+def retry_failed_jobs(request: Request) -> dict:
+    retried = _c(request).imports._metadata.retry_failed_jobs()
+    return {"ok": True, "retried": retried}
+
+
+class EnrichIn(BaseModel):
+    asset_id: str
+    apply: bool = False
+
+
+@router.post("/plugins/{plugin_id}/enrich")
+def enrich_asset_via_plugin(request: Request, plugin_id: str, body: EnrichIn) -> dict:
+    c = _c(request)
+    if c.plugin_host is None:
+        raise AppError("invalid", "插件宿主尚未装配。")
+    asset = c.imports._metadata.get_asset(body.asset_id)
+    if asset is None:
+        raise NotFoundError("资源不存在")
+    if getattr(asset, "is_private", False) and not _privacy_unlocked(request):
+        raise AppError("privacy_locked", "请先解锁受保护空间。", 403)
+    data = c.plugin_host.enrich_asset(plugin_id, asset)
+    if data is None:
+        raise AppError("invalid", "该插件未启用或不支持 metadata_enricher 能力。")
+    updated_view = None
+    if body.apply:
+        patch_payload = {
+            k: data[k]
+            for k in ("display_name", "series", "description", "tags", "attributes")
+            if k in data and data[k] is not None
+        }
+        updated, _ = apply_asset_patch(c, body.asset_id, patch_payload)
+        updated_view = _cover_assets(request, [updated])[0]
+    return {"ok": True, "plugin_id": plugin_id, "asset_id": body.asset_id, "suggestions": data, "applied_asset": updated_view}
 
 
 @router.post("/collections/{collection_id}/items")
@@ -1801,3 +2306,218 @@ def start_plugin_daemon(request: Request, plugin_id: str) -> dict:
 @router.post("/plugins/installed/{plugin_id}/daemon/stop")
 def stop_plugin_daemon(request: Request, plugin_id: str) -> dict:
     return _plugin_host(request).stop_daemon(plugin_id)
+
+
+# =============================================================================
+# 3D Semantic Galaxy (PCA projection + cosine constellation links, 0 new ML)
+# =============================================================================
+
+_GALAXY_CACHE: dict[tuple, tuple[float, dict]] = {}
+_GALAXY_CACHE_TTL = 30.0
+
+
+@router.get("/galaxy")
+def get_semantic_galaxy(
+    request: Request,
+    limit: int = Query(120, ge=1, le=200),
+    kind: str | None = None,
+) -> dict:
+    import math
+    import time as _t
+
+    c = _c(request)
+    metadata = c.imports._metadata
+    unlocked = _privacy_unlocked(request)
+    assets = metadata.list_assets(
+        limit=limit,
+        offset=0,
+        kind=(kind or None),
+        excluded=False,
+        include_private=unlocked,
+        collapse_stacks=True,
+    )
+    if not assets:
+        return {"nodes": [], "links": [], "semantic_ready": False, "node_count": 0, "vector_count": 0}
+
+    latest_ts = max((a.updated_at.isoformat() if a.updated_at else "" for a in assets), default="")
+    cache_key = (unlocked, kind or "", limit, len(assets), latest_ts)
+    now = _t.monotonic()
+    cached = _GALAXY_CACHE.get(cache_key)
+    if cached and (now - cached[0]) < _GALAXY_CACHE_TTL:
+        return cached[1]
+
+    covered = _cover_assets(request, assets)
+    asset_ids = [a["id"] for a in covered]
+
+    vec_map: dict[str, list[float]] = {}
+    index = getattr(c.search, "_index", None)
+    fetcher = getattr(index, "fetch_representative_vectors", None) if index is not None else None
+    if callable(fetcher):
+        try:
+            vec_map = fetcher("frame", asset_ids=asset_ids, limit=limit) or {}
+        except Exception:
+            vec_map = {}
+
+    vec_indices: list[int] = []
+    vec_rows: list[list[float]] = []
+    target_dim: int | None = None
+    for i, a in enumerate(covered):
+        v = vec_map.get(a["id"])
+        if not v:
+            continue
+        if target_dim is None:
+            target_dim = len(v)
+        if len(v) == target_dim:
+            vec_indices.append(i)
+            vec_rows.append(v)
+
+    coords: dict[int, tuple[float, float, float]] = {}
+    links: list[dict] = []
+    edge_seen: set[tuple[int, int]] = set()
+    semantic_ready = False
+
+    if len(vec_rows) >= 3:
+        try:
+            import numpy as np
+
+            mat = np.asarray(vec_rows, dtype=np.float32)
+            # L2 normalize for cosine similarity matrix
+            norms = np.linalg.norm(mat, axis=1, keepdims=True)
+            norms = np.where(norms > 1e-8, norms, 1.0)
+            unit = mat / norms
+
+            # Mean-centered SVD PCA -> 3D coordinates
+            centered = unit - unit.mean(axis=0, keepdims=True)
+            _, s, vt = np.linalg.svd(centered, full_matrices=False)
+            k = min(3, vt.shape[0])
+            proj = centered @ vt[:k].T
+            if k < 3:
+                proj = np.pad(proj, ((0, 0), (0, 3 - k)))
+
+            # Gentle per-axis normalization into an elliptical cinema nebula
+            for axis, spread in enumerate((1.0, 0.62, 0.88)):
+                col = proj[:, axis]
+                std = float(np.std(col))
+                max_abs = float(np.max(np.abs(col)))
+                denom = max(max_abs, std * 2.2, 1e-6)
+                proj[:, axis] = (col / denom) * spread
+
+            # Slight radial push so nodes near origin never clump into one point
+            radii = np.linalg.norm(proj, axis=1)
+            for row_i, asset_idx in enumerate(vec_indices):
+                x, y, z = float(proj[row_i, 0]), float(proj[row_i, 1]), float(proj[row_i, 2])
+                r = float(radii[row_i])
+                if r < 0.16:
+                    angle = (asset_idx * 2.399963)
+                    x += math.cos(angle) * 0.14
+                    z += math.sin(angle) * 0.14
+                coords[asset_idx] = (round(x, 4), round(y, 4), round(z, 4))
+
+            # Top-2 strongest semantic neighbor filaments per node
+            sim = unit @ unit.T
+            np.fill_diagonal(sim, -1.0)
+            for row_i in range(len(vec_indices)):
+                order = np.argsort(sim[row_i])[::-1]
+                added = 0
+                for nb_row in order:
+                    score = float(sim[row_i, nb_row])
+                    if score < 0.28:
+                        break
+                    a_i = vec_indices[row_i]
+                    b_i = vec_indices[int(nb_row)]
+                    edge = (a_i, b_i) if a_i < b_i else (b_i, a_i)
+                    if edge not in edge_seen:
+                        edge_seen.add(edge)
+                        links.append({
+                            "source": edge[0],
+                            "target": edge[1],
+                            "weight": round(score, 4),
+                            "reason": "semantic",
+                        })
+                    added += 1
+                    if added >= 2:
+                        break
+            semantic_ready = True
+        except Exception:
+            semantic_ready = False
+
+    # Place unvectorized assets cleanly on an outer golden-angle halo
+    missing_indices = [i for i in range(len(covered)) if i not in coords]
+    golden = math.pi * (3.0 - math.sqrt(5.0))
+    for m_pos, asset_idx in enumerate(missing_indices):
+        total_m = max(len(missing_indices), 1)
+        if not semantic_ready:
+            # Elegant fibonacci sphere shell when vectors aren't built yet
+            y = 1.0 - (m_pos / max(total_m - 1, 1)) * 2.0
+            y *= 0.58
+            r_xy = math.sqrt(max(0.0, 1.0 - (y / 0.72) ** 2))
+            theta = golden * m_pos
+            radius = 0.78 + (m_pos % 3) * 0.12
+            coords[asset_idx] = (
+                round(math.cos(theta) * r_xy * radius, 4),
+                round(y, 4),
+                round(math.sin(theta) * r_xy * radius * 0.9, 4),
+            )
+        else:
+            theta = (m_pos / total_m) * math.tau + 0.35
+            radius = 1.08 + (m_pos % 2) * 0.12
+            y = math.sin(m_pos * 1.9) * 0.24
+            coords[asset_idx] = (
+                round(math.cos(theta) * radius, 4),
+                round(y, 4),
+                round(math.sin(theta) * radius * 0.85, 4),
+            )
+
+    # Same-series constellation threads (up to 1 chain per series)
+    by_series: dict[str, list[int]] = {}
+    for i, a in enumerate(covered):
+        s_name = (a.get("series") or "").strip()
+        if s_name:
+            by_series.setdefault(s_name, []).append(i)
+    for idxs in by_series.values():
+        for j in range(len(idxs) - 1):
+            a_i, b_i = idxs[j], idxs[j + 1]
+            edge = (a_i, b_i) if a_i < b_i else (b_i, a_i)
+            if edge not in edge_seen:
+                edge_seen.add(edge)
+                links.append({
+                    "source": edge[0],
+                    "target": edge[1],
+                    "weight": 0.9,
+                    "reason": "series",
+                })
+
+    vec_index_set = set(vec_indices)
+    nodes = []
+    for i, a in enumerate(covered):
+        x, y, z = coords[i]
+        nodes.append({
+            "id": a["id"],
+            "title": a.get("display_name") or a["object_key"].rsplit("/", 1)[-1],
+            "kind": a["kind"],
+            "cover_locator": a.get("cover_locator") or (f"/api/assets/{a['id']}/media" if a["kind"] == "image" else None),
+            "video_cover_locator": a.get("video_cover_locator") or a.get("cover_locator"),
+            "duration_seconds": a.get("duration_seconds"),
+            "series": a.get("series"),
+            "tags": (a.get("tags") or [])[:6],
+            "rating": int(a.get("rating") or 0),
+            "is_favorite": bool(a.get("is_favorite", False)),
+            "x": x,
+            "y": y,
+            "z": z,
+            "has_vector": i in vec_index_set,
+        })
+
+    payload = {
+        "nodes": nodes,
+        "links": links,
+        "semantic_ready": semantic_ready,
+        "node_count": len(nodes),
+        "vector_count": len(vec_indices),
+    }
+    _GALAXY_CACHE[cache_key] = (now, payload)
+    # Keep cache bounded
+    if len(_GALAXY_CACHE) > 24:
+        oldest = min(_GALAXY_CACHE.items(), key=lambda kv: kv[1][0])[0]
+        _GALAXY_CACHE.pop(oldest, None)
+    return payload

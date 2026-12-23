@@ -54,7 +54,7 @@ export default function LoginPage() {
           <span className="eyebrow">{t("CINEVEC · MULTIMODAL ARCHIVE", "CINEVEC · 家庭图文检索")}</span>
         </div>
 
-        <h1 className="login-title">{t("Back to your archive.", "回到家里的图。")}</h1>
+        <h1 className="login-title">{t("Back to your archive.", "登录你的媒体库")}</h1>
         <p className="login-lede">
           {t(
             "Sign in with your instance credentials to obtain a local access token. Tokens stay in this browser only; secrets are never exposed.",

@@ -491,6 +491,12 @@ class PluginHostService:
         env["CINEVEC_PLUGIN_ID"] = plugin["id"]
         env["CINEVEC_PLUGIN_DATA_DIR"] = str(data_dir)
         env["CINEVEC_PLUGIN_CONFIG"] = json.dumps(plugin.get("_raw_config") or {}, ensure_ascii=False)
+        try:
+            from app.infra.ffmpeg_tools import resolve_ffmpeg
+
+            env["CINEVEC_FFMPEG_PATH"] = resolve_ffmpeg(getattr(self, "_settings", None))
+        except Exception:
+            pass
         return env
 
     def _annotate_candidates(self, result: Any) -> Any:
@@ -883,6 +889,31 @@ class PluginHostService:
                 "start_seconds": start_seconds,
             },
             timeout=15,
+        )
+        data = res.get("data")
+        return data if isinstance(data, dict) else None
+
+    def enrich_asset(self, plugin_id: str, asset) -> dict[str, Any] | None:
+        """Neutral metadata_enricher hook: delegates enrichment to enabled external plugin runner."""
+        try:
+            plugin = self.get_plugin(plugin_id, include_secret=True)
+        except Exception:
+            return None
+        if not plugin["enabled"] or "metadata_enricher" not in (plugin.get("capabilities") or []):
+            return None
+        ext_ref = getattr(asset, "external_ref", None) or {}
+        res = self.run_action_sync(
+            plugin_id,
+            "enrich",
+            {
+                "asset_id": asset.id,
+                "display_name": getattr(asset, "display_name", None) or asset.object_key,
+                "object_key": asset.object_key,
+                "series": getattr(asset, "series", None),
+                "attributes": getattr(asset, "attributes", None) or {},
+                "locator": ext_ref.get("source_url") or ext_ref.get("locator"),
+            },
+            timeout=20,
         )
         data = res.get("data")
         return data if isinstance(data, dict) else None

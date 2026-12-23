@@ -13,6 +13,7 @@ export type CinemaSlideMeta = {
   hitRaw?: string | null;
   series?: string | null;
   subtitleExcerpt?: string | null;
+  plotExcerpt?: string | null;
 };
 
 export default function ArcIndicator({
@@ -86,7 +87,7 @@ export default function ArcIndicator({
           type="button"
           className="arc-title-btn"
           onClick={onSelectActive}
-          title={t("Open Screening Room to inspect original / details (Enter)", "点击进入放映室查看原片/详情 (Enter)")}
+          title={t("Open Screening Room to inspect original / details (Enter)", "点击查看详情与播放 (Enter)")}
         >
           <span className="arc-index-num tabular-nums">
             {String(((activeIndex % items.length) + items.length) % items.length + 1).padStart(2, "0")}
@@ -112,7 +113,7 @@ export default function ArcIndicator({
                 <span className="arc-name">{current.title}</span>
                 {current.hitRaw === "plot" || current.hitRaw === "mixed" ? (
                   <span className={`arc-source-pill${current.hitRaw === "plot" ? " is-plot" : " is-mixed"}`}>
-                    {current.hitRaw === "plot" ? t("Plot", "剧情") : t("Visual+Plot", "双命中")}
+                    {current.hitRaw === "plot" ? t("Plot", "剧情") : t("Visual+Plot", "画面+剧情")}
                   </span>
                 ) : null}
                 {current.score != null ? (
@@ -134,6 +135,22 @@ export default function ArcIndicator({
           <CaretRight size={14} weight="bold" />
         </button>
       </div>
+      {(current.plotExcerpt || current.subtitleExcerpt) ? (
+        <div
+          style={{
+            marginTop: 6,
+            maxWidth: 460,
+            fontSize: 12,
+            color: "rgba(247, 247, 247, 0.72)",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            textAlign: "center",
+          }}
+        >
+          {current.plotExcerpt || current.subtitleExcerpt}
+        </div>
+      ) : null}
     </div>
   );
 }

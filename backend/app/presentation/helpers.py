@@ -123,6 +123,15 @@ def apply_asset_patch(container: Container, asset_id: str, payload: dict[str, An
     if "attributes" in payload and payload["attributes"] is not None:
         if isinstance(payload["attributes"], dict):
             updates["attributes"] = payload["attributes"] or None
+    if "rating" in payload and payload["rating"] is not None:
+        val_r = int(payload["rating"])
+        if not (0 <= val_r <= 5):
+            raise AppError("invalid", "rating 须在 0–5 之间。")
+        updates["rating"] = val_r
+    if "stack_id" in payload:
+        updates["stack_id"] = str(payload["stack_id"]).strip() or None if payload["stack_id"] is not None else None
+    if "stack_primary" in payload and payload["stack_primary"] is not None:
+        updates["stack_primary"] = bool(payload["stack_primary"])
     updated = metadata.update_asset(asset_id, **updates) if updates else asset
     tags_svc = container.tags
     if "tags" in payload and payload["tags"] is not None:

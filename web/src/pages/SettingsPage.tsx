@@ -1,11 +1,12 @@
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
-  CaretDown,
   CheckCircle,
   Clock,
   CloudArrowUp,
   Copy,
+  FolderOpen,
   Key,
   Lock,
   MagnifyingGlass,
@@ -18,10 +19,14 @@ import { api } from "../api";
 import { useAuth } from "../AuthContext";
 import { useI18n } from "../i18n";
 import ConnectDrive, { probeLabel } from "../components/ConnectDrive";
+import { ArchiveHealthSummaryPanel, WatchedFoldersPanel } from "../components/LibraryPanels";
 import PluginCenterPanel from "../components/PluginCenterPanel";
-import { Banner, Empty, PageHead, Pill } from "../components/ui";
+import { Banner, Empty, PageHead, Pill, Segmented } from "../components/ui";
 import { EASE, softSpring } from "../motion";
 import type { AppSettings, FaceSettings, SampleSettings, Source, SystemStatus } from "../types";
+
+type SettingsTab = "general" | "watch" | "plugins" | "storage" | "security" | "maintenance";
+const SETTINGS_TABS: SettingsTab[] = ["general", "watch", "plugins", "storage", "security", "maintenance"];
 
 const emptyFace: FaceSettings = {
   enabled: false,
@@ -140,6 +145,15 @@ function Panel({
 export default function SettingsPage() {
   const { lang, t } = useI18n();
   const { auth, refresh: refreshAuth, rememberToken, logout } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get("tab") as SettingsTab | null;
+  const activeTab: SettingsTab = rawTab && SETTINGS_TABS.includes(rawTab) ? rawTab : "general";
+  const setActiveTab = (tab: SettingsTab) => {
+    const next = new URLSearchParams(searchParams);
+    if (tab === "general") next.delete("tab");
+    else next.set("tab", tab);
+    setSearchParams(next, { replace: true });
+  };
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [draft, setDraft] = useState<SampleSettings | null>(null);
@@ -147,7 +161,6 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [authUser, setAuthUser] = useState("");
   const [authPass, setAuthPass] = useState("");
@@ -171,7 +184,7 @@ export default function SettingsPage() {
       setApiTokens(tokens.items);
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Failed to load settings", "设置读不出来"));
+      setError(err instanceof Error ? err.message : t("Failed to load settings", "加载设置失败"));
     }
   }
 
@@ -193,7 +206,7 @@ export default function SettingsPage() {
       });
       setSettings(next);
       setDraft(next.sample);
-      setNotice(t("Sampling settings saved. Already processed videos are not re-sampled automatically.", "视频取样已保存。已经抽完的片子不会自动重抽。"));
+      setNotice(t("Sampling settings saved. Already processed videos are not re-sampled automatically.", "视频分析设置已保存。已处理过的视频不会自动重新分析。"));
     } catch (err) {
       setError(err instanceof Error ? err.message : t("Save failed", "保存失败"));
     } finally {
@@ -268,9 +281,9 @@ export default function SettingsPage() {
   const cards = status
     ? (
         [
-          [t("Local SQLite", "本机数据库"), status.sqlite],
-          [t("FFmpeg Sampler", "抽帧工具"), status.ffmpeg ?? settings?.ffmpeg],
-          [t("Preview Store", "预览存放"), status.file_store ?? settings?.file_store],
+          [t("Local SQLite", "本地数据库"), status.sqlite],
+          [t("FFmpeg Sampler", "视频抽帧"), status.ffmpeg ?? settings?.ffmpeg],
+          [t("Preview Store", "缩略图存储"), status.file_store ?? settings?.file_store],
           [t("Object Storage", "存储后端"), status.minio_s3],
           [t("Vector DB", "向量库"), status.milvus],
           [t("Vision Model", "多模态模型"), status.embedding_model],
@@ -294,13 +307,30 @@ export default function SettingsPage() {
       <PageHead
         eyebrow="SETTINGS"
         title={t("Settings", "设置")}
-        desc={t("Only everyday presets are shown here. Fine-grained thresholds, upload limits, and component diagnostics are folded under Advanced.", "日常只需点选预设与接入插件；底层数值阈值、组件状态与自定义参数已全部收进下方「高级设置」。")}
+        desc={t("Cleanly grouped into everyday presets, local watched folders, plugins, storage, security, and maintenance.", "常用预设、本地目录监控、插件、网盘、登录与高级体检已分组收纳，按需切换。")}
       />
+
+      <div style={{ marginBottom: 18 }}>
+        <Segmented
+          id="settings-tabs"
+          ariaLabel={t("Settings categories", "设置分类")}
+          value={activeTab}
+          onChange={setActiveTab}
+          options={[
+            { value: "general", label: t("General", "常用") },
+            { value: "watch", label: t("Watched Folders", "本地文件夹同步") },
+            { value: "plugins", label: t("Plugins & Tokens", "插件与密钥") },
+            { value: "storage", label: t("Storage", "网盘存储") },
+            { value: "security", label: t("Security", "安全登录") },
+            { value: "maintenance", label: t("Health & Advanced", "维护与高级") },
+          ]}
+        />
+      </div>
 
       <AnimatePresence>
         {error ? (
           <motion.div key="error" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <Banner kind="danger" title={t("Action failed", "没做成")}>{error}</Banner>
+            <Banner kind="danger" title={t("Action failed", "操作失败")}>{error}</Banner>
           </motion.div>
         ) : null}
         {notice ? (
@@ -310,12 +340,22 @@ export default function SettingsPage() {
         ) : null}
       </AnimatePresence>
 
-      <PluginCenterPanel />
+      {activeTab === "plugins" ? <PluginCenterPanel /> : null}
 
-      {draft && settings ? (
+      {activeTab === "watch" ? (
+        <Panel
+          icon={<FolderOpen size={17} />}
+          title={t("Local Watched Folders", "本地文件夹自动同步")}
+          hint={t("Add local folders to auto-sync new, modified, or deleted files with zero-copy playback.", "添加本地目录后自动同步文件增删，支持零拷贝直连播放。")}
+        >
+          <WatchedFoldersPanel />
+        </Panel>
+      ) : null}
+
+      {activeTab === "general" && draft && settings ? (
         <Panel
           icon={<Timer size={17} />}
-          title={t("Video Sampling Density", "视频抽帧密度")}
+          title={t("Video Sampling Density", "视频分析精度")}
           hint={t("Pick a preset for newly imported videos. Existing videos are not re-sampled automatically.", "新导入视频的抽帧密度预设；已经处理完的视频不会自动重抽。")}
           delay={0.04}
         >
@@ -382,10 +422,10 @@ export default function SettingsPage() {
         </Panel>
       ) : null}
 
-      {settings ? (
+      {activeTab === "general" && settings ? (
         <Panel
           icon={<MagnifyingGlass size={17} />}
-          title={t("Search Strictness", "搜索严格度")}
+          title={t("Search Strictness", "默认匹配精度")}
           hint={t("Controls how aggressively low-confidence matches are filtered out during visual semantic search.", "控制画面语义搜索时对低相关结果的过滤强度，无需手动猜小数阈值。")}
           delay={0.07}
         >
@@ -437,6 +477,7 @@ export default function SettingsPage() {
         </Panel>
       ) : null}
 
+      {activeTab === "storage" ? (
       <Panel
         icon={<CloudArrowUp size={17} />}
         title={t("Object Storage & Default Bucket", "网盘与默认存放位置")}
@@ -473,7 +514,7 @@ export default function SettingsPage() {
                   </p>
                 </div>
                 <div className="source-actions">
-                  <button type="button" className="btn" disabled={busy} onClick={() => void api.probeSource(source.id).then(load).catch((err: Error) => setError(err.message))}>{t("Test", "试连接")}</button>
+                  <button type="button" className="btn" disabled={busy} onClick={() => void api.probeSource(source.id).then(load).catch((err: Error) => setError(err.message))}>{t("Test", "测试连接")}</button>
                   {!source.is_platform_storage ? (
                     <button type="button" className="btn ghost" disabled={busy} onClick={() => void api.updateSource(source.id, { is_platform_storage: true }).then(() => load())}>{t("Set Default", "设为默认存放")}</button>
                   ) : null}
@@ -498,7 +539,9 @@ export default function SettingsPage() {
           </div>
         ) : null}
       </Panel>
+      ) : null}
 
+      {activeTab === "security" ? (
       <Panel
         icon={<Lock size={17} />}
         title={t("Authentication (Optional)", "登录（可选）")}
@@ -555,11 +598,13 @@ export default function SettingsPage() {
           </div>
         )}
       </Panel>
+      ) : null}
 
+      {activeTab === "plugins" ? (
       <Panel
         icon={<Key size={17} />}
         title={t("Plugin API Tokens", "插件 API Token")}
-        hint={t("For external plugins and automation. Full token is shown once upon creation; use as Bearer token for /api/v1.", "给外挂用。完整 Token 只在生成时显示一次，之后只留前缀。插件用 Bearer 调 /api/v1。")}
+        hint={t("For external plugins and automation. Full token is shown once upon creation; use as Bearer token for /api/v1.", "用于外部插件与脚本接入。完整 Token 仅在生成时显示一次，请妥善保存。")}
         delay={0.2}
       >
         {freshToken ? (
@@ -591,7 +636,7 @@ export default function SettingsPage() {
                   className="btn danger ghost"
                   disabled={busy}
                   onClick={() => {
-                    if (!window.confirm(t("Revoking immediately invalidates this token for all plugins.", "作废后插件立刻不能再用这把钥匙。"))) return;
+                    if (!window.confirm(t("Revoking immediately invalidates this token for all plugins.", "作废后对应插件将立即失效。"))) return;
                     void api.revokeApiToken(item.id).then(() => load());
                   }}
                 >
@@ -634,8 +679,9 @@ export default function SettingsPage() {
           </div>
         </div>
       </Panel>
+      ) : null}
 
-      {settings ? (
+      {activeTab === "general" && settings ? (
         <Panel
           icon={<Users size={17} />}
           title={t("Face Recognition & People Clustering", "人脸识别与人物聚类")}
@@ -767,24 +813,16 @@ export default function SettingsPage() {
         </Panel>
       ) : null}
 
-      <button type="button" className="advanced-toggle" onClick={() => setShowAdvanced((value) => !value)}>
-        <SlidersHorizontal size={16} />
-        <span>{showAdvanced ? t("Hide Advanced Settings", "收起高级设置") : t("Show Advanced: Diagnostics, Custom Sampling & Fine Thresholds", "显示高级设置：组件状态、自定义抽帧与精细阈值")}</span>
-        <motion.span animate={{ rotate: showAdvanced ? 180 : 0 }} transition={softSpring}>
-          <CaretDown size={14} />
-        </motion.span>
-      </button>
+      {activeTab === "maintenance" ? (
+          <div className="advanced" style={{ display: "grid", gap: 18 }}>
+            <Panel
+              icon={<SlidersHorizontal size={17} />}
+              title={t("Archive Health & Backup", "数据维护与备份")}
+              hint={t("Check missing covers, untagged items, failed jobs, and export a full metadata snapshot.", "检查缺失封面、未打标签、失败任务并导出元数据备份。")}
+            >
+              <ArchiveHealthSummaryPanel />
+            </Panel>
 
-      <AnimatePresence initial={false}>
-        {showAdvanced ? (
-          <motion.div
-            key="advanced"
-            className="advanced"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.42, ease: EASE }}
-          >
             <div className="status-grid">
               {cards.map(([name, item], index) => (
                 <motion.article
@@ -958,7 +996,7 @@ export default function SettingsPage() {
               <div className="panel flat">
                 <h3 className="panel-flat-title">
                   <Timer size={15} weight="duotone" aria-hidden="true" />
-                  <span>{t("Source Refresh", "来源定时巡检")}</span>
+                  <span>{t("Source Refresh", "网盘定时同步")}</span>
                 </h3>
                 <label className="check-row" style={{ marginBottom: 12 }}>
                   <input
@@ -973,16 +1011,15 @@ export default function SettingsPage() {
                 </div>
               </div>
             ) : null}
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+          </div>
+      ) : null}
 
       <AnimatePresence>
         {connectOpen ? (
           <ConnectDrive
             key="connect"
             onClose={() => setConnectOpen(false)}
-            onSaved={() => { void load(); setNotice(t("Saved. Click Test to verify connection.", "已保存。请点「试连接」。")); }}
+            onSaved={() => { void load(); setNotice(t("Saved. Click Test to verify connection.", "已保存。请点击「测试连接」。")); }}
           />
         ) : null}
       </AnimatePresence>

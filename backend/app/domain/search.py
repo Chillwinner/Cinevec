@@ -114,3 +114,4 @@ class AssetResult:
     plot_excerpt: str | None = None
     plot_score: float | None = None
     visual_score: float | None = None
+    match_reason: str | None = None

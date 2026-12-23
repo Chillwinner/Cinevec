@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
@@ -7,6 +8,28 @@ from typing import Any, Literal
 SourceRole = Literal["input", "storage", "both"]
 JobStatus = Literal["waiting", "running", "paused", "blocked", "completed", "failed"]
 AssetKind = Literal["image", "video", "subtitle", "other"]
+
+_CODE_TOKEN_RE = re.compile(r"[A-Za-z]{2,10}[-_ ]?\d{2,6}")
+
+
+def normalize_code(text: str | None) -> str | None:
+    if not text:
+        return None
+    m = _CODE_TOKEN_RE.search(str(text))
+    if not m:
+        return None
+    return re.sub(r"[-_ ]+", "", m.group(0)).upper()
+
+
+def compute_aspect_bucket(width: int | None, height: int | None) -> str | None:
+    if not width or not height or width <= 0 or height <= 0:
+        return None
+    ratio = width / float(height)
+    if ratio > 1.15:
+        return "landscape"
+    if ratio < 1.0 / 1.15:
+        return "portrait"
+    return "square"
 
 
 @dataclass
@@ -64,6 +87,15 @@ class Asset:
     last_viewed_at: str | None = None
     series: str | None = None
     attributes: dict[str, Any] | None = None
+    rating: int = 0
+    width: int | None = None
+    height: int | None = None
+    aspect_bucket: str | None = None
+    batch_id: str | None = None
+    norm_code: str | None = None
+    watch_count: int = 0
+    stack_id: str | None = None
+    stack_primary: bool = False
 
 
 def asset_source_url(asset: Any) -> str | None:

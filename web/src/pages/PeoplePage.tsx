@@ -77,8 +77,10 @@ export default function PeoplePage() {
 
   const [detailNameDraft, setDetailNameDraft] = useState("");
   const [screening, setScreening] = useState<ScreeningTarget | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [unnamedOnly, setUnnamedOnly] = useState(false);
 
-  const loadList = useCallback(async () => {
+  const loadList = useCallback(async (nextOffset = 0, append = false) => {
     setLoading(true);
     try {
       const [statusData, peopleData] = await Promise.all([
@@ -86,13 +88,14 @@ export default function PeoplePage() {
         api.people({
           includeHidden,
           q: searchQ.trim() || undefined,
-          limit: 200,
-          offset: 0,
+          limit: 100,
+          offset: nextOffset,
         }),
       ]);
       setFaceStatus(statusData.face_recognition ?? null);
-      setPeople(peopleData.items || []);
+      setPeople((prev) => (append ? [...prev, ...(peopleData.items || [])] : (peopleData.items || [])));
       setTotal(peopleData.total || 0);
+      setOffset(nextOffset);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : t("Failed to load people", "人物相册加载失败"));
@@ -171,7 +174,15 @@ export default function PeoplePage() {
       if (selectedId === person.id) {
         await loadDetail(person.id);
       } else {
-        await loadList();
+        setPeople((prev) => {
+          if (!includeHidden && !person.hidden) {
+            return prev.filter((p) => p.id !== person.id);
+          }
+          return prev.map((p) => (p.id === person.id ? { ...p, hidden: !person.hidden } : p));
+        });
+        if (!includeHidden && !person.hidden) {
+          setTotal((n) => Math.max(0, n - 1));
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t("Update failed", "操作失败"));
@@ -217,7 +228,7 @@ export default function PeoplePage() {
       if (selectedId) await loadDetail(selectedId);
       else await loadList();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Backfill failed", "回填失败"));
+      setError(err instanceof Error ? err.message : t("Backfill failed", "扫描失败"));
     } finally {
       setBusy(false);
     }
@@ -237,7 +248,7 @@ export default function PeoplePage() {
       if (selectedId) await loadDetail(selectedId);
       else await loadList();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Recluster failed", "重聚类失败"));
+      setError(err instanceof Error ? err.message : t("Recluster failed", "重新分组失败"));
     } finally {
       setBusy(false);
     }
@@ -296,7 +307,7 @@ export default function PeoplePage() {
             ) : null}
             <button type="button" className="btn" disabled={busy} onClick={() => void handleRecluster()}>
               <ArrowsClockwise size={14} />
-              {t("Recluster", "重新聚类")}
+              {t("Recluster", "重新识别分组")}
             </button>
             <button
               type="button"
@@ -305,7 +316,7 @@ export default function PeoplePage() {
               onClick={() => void handleBackfill()}
             >
               {busy ? <SpinnerGap size={14} className="spin" /> : <Users size={14} />}
-              {t("Backfill Faces", "扫描已有媒体")}
+              {t("Backfill Faces", "扫描全库人脸")}
             </button>
           </div>
         }
@@ -442,14 +453,33 @@ export default function PeoplePage() {
                         {item.faces.map((face) => (
                           <div className="person-face-item" key={face.id}>
                             <img src={authorizedMediaUrl(face.crop_url)} alt="" />
+                            <button
+                              type="button"
+                              className="btn ghost"
+                              style={{ padding: "2px 6px", fontSize: 11 }}
+                              disabled={busy}
+                              onClick={() => {
+                                setBusy(true);
+                                void api
+                                  .updatePerson(detail.person.id, { cover_face_id: face.id })
+                                  .then(() => {
+                                    setNotice(t("Updated person cover face.", "已设为人物封面。"));
+                                    return loadDetail(detail.person.id);
+                                  })
+                                  .catch((err) => setError(err instanceof Error ? err.message : t("Update failed", "设置失败")))
+                                  .finally(() => setBusy(false));
+                              }}
+                            >
+                              {t("Set Cover", "设为封面")}
+                            </button>
                             <CinemaSelect
                               compact
                               variant="field"
-                              ariaLabel={t("Reassign face", "迁移此人脸")}
+                              ariaLabel={t("Reassign face", "修改人物归属")}
                               value=""
                               disabled={busy}
                               options={[
-                                { value: "", label: t("Move face...", "纠偏迁移...") },
+                                { value: "", label: t("Move face...", "移至其他人物...") },
                                 { value: "__new__", label: t("+ Split into new person", "+ 拆分为新人物") },
                                 ...otherPeople.map((p) => ({ value: p.id, label: p.display_name })),
                               ]}
@@ -497,11 +527,48 @@ export default function PeoplePage() {
               <label className="check-row">
                 <input
                   type="checkbox"
+                  checked={unnamedOnly}
+                  onChange={(e) => setUnnamedOnly(e.target.checked)}
+                />
+                <span>{t("Unnamed (≤1)", "未命名")}</span>
+              </label>
+              <label className="check-row">
+                <input
+                  type="checkbox"
                   checked={includeHidden}
                   onChange={(e) => setIncludeHidden(e.target.checked)}
                 />
                 <span>{t("Show hidden", "显示已隐藏")}</span>
               </label>
+              {people.some((p) => !p.name && !p.hidden && p.face_count <= 1) ? (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={busy}
+                  onClick={() => {
+                    const targets = people.filter((p) => !p.name && !p.hidden && p.face_count <= 1);
+                    if (!targets.length) return;
+                    setBusy(true);
+                    void Promise.all(targets.map((p) => api.updatePerson(p.id, { hidden: true })))
+                      .then(() => {
+                        const hiddenIds = new Set(targets.map((p) => p.id));
+                        setPeople((prev) =>
+                          includeHidden
+                            ? prev.map((p) => (hiddenIds.has(p.id) ? { ...p, hidden: true } : p))
+                            : prev.filter((p) => !hiddenIds.has(p.id)),
+                        );
+                        if (!includeHidden) {
+                          setTotal((n) => Math.max(0, n - targets.length));
+                        }
+                        setNotice(t(`Hid ${targets.length} unnamed passersby.`, `已批量隐藏 ${targets.length} 个未命名路人。`));
+                      })
+                      .catch((err) => setError(err instanceof Error ? err.message : t("Batch hide failed", "批量隐藏失败")))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  {t("Hide Passersby", "隐藏单次人脸")}
+                </button>
+              ) : null}
 
               <button
                 type="button"
@@ -538,7 +605,7 @@ export default function PeoplePage() {
             </Banner>
           ) : null}
 
-          {loading ? (
+          {loading && people.length === 0 ? (
             <div className="stage-center-state" style={{ minHeight: 220 }}>
               <SpinnerGap size={26} className="spin" />
             </div>
@@ -552,7 +619,7 @@ export default function PeoplePage() {
                   disabled={busy || !faceStatus?.enabled}
                   onClick={() => void handleBackfill()}
                 >
-                  {t("Scan Existing Media", "扫描已有媒体人脸")}
+                  {t("Scan Existing Media", "扫描全库人脸")}
                 </button>
               }
             >
@@ -563,7 +630,7 @@ export default function PeoplePage() {
             </Empty>
           ) : (
             <div className="people-grid">
-              {people.map((person, index) => {
+              {(unnamedOnly ? people.filter((p) => !p.name && p.face_count <= 1) : people).map((person, index) => {
                 const mergePos = mergeIds.indexOf(person.id);
                 const selectedForMerge = mergePos !== -1;
                 const isEditing = editingId === person.id;
@@ -640,8 +707,8 @@ export default function PeoplePage() {
                         <button
                           type="button"
                           className="dock-icon-btn"
-                          title={t("Rename person", "起名 / 重命名")}
-                          aria-label={t("Rename person", "起名 / 重命名")}
+                          title={t("Rename person", "重命名")}
+                          aria-label={t("Rename person", "重命名")}
                           onClick={() => {
                             setEditingId(person.id);
                             setNameDraft(person.name || "");
@@ -667,9 +734,16 @@ export default function PeoplePage() {
           )}
 
           {total > people.length ? (
-            <p className="hint" style={{ marginTop: 14 }}>
-              {t(`Showing ${people.length} of ${total} people.`, `当前展示 ${people.length} / ${total} 个人物。`)}
-            </p>
+            <div style={{ display: "flex", justifyContent: "center", marginTop: 22 }}>
+              <button
+                type="button"
+                className="btn"
+                disabled={loading}
+                onClick={() => void loadList(offset + 100, true)}
+              >
+                {loading ? t("Loading...", "加载中...") : t(`Load more (${people.length}/${total})`, `加载更多 (${people.length}/${total})`)}
+              </button>
+            </div>
           ) : null}
         </section>
       )}

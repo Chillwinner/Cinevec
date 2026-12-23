@@ -273,7 +273,7 @@ function Gauge({
         </div>
       </div>
 
-      <p className="gauge-sub">{known ? sub : sub || t("No telemetry available on this host", "这台机器暂时没有这项数据")}</p>
+      <p className="gauge-sub">{known ? sub : sub || t("No telemetry available on this host", "暂无监控数据")}</p>
     </motion.div>
   );
 }
@@ -335,7 +335,7 @@ export default function ActivityPage() {
       setDash(await api.dashboard());
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Failed to load dashboard", "进度读不出来"));
+      setError(err instanceof Error ? err.message : t("Failed to load dashboard", "加载失败"));
     }
   }
 
@@ -436,7 +436,7 @@ export default function ActivityPage() {
     <div>
       <PageHead
         eyebrow="ACTIVITY"
-        title={t("Activity", "仪表盘")}
+        title={t("Activity", "任务中心")}
         desc={t(
           "Live host telemetry above; click any pipeline stage or line below to inspect queued and completed jobs.",
           "上面看这台机器忙不忙，下面节点与连线展示各阶段实时负载，点击任意阶段查看完整任务明细。",
@@ -450,7 +450,7 @@ export default function ActivityPage() {
               onClick={() => void toggleLowPower()}
               title={t("Throttle background workers and yield during video playback", "限制后台并发并在播放视频时自动让路")}
             >
-              {lowPower ? t("Low-Power ON", "低功耗节流：开") : t("Low-Power OFF", "低功耗节流：关")}
+              {lowPower ? t("Low-Power ON", "省电模式：开") : t("Low-Power OFF", "省电模式：关")}
             </button>
             <span className="live-chip">
               <span className="live-dot" />
@@ -466,7 +466,7 @@ export default function ActivityPage() {
       <AnimatePresence>
         {error ? (
           <motion.div key="error" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <Banner kind="danger" title={t("Error", "没做成")}>{error}</Banner>
+            <Banner kind="danger" title={t("Error", "操作失败")}>{error}</Banner>
           </motion.div>
         ) : null}
       </AnimatePresence>
@@ -508,9 +508,9 @@ export default function ActivityPage() {
             <div className="topology-head">
               <div className="topology-head-left">
                 <span className="topology-head-hint">
-                  {t("Pipeline · Click any stage icon or line for details", "处理流水线 · 点击阶段图标或连线查看详情")}
+                  {t("Pipeline · Click any stage icon or line for details", "处理进度 · 点击阶段图标或连线查看详情")}
                 </span>
-                <span className="traffic-legend" aria-label={t("Traffic legend", "路线拥堵图例")}>
+                <span className="traffic-legend" aria-label={t("Traffic legend", "状态说明")}>
                   <span className="traffic-legend-item"><i className="traffic-dot clear" />{t("Clear", "畅通")}</span>
                   <span className="traffic-legend-item"><i className="traffic-dot busy" />{t("Active (1–4)", "进行中 (1–4)")}</span>
                   <span className="traffic-legend-item"><i className="traffic-dot congested" />{t("Congested (≥5)", "拥堵 (≥5)")}</span>
@@ -547,7 +547,7 @@ export default function ActivityPage() {
               </div>
             </div>
 
-            <div className="topology-track" role="region" aria-label={t("Four-stage pipeline topology", "四阶段处理流水线拓扑图")}>
+            <div className="topology-track" role="region" aria-label={t("Four-stage pipeline topology", "处理流程总览")}>
               {COLUMNS.map((col, idx) => {
                 const label = colLabel(col);
                 const counts = stageCounts(stageById[col.id]);

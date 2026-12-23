@@ -282,8 +282,17 @@ class LifecycleService:
                 refs=[loc.key() for loc in locators],
             )
         if not locators:
-            return VectorDeleteResult(True, True, False, "没有需要删除的向量引用。", [])
-        return self._index.delete_vectors(locators)
+            res = VectorDeleteResult(True, True, False, "没有需要删除的向量引用。", [])
+        else:
+            res = self._index.delete_vectors(locators)
+        if res.succeeded:
+            del_by_asset = getattr(self._index, "delete_by_asset", None)
+            if callable(del_by_asset):
+                try:
+                    del_by_asset(asset.id)
+                except Exception:
+                    pass
+        return res
 
     def _artifact_keys(self, asset) -> list[str]:
         keys: list[str] = []

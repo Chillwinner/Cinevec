@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation, useOutlet } from "react-router-dom";
 import { motion } from "motion/react";
-import { Eye, EyeSlash, Lock, LockOpen, ShieldCheck, SignOut } from "@phosphor-icons/react";
+import { Detective, Eye, EyeSlash, Lock, LockOpen, ShieldCheck, SignOut } from "@phosphor-icons/react";
 import { useAuth } from "../AuthContext";
 import { usePrivacy } from "../PrivacyContext";
 import { api } from "../api";
@@ -10,6 +10,7 @@ import { EASE } from "../motion";
 import AboutSystemDrawer from "../cinema/AboutSystemDrawer";
 import Preloader from "../cinema/Preloader";
 import CinemaSelect from "./CinemaSelect";
+import CommandPalette from "./CommandPalette";
 import OnboardingTour, { ONBOARDING_STORAGE_KEY } from "./OnboardingTour";
 import RebuildFab from "./RebuildFab";
 import { Portal } from "./ui";
@@ -19,14 +20,14 @@ export default function Layout() {
   const outlet = useOutlet();
   const location = useLocation();
   const { auth, username, ready: authReady, logout } = useAuth();
-  const { blurEnabled, toggleBlur, enterBossMode, pinConfigured, vaultUnlocked, unlockVault, setVaultPin, lockVault } = usePrivacy();
+  const { blurEnabled, toggleBlur, incognito, toggleIncognito, enterBossMode, pinConfigured, vaultUnlocked, unlockVault, setVaultPin, lockVault } = usePrivacy();
   const { lang, setLang, t } = useI18n();
 
   const links = [
-    { to: "/", label: t("Explore", "探索"), end: true, tour: "nav-explore" },
+    { to: "/", label: t("Explore", "首页"), end: true, tour: "nav-explore" },
     { to: "/library", label: t("Library", "资料库"), end: false, tour: "nav-library" },
     { to: "/people", label: t("People", "人物"), end: false, tour: "nav-people" },
-    { to: "/activity", label: t("Activity", "仪表盘"), end: false, tour: "nav-activity" },
+    { to: "/activity", label: t("Activity", "任务"), end: false, tour: "nav-activity" },
     { to: "/settings", label: t("Settings", "设置"), end: false, tour: "nav-settings" },
   ];
 
@@ -193,19 +194,30 @@ export default function Layout() {
             type="button"
             className={`cinema-about-btn${blurEnabled ? " active" : ""}`}
             onClick={toggleBlur}
-            title={t("Privacy Safe Blur (Alt+B · Hover card to peek)", "隐私安全模糊 (Alt+B · 悬停单卡临时清晰)")}
-            aria-label={t("Privacy Safe Blur", "隐私安全模糊")}
+            title={t("Privacy Safe Blur (Alt+B · Hover card to peek)", "防窥模糊 (Alt+B · 悬停单卡临时清晰)")}
+            aria-label={t("Privacy Safe Blur", "防窥模糊")}
             style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
           >
             {blurEnabled ? <EyeSlash size={13} /> : <Eye size={13} />}
-            <span>{blurEnabled ? t("BLUR", "已模糊") : t("SAFE", "隐私")}</span>
+            <span>{blurEnabled ? t("BLUR", "防窥开") : t("SAFE", "防窥")}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`cinema-about-btn${incognito ? " active" : ""}`}
+            onClick={toggleIncognito}
+            title={t("Incognito mode (don't save search history)", "无痕模式（不记录搜索历史）")}
+            aria-label={t("Incognito mode", "无痕模式")}
+            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+          >
+            <Detective size={13} />
           </button>
 
           <button
             type="button"
             className="cinema-about-btn"
             onClick={enterBossMode}
-            title={t("Boss Key / Instant Decoy Screen (Alt+P)", "老板键 / 一键伪装屏 (Alt+P)")}
+            title={t("Boss Key / Instant Decoy Screen (Alt+P)", "老板键（一键伪装）(Alt+P)")}
             aria-label={t("Boss Key", "老板键")}
             style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
           >
@@ -226,10 +238,10 @@ export default function Layout() {
             }}
             title={
               vaultUnlocked
-                ? t("Protected Space Unlocked (click to lock)", "受保护空间已解锁（点击立即上锁）")
-                : t("Protected Space PIN", "受保护空间 PIN 锁")
+                ? t("Protected Space Unlocked (click to lock)", "私密空间已解锁（点击立即上锁）")
+                : t("Protected Space PIN", "私密空间 PIN 锁")
             }
-            aria-label={t("Protected Space", "受保护空间")}
+            aria-label={t("Protected Space", "私密空间")}
             style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
           >
             {vaultUnlocked ? <LockOpen size={13} /> : <Lock size={13} />}
@@ -276,6 +288,8 @@ export default function Layout() {
         <RebuildFab />
       </main>
 
+      <CommandPalette />
+
       <AboutSystemDrawer
         open={aboutOpen}
         onClose={() => setAboutOpen(false)}
@@ -296,18 +310,18 @@ export default function Layout() {
                 </button>
               </div>
               <div className="shortcuts-grid">
-                <div className="shortcut-row"><span>{t("Privacy Safe Blur", "隐私安全模糊")}</span><kbd>Alt + B</kbd></div>
-                <div className="shortcut-row"><span>{t("Boss Key Decoy", "老板键伪装屏")}</span><kbd>Alt + P</kbd></div>
-                <div className="shortcut-row"><span>{t("Paste Image Search", "剪贴板粘图搜")}</span><kbd>Ctrl + V</kbd></div>
-                <div className="shortcut-row"><span>{t("Shortcuts Help", "打开快捷键速查")}</span><kbd>?</kbd></div>
-                <div className="shortcut-row"><span>{t("Toggle Details Panel", "展开 / 收起详情栏")}</span><kbd>D / \</kbd></div>
-                <div className="shortcut-row"><span>{t("Theater / Fullscreen", "剧场模式 / 真全屏")}</span><kbd>T / F</kbd></div>
+                <div className="shortcut-row"><span>{t("Privacy Safe Blur", "防窥模糊")}</span><kbd>Alt + B</kbd></div>
+                <div className="shortcut-row"><span>{t("Boss Key Decoy", "老板键伪装")}</span><kbd>Alt + P</kbd></div>
+                <div className="shortcut-row"><span>{t("Paste Image Search", "粘贴图片搜索")}</span><kbd>Ctrl + V</kbd></div>
+                <div className="shortcut-row"><span>{t("Shortcuts Help", "快捷键说明")}</span><kbd>?</kbd></div>
+                <div className="shortcut-row"><span>{t("Toggle Details Panel", "展开 / 收起详情")}</span><kbd>D / \</kbd></div>
+                <div className="shortcut-row"><span>{t("Theater / Fullscreen", "影院模式 / 全屏")}</span><kbd>T / F</kbd></div>
                 <div className="shortcut-row"><span>{t("Prev / Next Item", "上一条 / 下一条")}</span><kbd>[ / ]</kbd></div>
-                <div className="shortcut-row"><span>{t("Star / Favorite", "快速收藏")}</span><kbd>S</kbd></div>
-                <div className="shortcut-row"><span>{t("Video Seek / Play", "视频快退 / 播放 / 快进")}</span><kbd>J / K / L</kbd></div>
-                <div className="shortcut-row"><span>{t("A-B Loop / Mark Clip", "A-B 循环 / 存片段")}</span><kbd>I / O / M</kbd></div>
-                <div className="shortcut-row"><span>{t("Speed / Frame Step", "倍速 / 暂停逐帧")}</span><kbd>&lt; &gt; / , .</kbd></div>
-                <div className="shortcut-row"><span>{t("Image Rotate / Reset", "图片旋转 90° / 复位")}</span><kbd>R / 0</kbd></div>
+                <div className="shortcut-row"><span>{t("Star / Favorite", "收藏")}</span><kbd>S</kbd></div>
+                <div className="shortcut-row"><span>{t("Video Seek / Play", "快退 / 播放 / 快进")}</span><kbd>J / K / L</kbd></div>
+                <div className="shortcut-row"><span>{t("A-B Loop / Mark Clip", "AB 循环 / 标记片段")}</span><kbd>I / O / M</kbd></div>
+                <div className="shortcut-row"><span>{t("Speed / Frame Step", "倍速 / 逐帧步进")}</span><kbd>&lt; &gt; / , .</kbd></div>
+                <div className="shortcut-row"><span>{t("Image Rotate / Reset", "旋转 90° / 还原")}</span><kbd>R / 0</kbd></div>
               </div>
             </div>
           </div>
@@ -320,21 +334,21 @@ export default function Layout() {
             <form
               role="dialog"
               aria-modal="true"
-              aria-label={pinConfigured ? t("Unlock Protected Space", "解锁受保护空间") : t("Set Protected Space PIN", "设置受保护空间 PIN 码")}
+              aria-label={pinConfigured ? t("Unlock Protected Space", "解锁私密空间") : t("Set Protected Space PIN", "设置私密空间密码")}
               className="modal-card pin-modal"
               onClick={(e) => e.stopPropagation()}
               onSubmit={(e) => void submitPin(e)}
             >
               <header className="modal-head">
-                <strong>{pinConfigured ? t("Unlock Protected Space", "解锁受保护空间") : t("Set Protected Space PIN", "设置受保护空间 PIN 码")}</strong>
+                <strong>{pinConfigured ? t("Unlock Protected Space", "解锁私密空间") : t("Set Protected Space PIN", "设置私密空间密码")}</strong>
                 <button type="button" className="dock-icon-btn" onClick={() => setPinOpen(false)} aria-label="Close">
                   ×
                 </button>
               </header>
               <p className="hint" style={{ marginBottom: 12 }}>
                 {pinConfigured
-                  ? t("Unlock state stays in memory only and auto-locks on Boss Key or tab switch.", "解锁状态仅存于内存，触发老板键或切换标签页立即重新上锁。")
-                  : t("Create a 4–12 digit PIN. Protected items stay hidden until unlocked.", "设置 4～12 位 PIN 码。受保护资产在未解锁时不会出现在搜索与资料库中。")}
+                  ? t("Unlock state stays in memory only and auto-locks on Boss Key or tab switch.", "解锁状态仅保存在内存中，触发老板键或切换页面将自动上锁。")
+                  : t("Create a 4–12 digit PIN. Protected items stay hidden until unlocked.", "设置 4～12 位数字密码。私密文件在解锁前不会出现在搜索和资料库中。")}
               </p>
               <input
                 type="password"

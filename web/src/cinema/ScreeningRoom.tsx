@@ -10,6 +10,7 @@ import {
   CaretLeft,
   CaretRight,
   CornersOut,
+  DotsThree,
   FilmStrip,
   FolderSimplePlus,
   ImageSquare,
@@ -18,6 +19,7 @@ import {
   MagnifyingGlass,
   MagnifyingGlassMinus,
   MagnifyingGlassPlus,
+  Pause,
   PencilSimple,
   PictureInPicture,
   Play,
@@ -25,6 +27,8 @@ import {
   Repeat,
   SidebarSimple,
   Sparkle,
+  SpeakerHigh,
+  SpeakerSlash,
   Star,
   Subtitles,
   Tag,
@@ -59,6 +63,7 @@ export type ScreeningTarget = {
   visualScore?: number | null;
   series?: string | null;
   attributes?: Record<string, unknown> | null;
+  rating?: number;
   objectKey?: string | null;
   collection?: string | null;
   dim?: number | null;
@@ -96,6 +101,7 @@ const VOL_STORAGE_KEY = "cinevec_video_volume";
 const MUTED_STORAGE_KEY = "cinevec_video_muted";
 const RATE_STORAGE_KEY = "cinevec_video_rate";
 const RATES = [0.75, 1, 1.25, 1.5, 2];
+let lastCopiedMeta: { series?: string | null; tags?: string[] } | null = null;
 
 function fmtTime(sec: number | null | undefined) {
   if (sec == null || Number.isNaN(sec)) return null;
@@ -126,6 +132,7 @@ function assetToQuickTarget(a: Asset): ScreeningTarget {
     lastPositionSeconds: a.last_position_seconds ?? null,
     series: a.series ?? null,
     attributes: a.attributes ?? null,
+    rating: a.rating ?? 0,
   };
 }
 
@@ -149,11 +156,28 @@ export default function ScreeningRoom({
   const { t } = useI18n();
   const { vaultUnlocked, incognito } = usePrivacy();
   const [overrideTarget, setOverrideTarget] = useState<ScreeningTarget | null>(null);
+  const [historyStack, setHistoryStack] = useState<ScreeningTarget[]>([]);
+  const [autoNext, setAutoNext] = useState(false);
+  const [contactSheetOpen, setContactSheetOpen] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [inspectorTab, setInspectorTab] = useState<"basic" | "more">("basic");
+  const [bmDrawerOpen, setBmDrawerOpen] = useState(false);
+  const [showPopularTags, setShowPopularTags] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const scrubberRef = useRef<HTMLDivElement | null>(null);
   const target = overrideTarget ?? initialTarget;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const lastProgressSentRef = useRef<number>(0);
+
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState<number>(target.startSeconds ?? 0);
+  const [bufferedPct, setBufferedPct] = useState(0);
+  const [volume, setVolume] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [scrubberDragging, setScrubberDragging] = useState(false);
+  const [storyboardOk, setStoryboardOk] = useState<boolean | null>(null);
 
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(() => {
     try {
@@ -169,9 +193,16 @@ export default function ScreeningRoom({
   const [hdReady, setHdReady] = useState(false);
   const [activeCover, setActiveCover] = useState<string | null>(target.coverLocator ?? null);
   const [videoCover, setVideoCover] = useState<string | null>(target.videoCoverLocator ?? target.coverLocator ?? null);
+  const [titleDraft, setTitleDraft] = useState(target.title);
+  const [titleEditing, setTitleEditing] = useState(false);
+  const [sourceUrlDraft, setSourceUrlDraft] = useState(target.sourceUrl ?? "");
+  const [rating, setRating] = useState<number>(Number(target.rating ?? 0));
   const [description, setDescription] = useState<string>(target.description ?? "");
+  const [descDirty, setDescDirty] = useState(false);
   const [descBusy, setDescBusy] = useState(false);
   const [descNotice, setDescNotice] = useState<string | null>(null);
+  const [tlHover, setTlHover] = useState<{ pct: number; sec: number; tileIdx: number } | null>(null);
+  const [videoDur, setVideoDur] = useState<number>(Number(target.durationSeconds ?? 0));
   const [seriesDraft, setSeriesDraft] = useState<string>(target.series ?? "");
   const [seriesEditing, setSeriesEditing] = useState(false);
   const [seriesBusy, setSeriesBusy] = useState(false);
@@ -263,6 +294,7 @@ export default function ScreeningRoom({
   // Sync overrideTarget when parent switches initialTarget
   useEffect(() => {
     setOverrideTarget(null);
+    setHistoryStack([]);
   }, [initialTarget.assetId]);
 
   // Preload adjacent 1 cover image for instant Prev/Next
@@ -283,8 +315,21 @@ export default function ScreeningRoom({
     setHdReady(false);
     setActiveCover(target.coverLocator ?? null);
     setVideoCover(target.videoCoverLocator ?? target.coverLocator ?? null);
+    setTitleDraft(target.title);
+    setTitleEditing(false);
+    setSourceUrlDraft(target.sourceUrl ?? "");
+    setRating(Number(target.rating ?? 0));
     setDescription(target.description ?? "");
+    setDescDirty(false);
     setDescNotice(null);
+    setVideoDur(Number(target.durationSeconds ?? 0));
+    setCurrentTime(Number(target.startSeconds ?? 0));
+    setBufferedPct(0);
+    setIsPlaying(false);
+    setTlHover(null);
+    setStoryboardOk(null);
+    setMoreMenuOpen(false);
+    setBmDrawerOpen(false);
     setSeriesDraft(target.series ?? "");
     setSeriesEditing(false);
     const normalizedAttrs: Record<string, string> = {};
@@ -370,6 +415,33 @@ export default function ScreeningRoom({
       cancelled = true;
     };
   }, [target.assetId, target.kind]);
+
+  useEffect(() => {
+    if (target.kind !== "video") return;
+    let active = true;
+    const img = new Image();
+    img.onload = () => {
+      if (active) setStoryboardOk(img.naturalWidth > 0 && img.naturalHeight > 0);
+    };
+    img.onerror = () => {
+      if (active) setStoryboardOk(false);
+    };
+    img.src = authorizedMediaUrl(`/api/assets/${target.assetId}/storyboard`);
+    return () => {
+      active = false;
+    };
+  }, [target.assetId, target.kind]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocDown);
+    return () => document.removeEventListener("mousedown", onDocDown);
+  }, [moreMenuOpen]);
 
   // Lazy load popular tags, collections & related assets ONLY when inspector is open
   useEffect(() => {
@@ -461,24 +533,105 @@ export default function ScreeningRoom({
     }
   }
 
+  function pushHistoryAndOpen(nextTarget: ScreeningTarget) {
+    if (descDirty) void handleSaveDescription();
+    lastCopiedMeta = { series: seriesDraft || null, tags: [...tags] };
+    const curPos = videoRef.current && videoRef.current.currentTime > 0 ? videoRef.current.currentTime : null;
+    const snapshot: ScreeningTarget = {
+      ...target,
+      startSeconds: curPos ?? activeTime ?? target.startSeconds ?? null,
+    };
+    setHistoryStack((prev) => [...prev, snapshot]);
+    setOverrideTarget(nextTarget);
+  }
+
+  function popHistory() {
+    if (!historyStack.length) return;
+    if (descDirty) void handleSaveDescription();
+    const prev = historyStack[historyStack.length - 1];
+    setHistoryStack((s) => s.slice(0, -1));
+    setOverrideTarget(prev);
+  }
+
+  function navigateQueue(nextIdx: number) {
+    if (!onSelectIndex) return;
+    if (descDirty) void handleSaveDescription();
+    lastCopiedMeta = { series: seriesDraft || null, tags: [...tags] };
+    onSelectIndex(nextIdx);
+  }
+
+  const keyStateRef = useRef({
+    historyLen: 0,
+    descDirty: false,
+    theaterMode: false,
+    canPrev: false,
+    canNext: false,
+    activeIndex: undefined as number | undefined,
+    activeTime: null as number | null,
+    kind: target.kind,
+    previews: target.previews,
+    popHistory,
+    navigateQueue,
+    handleSaveDescription: () => void handleSaveDescription(),
+    handleToggleFavorite: () => void handleToggleFavorite(),
+    handleQuickBookmark: (sec?: number) => void handleQuickBookmark(sec),
+    jumpToTime,
+    showToast,
+    onClose,
+    toggleInspector,
+    toggleFullscreen,
+    stepRate,
+  });
+  keyStateRef.current = {
+    historyLen: historyStack.length,
+    descDirty,
+    theaterMode,
+    canPrev,
+    canNext,
+    activeIndex,
+    activeTime,
+    kind: target.kind,
+    previews: target.previews,
+    popHistory,
+    navigateQueue,
+    handleSaveDescription: () => void handleSaveDescription(),
+    handleToggleFavorite: () => void handleToggleFavorite(),
+    handleQuickBookmark: (sec?: number) => void handleQuickBookmark(sec),
+    jumpToTime,
+    showToast,
+    onClose,
+    toggleInspector,
+    toggleFullscreen,
+    stepRate,
+  };
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      const ks = keyStateRef.current;
+      if (event.altKey && event.key === "ArrowLeft" && ks.historyLen > 0) {
+        event.preventDefault();
+        ks.popHistory();
+        return;
+      }
       const tagName = (event.target as HTMLElement | null)?.tagName;
       if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT") {
-        if (event.key === "Escape") onClose();
+        if (event.key === "Escape") {
+          if (ks.descDirty) ks.handleSaveDescription();
+          ks.onClose();
+        }
         return;
       }
       if (event.key === "Escape") {
-        if (theaterMode) {
+        if (ks.theaterMode) {
           setTheaterMode(false);
           return;
         }
-        onClose();
+        ks.onClose();
         return;
       }
       if (event.key === "d" || event.key === "D" || event.key === "\\") {
         event.preventDefault();
-        toggleInspector();
+        ks.toggleInspector();
         return;
       }
       if (event.key === "t" || event.key === "T") {
@@ -488,35 +641,49 @@ export default function ScreeningRoom({
       }
       if (event.key === "f" || event.key === "F") {
         event.preventDefault();
-        toggleFullscreen();
+        ks.toggleFullscreen();
         return;
       }
       if (event.key === "s" || event.key === "S") {
         event.preventDefault();
-        void handleToggleFavorite();
+        ks.handleToggleFavorite();
         return;
       }
-      if (event.key === "[" && canPrev && onSelectIndex && activeIndex != null) {
+      if (event.key === "[" && ks.canPrev && ks.activeIndex != null) {
         event.preventDefault();
-        onSelectIndex(activeIndex - 1);
+        ks.navigateQueue(ks.activeIndex - 1);
         return;
       }
-      if (event.key === "]" && canNext && onSelectIndex && activeIndex != null) {
+      if (event.key === "]" && ks.canNext && ks.activeIndex != null) {
         event.preventDefault();
-        onSelectIndex(activeIndex + 1);
+        ks.navigateQueue(ks.activeIndex + 1);
         return;
+      }
+      if ((event.key === "h" || event.key === "H") && ks.kind === "video") {
+        const hitTimes = (ks.previews || [])
+          .map((p) => p.time_seconds)
+          .filter((x): x is number => x != null && Number.isFinite(x))
+          .sort((a, b) => a - b);
+        if (hitTimes.length > 0) {
+          event.preventDefault();
+          const curT = videoRef.current?.currentTime ?? ks.activeTime ?? -1;
+          const nextHit = hitTimes.find((sec) => sec > curT + 0.8) ?? hitTimes[0];
+          ks.jumpToTime(nextHit);
+          ks.showToast(t(`Hit frame @ ${fmtTime(nextHit)}`, `跳至命中帧 @ ${fmtTime(nextHit)}`));
+          return;
+        }
       }
 
       // Image-specific shortcuts
-      if (target.kind === "image") {
-        if (event.key === "ArrowLeft" && canPrev && onSelectIndex && activeIndex != null) {
+      if (ks.kind === "image") {
+        if (event.key === "ArrowLeft" && ks.canPrev && ks.activeIndex != null) {
           event.preventDefault();
-          onSelectIndex(activeIndex - 1);
+          ks.navigateQueue(ks.activeIndex - 1);
           return;
         }
-        if (event.key === "ArrowRight" && canNext && onSelectIndex && activeIndex != null) {
+        if (event.key === "ArrowRight" && ks.canNext && ks.activeIndex != null) {
           event.preventDefault();
-          onSelectIndex(activeIndex + 1);
+          ks.navigateQueue(ks.activeIndex + 1);
           return;
         }
         if (event.key === "r" || event.key === "R") {
@@ -695,10 +862,11 @@ export default function ScreeningRoom({
         start_seconds: tSec,
         end_seconds: loopB != null && loopB > tSec ? loopB : null,
         label: bmLabel.trim() || `Clip @ ${fmtTime(tSec) || "00:00"}`,
+        title: bmLabel.trim() || `Clip @ ${fmtTime(tSec) || "00:00"}`,
       });
       setBookmarks((prev) => [...prev, created].sort((a, b) => a.start_seconds - b.start_seconds));
       setBmLabel("");
-      showToast(t("Clip bookmarked", "已保存片段书签"));
+      showToast(t("Clip bookmarked", "已添加片段标记"));
     } catch {
       // ignore
     }
@@ -757,8 +925,114 @@ export default function ScreeningRoom({
       // ignore
     }
     el.playbackRate = playbackRate;
+    setVolume(el.volume);
+    setMuted(el.muted);
+    setIsPlaying(!el.paused);
+    if (el.duration && Number.isFinite(el.duration)) {
+      setVideoDur(el.duration);
+    }
     if (target.startSeconds != null && target.startSeconds > 0 && Number.isFinite(target.startSeconds)) {
       el.currentTime = target.startSeconds;
+      setCurrentTime(target.startSeconds);
+    }
+  }
+
+  function togglePlayPause() {
+    const el = videoRef.current;
+    if (!el) return;
+    if (el.paused) void el.play().catch(() => undefined);
+    else el.pause();
+  }
+
+  function toggleMute() {
+    const el = videoRef.current;
+    if (!el) return;
+    el.muted = !el.muted;
+    setMuted(el.muted);
+  }
+
+  function changeVolume(nextVol: number) {
+    const el = videoRef.current;
+    if (!el) return;
+    const clamped = Math.max(0, Math.min(1, nextVol));
+    el.volume = clamped;
+    el.muted = clamped === 0;
+    setVolume(clamped);
+    setMuted(el.muted);
+  }
+
+  function scrubberClientXToPct(clientX: number) {
+    const node = scrubberRef.current;
+    if (!node) return 0;
+    const box = node.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (clientX - box.left) / Math.max(box.width, 1)));
+  }
+
+  function nearestTimelineLocator(sec: number): string | null {
+    if (!timelineItems.length) return coverUrl;
+    const best = timelineItems.reduce((acc, item) =>
+      Math.abs(item.timeSeconds - sec) < Math.abs(acc.timeSeconds - sec) ? item : acc,
+    );
+    return authorizedMediaUrl(best.locator);
+  }
+
+  async function handleSaveTitle() {
+    const cleaned = titleDraft.trim();
+    setTitleEditing(false);
+    if (!cleaned || cleaned === target.title) {
+      setTitleDraft(target.title);
+      return;
+    }
+    try {
+      const updated = await api.updateAsset(target.assetId, { display_name: cleaned });
+      setTitleDraft(updated.display_name || cleaned);
+      onAssetChanged?.();
+      showToast(t("Title updated", "标题已更新"));
+    } catch {
+      setTitleDraft(target.title);
+    }
+  }
+
+  async function handleSaveSourceUrl() {
+    const cleaned = sourceUrlDraft.trim();
+    if (cleaned === (target.sourceUrl ?? "")) return;
+    try {
+      await api.updateAsset(target.assetId, { source_url: cleaned });
+      onAssetChanged?.();
+      showToast(t("Source URL updated", "来源链接已更新"));
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleSetRating(nextRating: number) {
+    const val = rating === nextRating ? 0 : nextRating;
+    setRating(val);
+    try {
+      await api.updateAsset(target.assetId, { rating: val });
+      onAssetChanged?.();
+    } catch {
+      // ignore
+    }
+  }
+
+  async function handleApplyLastMeta() {
+    if (!lastCopiedMeta) return;
+    try {
+      if (lastCopiedMeta.series) {
+        await api.updateAsset(target.assetId, { series: lastCopiedMeta.series });
+        setSeriesDraft(lastCopiedMeta.series);
+      }
+      for (const tg of lastCopiedMeta.tags || []) {
+        if (!tags.includes(tg)) {
+          const res = await api.addTag(target.assetId, tg);
+          setTags(res.items || []);
+        }
+      }
+      onAssetChanged?.();
+      showToast(t("Applied previous metadata", "已套用上一条系列与标签"));
+    } catch {
+      // ignore
     }
   }
 
@@ -769,8 +1043,11 @@ export default function ScreeningRoom({
     try {
       const updated = await api.updateAsset(target.assetId, { description });
       setDescription(updated.description ?? description);
+      setDescDirty(false);
       setDescNotice(t("Saved · Plot index updated", "已保存 · 已更新剧情索引"));
       onAssetChanged?.();
+    } catch {
+      setDescNotice(t("Save failed", "保存失败"));
     } finally {
       setDescBusy(false);
     }
@@ -788,6 +1065,8 @@ export default function ScreeningRoom({
       setSeriesEditing(false);
       setMetaNotice(t("Updated · Plot index refreshed", "已更新 · 已同步剧情索引"));
       onAssetChanged?.();
+    } catch {
+      setMetaNotice(t("Save failed", "保存失败"));
     } finally {
       setSeriesBusy(false);
     }
@@ -806,9 +1085,10 @@ export default function ScreeningRoom({
       setAttrsMap(next);
       setAttrKeyInput("");
       setAttrValInput("");
-      setAttrAddOpen(false);
       setMetaNotice(t("Updated · Plot index refreshed", "已更新 · 已同步剧情索引"));
       onAssetChanged?.();
+    } catch {
+      setMetaNotice(t("Save failed", "保存失败"));
     } finally {
       setAttrsBusy(false);
     }
@@ -825,6 +1105,8 @@ export default function ScreeningRoom({
       setAttrsMap(next);
       setMetaNotice(t("Updated · Plot index refreshed", "已更新 · 已同步剧情索引"));
       onAssetChanged?.();
+    } catch {
+      setMetaNotice(t("Save failed", "保存失败"));
     } finally {
       setAttrsBusy(false);
     }
@@ -1032,13 +1314,50 @@ export default function ScreeningRoom({
           {/* 顶部导演栏（剧场模式下悬停顶部自动浮出） */}
           <header className="screening-topbar">
             <div className="screening-title-group">
+              {historyStack.length > 0 ? (
+                <button
+                  type="button"
+                  className="screening-action-btn"
+                  onClick={popHistory}
+                  title={t("Back to previous (Alt+←)", "返回上一条 (Alt+←)")}
+                >
+                  <CaretLeft size={14} weight="bold" />
+                  <span>{t("Back", "返回")}</span>
+                </button>
+              ) : null}
               <span className="screening-badge">
                 {target.kind === "video" ? <FilmStrip size={13} /> : <ImageSquare size={13} />}
                 {target.kind === "video" ? (durLabel ? `VIDEO · ${durLabel}` : "VIDEO") : "IMAGE"}
               </span>
-              <h2 className="screening-title" title={target.title}>
-                {target.title}
-              </h2>
+              {titleEditing ? (
+                <input
+                  className="input"
+                  style={{ height: 30, minWidth: 220, fontSize: 13, padding: "0 10px" }}
+                  value={titleDraft}
+                  onChange={(e) => setTitleDraft(e.target.value)}
+                  onBlur={() => void handleSaveTitle()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleSaveTitle();
+                    } else if (e.key === "Escape") {
+                      e.stopPropagation();
+                      setTitleDraft(target.title);
+                      setTitleEditing(false);
+                    }
+                  }}
+                  autoFocus
+                />
+              ) : (
+                <h2
+                  className="screening-title"
+                  title={t("Click to rename", "点击重命名")}
+                  style={{ cursor: "pointer" }}
+                  onClick={() => setTitleEditing(true)}
+                >
+                  {titleDraft || target.title}
+                </h2>
+              )}
               {hasQueue && items && activeIndex != null ? (
                 <span className="screening-queue-pill">
                   {activeIndex + 1} / {items.length}
@@ -1060,79 +1379,17 @@ export default function ScreeningRoom({
                 <Star size={14} weight={isFavorite ? "fill" : "regular"} />
                 <span>{isFavorite ? t("Starred", "已收藏") : t("Star", "收藏")}</span>
               </button>
-              {vaultUnlocked ? (
-                <button
-                  type="button"
-                  className={`screening-action-btn${isPrivate ? " active" : ""}`}
-                  disabled={actionBusy}
-                  onClick={() => void handleTogglePrivate()}
-                  title={t("Move to / from Protected Space", "移入或移出受保护空间")}
-                >
-                  {isPrivate ? <Lock size={14} weight="fill" /> : <LockOpen size={14} />}
-                  <span>{isPrivate ? t("Protected", "已保护") : t("Protect", "移入保护")}</span>
-                </button>
-              ) : null}
               {target.kind === "video" ? (
                 <button
                   type="button"
-                  className="screening-action-btn"
-                  onClick={() => void handleQuickBookmark()}
-                  title={t("Bookmark current timestamp (M)", "收藏当前时间点片段 (M)")}
+                  className={`screening-action-btn${bmDrawerOpen ? " active" : ""}`}
+                  onClick={() => setBmDrawerOpen((v) => !v)}
+                  title={t("Bookmark timestamp (M)", "标记片段 (M)")}
                 >
                   <BookmarkSimple size={14} />
-                  <span>{t("Mark", "存片段")}</span>
+                  <span>{t("Mark", "标记片段")}</span>
                 </button>
               ) : null}
-              {showVideo ? (
-                <>
-                  <button
-                    type="button"
-                    className="screening-action-btn"
-                    onClick={() => stepRate(1)}
-                    title={t("Playback speed (< / >)", "切换倍速 (< / >)")}
-                  >
-                    <span>{playbackRate}x</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="screening-action-btn"
-                    disabled={frameBusy}
-                    onClick={() => void handleSaveFramePng()}
-                    title={t("Save current frame PNG", "截取当前暂停帧 PNG")}
-                  >
-                    <Camera size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="screening-action-btn"
-                    disabled={frameBusy || coverBusy}
-                    onClick={() => void handleSetFrameAsCover()}
-                    title={t("Set current frame as cover", "将当前帧设为封面")}
-                  >
-                    <span>{t("Set Cover", "设封面")}</span>
-                  </button>
-                  {document.pictureInPictureEnabled ? (
-                    <button
-                      type="button"
-                      className="screening-action-btn"
-                      onClick={() => void togglePiP()}
-                      title={t("Picture-in-Picture", "画中画 (PiP)")}
-                    >
-                      <PictureInPicture size={14} />
-                    </button>
-                  ) : null}
-                </>
-              ) : null}
-              <button
-                type="button"
-                className="screening-action-btn"
-                disabled={actionBusy}
-                onClick={() => void handleExcludeOrRestore()}
-                title={isExcluded ? t("Restore asset", "恢复该资产") : t("Exclude asset", "排除该资产")}
-              >
-                {isExcluded ? <ArrowCounterClockwise size={14} /> : <Trash size={14} />}
-                <span>{isExcluded ? t("Restore", "恢复") : t("Exclude", "排除")}</span>
-              </button>
               {onSearchSimilar ? (
                 <button
                   type="button"
@@ -1149,17 +1406,9 @@ export default function ScreeningRoom({
                 type="button"
                 className={`screening-action-btn${theaterMode ? " active" : ""}`}
                 onClick={() => setTheaterMode((v) => !v)}
-                title={t("Theater mode (T)", "剧场沉浸模式 (T)")}
+                title={t("Theater mode (T)", "影院模式 (T)")}
               >
-                <span>{t("Theater", "剧场")}</span>
-              </button>
-              <button
-                type="button"
-                className="screening-action-btn"
-                onClick={toggleFullscreen}
-                title={t("Fullscreen (F)", "全屏 (F)")}
-              >
-                <CornersOut size={14} />
+                <span>{t("Theater", "影院模式")}</span>
               </button>
               <button
                 type="button"
@@ -1170,7 +1419,108 @@ export default function ScreeningRoom({
                 <SidebarSimple size={14} weight={inspectorOpen ? "fill" : "regular"} />
                 <span>{t("Details", "详情")}</span>
               </button>
-              <button type="button" className="screening-close-btn" onClick={onClose} aria-label={t("Close Screening Room", "关闭放映室")}>
+              <div className="screening-more-wrap" ref={moreMenuRef}>
+                <button
+                  type="button"
+                  className={`screening-action-btn${moreMenuOpen ? " active" : ""}`}
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  aria-label={t("More actions", "更多操作")}
+                  title={t("More actions", "更多操作")}
+                >
+                  <DotsThree size={16} weight="bold" />
+                </button>
+                {moreMenuOpen ? (
+                  <div className="screening-more-menu" role="menu">
+                    {showVideo && hasQueue ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`screening-more-item${autoNext ? " active" : ""}`}
+                        onClick={() => {
+                          setAutoNext((v) => !v);
+                          setMoreMenuOpen(false);
+                        }}
+                      >
+                        <Repeat size={14} />
+                        <span>{t("Auto-Next", "自动连播")}</span>
+                      </button>
+                    ) : null}
+                    {showVideo ? (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="screening-more-item"
+                          disabled={frameBusy}
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            void handleSaveFramePng();
+                          }}
+                        >
+                          <Camera size={14} />
+                          <span>{t("Save Frame PNG", "截取当前帧 PNG")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="screening-more-item"
+                          disabled={frameBusy || coverBusy}
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            void handleSetFrameAsCover();
+                          }}
+                        >
+                          <ImageSquare size={14} />
+                          <span>{t("Set Frame as Cover", "当前帧设为封面")}</span>
+                        </button>
+                      </>
+                    ) : null}
+                    {timelineItems.length > 1 ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`screening-more-item${contactSheetOpen ? " active" : ""}`}
+                        onClick={() => {
+                          setContactSheetOpen((v) => !v);
+                          setMoreMenuOpen(false);
+                        }}
+                      >
+                        <FilmStrip size={14} />
+                        <span>{contactSheetOpen ? t("Strip View", "时间轴") : t("Contact Sheet", "分镜一览")}</span>
+                      </button>
+                    ) : null}
+                    {vaultUnlocked ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`screening-more-item${isPrivate ? " active" : ""}`}
+                        disabled={actionBusy}
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          void handleTogglePrivate();
+                        }}
+                      >
+                        {isPrivate ? <Lock size={14} weight="fill" /> : <LockOpen size={14} />}
+                        <span>{isPrivate ? t("Remove Protection", "移出私密空间") : t("Move to Protected", "移入私密空间")}</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="screening-more-item danger"
+                      disabled={actionBusy}
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        void handleExcludeOrRestore();
+                      }}
+                    >
+                      {isExcluded ? <ArrowCounterClockwise size={14} /> : <Trash size={14} />}
+                      <span>{isExcluded ? t("Restore Asset", "从回收站还原") : t("Exclude Asset", "移入回收站")}</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              <button type="button" className="screening-close-btn" onClick={onClose} aria-label={t("Close Screening Room", "关闭")}>
                 <X size={16} weight="bold" />
               </button>
             </div>
@@ -1202,7 +1552,7 @@ export default function ScreeningRoom({
                     className="screening-nav-arrow prev"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onSelectIndex(activeIndex - 1);
+                      navigateQueue(activeIndex - 1);
                     }}
                     title={t("Previous ([)", "上一条 ([)")}
                     aria-label={t("Previous", "上一条")}
@@ -1216,7 +1566,7 @@ export default function ScreeningRoom({
                     className="screening-nav-arrow next"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onSelectIndex(activeIndex + 1);
+                      navigateQueue(activeIndex + 1);
                     }}
                     title={t("Next (])", "下一条 (])")}
                     aria-label={t("Next", "下一条")}
@@ -1232,13 +1582,32 @@ export default function ScreeningRoom({
                     src={mediaUrl}
                     poster={coverUrl ?? undefined}
                     crossOrigin="anonymous"
-                    controls
                     autoPlay
                     playsInline
+                    onClick={togglePlayPause}
+                    onDoubleClick={toggleFullscreen}
                     onLoadedMetadata={handleVideoLoaded}
+                    onDurationChange={() => {
+                      const el = videoRef.current;
+                      if (el && el.duration && Number.isFinite(el.duration)) setVideoDur(el.duration);
+                    }}
+                    onPlay={() => setIsPlaying(true)}
+                    onPause={() => setIsPlaying(false)}
+                    onProgress={() => {
+                      const el = videoRef.current;
+                      if (!el || !el.duration || !el.buffered.length) return;
+                      try {
+                        const end = el.buffered.end(el.buffered.length - 1);
+                        setBufferedPct(Math.min(100, (end / el.duration) * 100));
+                      } catch {
+                        // ignore
+                      }
+                    }}
                     onVolumeChange={() => {
                       const el = videoRef.current;
                       if (!el) return;
+                      setVolume(el.volume);
+                      setMuted(el.muted);
                       try {
                         window.localStorage.setItem(VOL_STORAGE_KEY, String(el.volume));
                         window.localStorage.setItem(MUTED_STORAGE_KEY, el.muted ? "1" : "0");
@@ -1249,6 +1618,7 @@ export default function ScreeningRoom({
                     onTimeUpdate={() => {
                       const el = videoRef.current;
                       if (!el) return;
+                      setCurrentTime(el.currentTime);
                       if (loopA != null && loopB != null && loopB > loopA && el.currentTime >= loopB) {
                         el.currentTime = loopA;
                       }
@@ -1256,6 +1626,12 @@ export default function ScreeningRoom({
                       if (nowMs - lastProgressSentRef.current > 10000 && el.currentTime > 3) {
                         lastProgressSentRef.current = nowMs;
                         reportProgress(el.currentTime);
+                      }
+                    }}
+                    onEnded={() => {
+                      setIsPlaying(false);
+                      if (autoNext && canNext && activeIndex != null) {
+                        navigateQueue(activeIndex + 1);
                       }
                     }}
                     onError={() => setMediaError(true)}
@@ -1393,15 +1769,177 @@ export default function ScreeningRoom({
                 {toast ? <div className="screening-toast">{toast}</div> : null}
               </div>
 
-              {/* 片段书签 & A-B 循环条 */}
-              {target.kind === "video" && (bookmarks.length > 0 || loopA != null || loopB != null) ? (
+              {/* 自定义暗金影院播放器控制条 + 进度条雪碧图悬停 */}
+              {showVideo ? (
+                <div className="screening-player-bar" onClick={(e) => e.stopPropagation()}>
+                  {videoDur > 0 ? (
+                    <div
+                      ref={scrubberRef}
+                      className="screening-scrubber"
+                      onPointerDown={(e) => {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        setScrubberDragging(true);
+                        const pct = scrubberClientXToPct(e.clientX);
+                        const sec = pct * videoDur;
+                        setCurrentTime(sec);
+                        jumpToTime(sec);
+                      }}
+                      onPointerMove={(e) => {
+                        const pct = scrubberClientXToPct(e.clientX);
+                        const sec = pct * videoDur;
+                        const tileIdx = Math.min(11, Math.max(0, Math.floor(pct * 12)));
+                        setTlHover({ pct: pct * 100, sec, tileIdx });
+                        if (scrubberDragging) {
+                          setCurrentTime(sec);
+                          if (videoRef.current) videoRef.current.currentTime = sec;
+                        }
+                      }}
+                      onPointerUp={(e) => {
+                        if (scrubberDragging) {
+                          setScrubberDragging(false);
+                          try {
+                            e.currentTarget.releasePointerCapture(e.pointerId);
+                          } catch {
+                            // ignore
+                          }
+                        }
+                      }}
+                      onMouseLeave={() => {
+                        if (!scrubberDragging) setTlHover(null);
+                      }}
+                      title={t("Drag or click to seek · Press H for next hit frame", "悬停预览画面 · 点击或拖拽跳播 · 按 H 跳下一命中点")}
+                    >
+                      <div className="screening-scrubber-track">
+                        <div className="screening-scrubber-buf" style={{ width: `${bufferedPct}%` }} />
+                        <div
+                          className="screening-scrubber-fill"
+                          style={{ width: `${Math.min(100, Math.max(0, (currentTime / videoDur) * 100))}%` }}
+                        />
+                        {(target.previews || []).map((p, idx) => {
+                          if (p.time_seconds == null) return null;
+                          const leftPct = Math.min(99, Math.max(1, (p.time_seconds / videoDur) * 100));
+                          return <span key={`tl-hit-${idx}`} className="screening-tl-tick is-hit" style={{ left: `${leftPct}%` }} />;
+                        })}
+                        {bookmarks.map((bm) => {
+                          const leftPct = Math.min(99, Math.max(1, (bm.start_seconds / videoDur) * 100));
+                          return <span key={`tl-bm-${bm.id}`} className="screening-tl-tick is-bm" style={{ left: `${leftPct}%` }} />;
+                        })}
+                      </div>
+                      <span
+                        className="screening-scrubber-thumb"
+                        style={{ left: `${Math.min(100, Math.max(0, (currentTime / videoDur) * 100))}%` }}
+                      />
+                      {tlHover ? (
+                        <div className="screening-tl-preview" style={{ left: `${Math.min(90, Math.max(10, tlHover.pct))}%` }}>
+                          {storyboardOk === true ? (
+                            <div
+                              className="screening-tl-preview-thumb"
+                              style={{
+                                backgroundImage: `url(${authorizedMediaUrl(`/api/assets/${target.assetId}/storyboard`)})`,
+                                backgroundSize: "400% 300%",
+                                backgroundPosition: `${((tlHover.tileIdx % 4) / 3) * 100}% ${(Math.floor(tlHover.tileIdx / 4) / 2) * 100}%`,
+                              }}
+                            />
+                          ) : (
+                            <img
+                              className="screening-tl-preview-thumb"
+                              style={{ objectFit: "cover", display: "block" }}
+                              src={nearestTimelineLocator(tlHover.sec) || ""}
+                              alt=""
+                            />
+                          )}
+                          <span className="screening-tl-preview-tc">{fmtTime(tlHover.sec)}</span>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  <div className="screening-controls-row">
+                    <div className="screening-controls-left">
+                      <button
+                        type="button"
+                        className="screening-ctrl-btn"
+                        onClick={togglePlayPause}
+                        title={isPlaying ? t("Pause (K / Space)", "暂停 (K / 空格)") : t("Play (K / Space)", "播放 (K / 空格)")}
+                      >
+                        {isPlaying ? <Pause size={16} weight="fill" /> : <Play size={16} weight="fill" />}
+                      </button>
+                      <span className="screening-ctrl-time">
+                        {fmtTime(currentTime) || "00:00.0"} / {fmtTime(videoDur) || "00:00.0"}
+                      </span>
+                    </div>
+                    <div className="screening-controls-right">
+                      <button
+                        type="button"
+                        className="screening-ctrl-btn"
+                        onClick={toggleMute}
+                        title={muted ? t("Unmute", "取消静音") : t("Mute", "静音")}
+                      >
+                        {muted || volume === 0 ? <SpeakerSlash size={15} /> : <SpeakerHigh size={15} />}
+                      </button>
+                      <input
+                        type="range"
+                        className="screening-vol-slider"
+                        min={0}
+                        max={1}
+                        step={0.05}
+                        value={muted ? 0 : volume}
+                        onChange={(e) => changeVolume(Number(e.target.value))}
+                        aria-label={t("Volume", "音量")}
+                      />
+                      <button
+                        type="button"
+                        className="screening-ctrl-btn text"
+                        onClick={() => stepRate(1)}
+                        title={t("Playback speed (< / >)", "切换倍速 (< / >)")}
+                      >
+                        {playbackRate}x
+                      </button>
+                      {document.pictureInPictureEnabled ? (
+                        <button
+                          type="button"
+                          className="screening-ctrl-btn"
+                          onClick={() => void togglePiP()}
+                          title={t("Picture-in-Picture", "画中画 (PiP)")}
+                        >
+                          <PictureInPicture size={15} />
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="screening-ctrl-btn"
+                        onClick={toggleFullscreen}
+                        title={t("Fullscreen (F)", "全屏 (F)")}
+                      >
+                        <CornersOut size={15} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
+              {/* 片段书签 & A-B 循环条（仅在有书签/A-B循环/用户点开存片段时显示） */}
+              {target.kind === "video" && (bookmarks.length > 0 || loopA != null || loopB != null || bmDrawerOpen) ? (
                 <div className="screening-bookmarks-bar">
                   <div className="screening-strip-head">
                     <span>
                       <BookmarkSimple size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
                       {t(`CLIP MARKS · ${bookmarks.length}`, `片段书签 · ${bookmarks.length}`)}
                     </span>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <input
+                        className="input"
+                        style={{ height: 24, width: 150, fontSize: 11, padding: "0 8px" }}
+                        value={bmLabel}
+                        onChange={(e) => setBmLabel(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void handleQuickBookmark();
+                          }
+                        }}
+                        placeholder={t("Clip title (Enter to save)", "片段名称（回车即存）")}
+                      />
                       {loopA != null || loopB != null ? (
                         <span className="screening-ab-pill">
                           <Repeat size={11} />
@@ -1418,39 +1956,50 @@ export default function ScreeningRoom({
                           </button>
                         </span>
                       ) : null}
-                      <span>{t("J/K/L · I/O A-B Loop · M Mark · ,/. Frame", "J/K/L 播控 · I/O A-B循环 · M 存片段 · ,/. 逐帧")}</span>
+                      <span>{t("J/K/L · H Next Hit · I/O A-B · M Mark", "J/K/L 播控 · H 下一命中 · I/O 循环 · M 标记")}</span>
                     </div>
                   </div>
-                  <div className="screening-bookmarks-list">
-                    {bookmarks.map((bm) => (
-                      <span key={bm.id} className="screening-bm-chip">
-                        <button type="button" onClick={() => jumpToTime(bm.start_seconds)}>
-                          <Play size={10} weight="fill" />
-                          <span>{fmtTime(bm.start_seconds)}</span>
-                          <em>{bm.label}</em>
-                        </button>
-                        <button
-                          type="button"
-                          className="bm-del"
-                          onClick={() => void handleDeleteBookmark(bm.id)}
-                          aria-label={t("Delete clip mark", "删除片段书签")}
-                        >
-                          <X size={10} />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
+                  {bookmarks.length > 0 ? (
+                    <div className="screening-bookmarks-list">
+                      {bookmarks.map((bm) => (
+                        <span key={bm.id} className="screening-bm-chip">
+                          <button type="button" onClick={() => jumpToTime(bm.start_seconds)}>
+                            <Play size={10} weight="fill" />
+                            <span>{fmtTime(bm.start_seconds)}</span>
+                            <em>{bm.title || bm.label}</em>
+                          </button>
+                          <button
+                            type="button"
+                            className="bm-del"
+                            onClick={() => void handleDeleteBookmark(bm.id)}
+                            aria-label={t("Delete clip mark", "删除片段书签")}
+                          >
+                            <X size={10} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
-              {/* 视频关键帧缩略图时间轨 */}
+              {/* 视频关键帧缩略图时间轨 / 全帧接触表 */}
               {timelineItems.length > 1 ? (
                 <div className="screening-filmstrip">
                   <div className="screening-strip-head">
                     <span>{t(`KEYFRAME TIMELINE · ${timelineItems.length} FRAMES`, `关键帧时间轨 · ${timelineItems.length} 帧`)}</span>
-                    <span>{t("Click a frame to seek directly · D Details · T Theater", "点击帧跳转 · D 详情 · T 剧场")}</span>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <button
+                        type="button"
+                        className="inspector-mini-btn"
+                        onClick={() => setContactSheetOpen((v) => !v)}
+                      >
+                        {contactSheetOpen ? t("Strip View", "时间轴") : t("Contact Sheet", "分镜一览")}
+                      </button>
+                      <span>{t("Click a frame to seek directly · D Details · T Theater", "点击帧跳转 · D 详情 · T 剧场")}</span>
+                    </div>
                   </div>
-                  <div className="screening-strip-track">
+                  <div className={contactSheetOpen ? "screening-contact-sheet" : "screening-strip-track"}>
                     {timelineItems.map((frame) => {
                       const active = activeTime != null && Math.abs(activeTime - frame.timeSeconds) < 0.6;
                       return (
@@ -1476,10 +2025,29 @@ export default function ScreeningRoom({
               ) : null}
             </div>
 
-            {/* 可折叠右侧检视信息面板 */}
+            {/* 可折叠右侧检视信息面板（分基础/更多两档） */}
             <aside className="screening-inspector" aria-hidden={!inspectorOpen}>
               <div className="screening-inspector-head">
-                <span>{t("Details", "资产详情")}</span>
+                <div className="inspector-tabs" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={inspectorTab === "basic"}
+                    className={`inspector-tab-btn${inspectorTab === "basic" ? " active" : ""}`}
+                    onClick={() => setInspectorTab("basic")}
+                  >
+                    {t("Basic", "基础")}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={inspectorTab === "more"}
+                    className={`inspector-tab-btn${inspectorTab === "more" ? " active" : ""}`}
+                    onClick={() => setInspectorTab("more")}
+                  >
+                    {t("More", "更多")}
+                  </button>
+                </div>
                 <button
                   type="button"
                   className="screening-inspector-close"
@@ -1489,390 +2057,476 @@ export default function ScreeningRoom({
                   <X size={13} />
                 </button>
               </div>
-              <div className="inspector-block">
-                <div className="inspector-label">
-                  {target.kind === "video" ? t("Video Cover", "视频封面") : t("Asset Cover", "资产封面")}
-                </div>
-                {videoCoverUrl ? (
-                  <div className="inspector-cover-wrap">
-                    <img className="inspector-cover-img" src={videoCoverUrl} alt={`${target.title} cover`} />
-                  </div>
-                ) : (
-                  <span className="inspector-empty">{t("No cover image", "暂无封面图")}</span>
-                )}
-                <label className="inspector-upload-btn">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    hidden
-                    disabled={coverBusy}
-                    onChange={(e) => void handleUploadCover(e)}
-                  />
-                  <Plus size={12} />
-                  {coverBusy ? t("Uploading…", "上传中…") : t("Replace Cover", "更换封面")}
-                </label>
-              </div>
 
-              {/* 作品档案：系列 Series & 扩展属性 Attributes */}
-              <div className="inspector-block">
-                <div className="inspector-label-row">
-                  <span className="inspector-label">{t("SERIES & ATTRIBUTES", "系列与扩展属性")}</span>
-                  <div className="inspector-mini-actions">
-                    {!seriesEditing ? (
+              {inspectorTab === "basic" ? (
+                <>
+                  <div className="inspector-block">
+                    <div className="inspector-label-row">
+                      <span className="inspector-label">{t("RATING & SERIES", "评分与系列")}</span>
+                      <div className="inspector-mini-actions">
+                        {lastCopiedMeta && (lastCopiedMeta.series || (lastCopiedMeta.tags && lastCopiedMeta.tags.length > 0)) ? (
+                          <button
+                            type="button"
+                            className="inspector-mini-btn"
+                            onClick={() => void handleApplyLastMeta()}
+                            title={t("Apply series & tags from previous item", "套用上一条的系列与标签")}
+                          >
+                            <span>{t("Copy Prev", "复用上一条")}</span>
+                          </button>
+                        ) : null}
+                        {!seriesEditing ? (
+                          <button
+                            type="button"
+                            className="inspector-mini-btn"
+                            onClick={() => setSeriesEditing(true)}
+                            title={t("Edit series", "编辑系列")}
+                          >
+                            <PencilSimple size={11} />
+                            <span>{seriesDraft ? t("Series", "编辑系列") : t("+ Series", "+ 系列")}</span>
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
+                      <div className="inspector-stars" role="group" aria-label={t("Star rating", "星级评分")}>
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <button
+                            key={n}
+                            type="button"
+                            className={`inspector-star-btn${rating >= n ? " on" : ""}`}
+                            onClick={() => void handleSetRating(n)}
+                            title={`${n}★`}
+                          >
+                            <Star size={15} weight={rating >= n ? "fill" : "regular"} />
+                          </button>
+                        ))}
+                      </div>
+                      {rating > 0 ? <span style={{ fontSize: 11, color: "#e5c17b" }}>{rating} / 5</span> : null}
+                    </div>
+
+                    {seriesEditing ? (
+                      <form className="inspector-tag-form" onSubmit={(e) => void handleSaveSeries(e)}>
+                        <input
+                          value={seriesDraft}
+                          onChange={(e) => setSeriesDraft(e.target.value)}
+                          placeholder={t("Series / franchise name...", "输入所属系列名称...")}
+                          disabled={seriesBusy}
+                          autoFocus
+                        />
+                        <button type="submit" disabled={seriesBusy} aria-label={t("Save series", "保存系列")}>
+                          <Plus size={13} weight="bold" />
+                        </button>
+                      </form>
+                    ) : seriesDraft ? (
+                      <div className="inspector-series-row">
+                        <Link
+                          to={`/library?series=${encodeURIComponent(seriesDraft)}`}
+                          onClick={onClose}
+                          className="inspector-series-pill"
+                          title={t(`Browse series: ${seriesDraft}`, `查看同系列：${seriesDraft}`)}
+                          style={{ textDecoration: "none" }}
+                        >
+                          <span className="series-prefix">SERIES</span>
+                          <span className="series-name">{seriesDraft}</span>
+                        </Link>
+                      </div>
+                    ) : null}
+                    {metaNotice ? <span className="inspector-saved">{metaNotice}</span> : null}
+                  </div>
+
+                  <div className="inspector-block">
+                    <div className="inspector-label-row">
+                      <span className="inspector-label">
+                        <Tag size={13} /> {t("Tags", "标签")}
+                      </span>
+                      {popularTags.length > 0 ? (
+                        <button
+                          type="button"
+                          className="inspector-mini-btn"
+                          onClick={() => setShowPopularTags((v) => !v)}
+                        >
+                          <span>{showPopularTags ? t("Hide Quick", "收起常用") : t("Quick Tags", "常用标签")}</span>
+                        </button>
+                      ) : null}
+                    </div>
+                    <div className="inspector-tags">
+                      {tags.length ? (
+                        tags.map((tag) => (
+                          <span className="inspector-tag" key={tag}>
+                            <span>{tag}</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveTag(tag)}
+                              disabled={tagBusy}
+                              aria-label={t(`Remove tag ${tag}`, `移除标签 ${tag}`)}
+                            >
+                              <X size={10} />
+                            </button>
+                          </span>
+                        ))
+                      ) : (
+                        <span className="inspector-empty">{t("No tags", "暂无标签")}</span>
+                      )}
+                    </div>
+                    {showPopularTags && popularTags.length > 0 ? (
+                      <div className="inspector-quick-tags">
+                        {popularTags
+                          .filter((pt) => !tags.includes(pt.tag))
+                          .slice(0, 8)
+                          .map((pt) => (
+                            <button
+                              type="button"
+                              key={pt.tag}
+                              className="inspector-quick-pill"
+                              onClick={() => void handleAddTag(undefined, pt.tag)}
+                            >
+                              + {pt.tag}
+                            </button>
+                          ))}
+                      </div>
+                    ) : null}
+                    <form className="inspector-tag-form" onSubmit={(e) => void handleAddTag(e)}>
+                      <input
+                        list="cinevec-popular-tags"
+                        value={tagInput}
+                        onChange={(e) => setTagInput(e.target.value)}
+                        placeholder={t("Add tag (Enter)...", "添加标签（回车）...")}
+                        disabled={tagBusy}
+                      />
+                      <datalist id="cinevec-popular-tags">
+                        {popularTags.map((pt) => (
+                          <option key={pt.tag} value={pt.tag} />
+                        ))}
+                      </datalist>
+                      <button type="submit" disabled={tagBusy || !tagInput.trim()} aria-label={t("Add tag", "添加标签")}>
+                        <Plus size={13} weight="bold" />
+                      </button>
+                    </form>
+                  </div>
+
+                  <div className="inspector-block">
+                    <div className="inspector-label">{t("Synopsis", "剧情简介")}</div>
+                    {target.plotExcerpt ? (
+                      <blockquote className="inspector-quote">
+                        <span className="quote-badge">{t("Matched Plot Excerpt", "命中的剧情摘要")}</span>
+                        <p>“{target.plotExcerpt}”</p>
+                      </blockquote>
+                    ) : null}
+                    <textarea
+                      className="inspector-textarea"
+                      rows={3}
+                      value={description}
+                      placeholder={t("Add plot synopsis (auto-saves on blur / Ctrl+Enter)", "补充剧情简介（失焦或 Ctrl+Enter 自动保存）")}
+                      onChange={(e) => {
+                        setDescription(e.target.value);
+                        setDescDirty(true);
+                        setDescNotice(null);
+                      }}
+                      onBlur={() => {
+                        if (descDirty) void handleSaveDescription();
+                      }}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                          e.preventDefault();
+                          void handleSaveDescription();
+                        }
+                      }}
+                    />
+                    <div className="inspector-desc-actions">
+                      <button
+                        type="button"
+                        className="inspector-save-btn"
+                        disabled={descBusy}
+                        onClick={() => void handleSaveDescription()}
+                      >
+                        {descBusy ? t("Saving…", "保存中…") : t("Save", "保存")}
+                      </button>
+                      {descNotice ? <span className="inspector-saved">{descNotice}</span> : null}
+                    </div>
+                  </div>
+
+                  {assetPeople.length > 0 ? (
+                    <div className="inspector-block">
+                      <div className="inspector-label">
+                        <Users size={13} /> {t("People in Frame", "画面人物")} ({assetPeople.length})
+                      </div>
+                      <div className="inspector-people">
+                        {assetPeople.map((p) => (
+                          <Link
+                            key={p.id}
+                            to={`/people?id=${p.id}`}
+                            onClick={onClose}
+                            className="inspector-person-chip"
+                          >
+                            {p.avatar_url ? (
+                              <img src={authorizedMediaUrl(p.avatar_url)} alt={p.display_name} />
+                            ) : (
+                              <Users size={14} />
+                            )}
+                            <span>{p.display_name}</span>
+                          </Link>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {related.length > 0 ? (
+                    <details className="inspector-fold">
+                      <summary className="inspector-label" style={{ cursor: "pointer" }}>
+                        {t("Related / Up Next", "相关推荐")} ({related.length})
+                      </summary>
+                      <div className="inspector-related-grid" style={{ marginTop: 8 }}>
+                        {related.map((item) => {
+                          const thumb = item.video_cover_locator || item.cover_locator || `/api/previews/${item.id}/frames/0`;
+                          const dur = item.kind === "video" ? formatDuration(item.duration_seconds) : null;
+                          return (
+                            <button
+                              type="button"
+                              key={item.id}
+                              className="inspector-related-card"
+                              onClick={() => pushHistoryAndOpen(assetToQuickTarget(item))}
+                              title={item.display_name || item.object_key}
+                            >
+                              <img src={authorizedMediaUrl(thumb)} alt="" loading="lazy" />
+                              {dur ? <span className="duration-badge">{dur}</span> : null}
+                              <span className="inspector-related-name">
+                                {item.display_name || item.object_key.split("/").pop()}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </details>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <div className="inspector-block">
+                    <div className="inspector-label">
+                      {target.kind === "video" ? t("Video Cover", "视频封面") : t("Asset Cover", "封面图")}
+                    </div>
+                    {videoCoverUrl ? (
+                      <div className="inspector-cover-wrap">
+                        <img className="inspector-cover-img" src={videoCoverUrl} alt={`${target.title} cover`} />
+                      </div>
+                    ) : (
+                      <span className="inspector-empty">{t("No cover image", "暂无封面图")}</span>
+                    )}
+                    <label className="inspector-upload-btn">
+                      <input
+                        type="file"
+                        accept="image/*"
+                        hidden
+                        disabled={coverBusy}
+                        onChange={(e) => void handleUploadCover(e)}
+                      />
+                      <Plus size={12} />
+                      {coverBusy ? t("Uploading…", "上传中…") : t("Replace Cover", "更换封面")}
+                    </label>
+                  </div>
+
+                  <div className="inspector-block">
+                    <div className="inspector-label">
+                      <FolderSimplePlus size={13} /> {t("Collections", "所属合集")}
+                    </div>
+                    <div className="inspector-tags">
+                      {collections.map((c) => {
+                        const active = assetColIds.includes(c.id);
+                        return (
+                          <button
+                            type="button"
+                            key={c.id}
+                            className={`inspector-quick-pill${active ? " active" : ""}`}
+                            onClick={() => void handleToggleCollection(c.id)}
+                          >
+                            {c.name} ({c.item_count})
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <form className="inspector-tag-form" onSubmit={(e) => void handleCreateCollection(e)}>
+                      <input
+                        value={newColName}
+                        onChange={(e) => setNewColName(e.target.value)}
+                        placeholder={t("New collection name...", "新建合集名称...")}
+                      />
+                      <button type="submit" disabled={!newColName.trim()} aria-label={t("Create collection", "新建合集")}>
+                        <Plus size={13} weight="bold" />
+                      </button>
+                    </form>
+                  </div>
+
+                  <div className="inspector-block">
+                    <div className="inspector-label-row">
+                      <span className="inspector-label">{t("Attributes & Source", "扩展信息与来源")}</span>
                       <button
                         type="button"
                         className="inspector-mini-btn"
-                        onClick={() => setSeriesEditing(true)}
-                        title={t("Edit series", "编辑系列")}
+                        onClick={() => setAttrAddOpen((v) => !v)}
                       >
-                        <PencilSimple size={11} />
-                        <span>{seriesDraft ? t("Series", "改系列") : t("+ Series", "+ 系列")}</span>
+                        <Plus size={11} />
+                        <span>{t("Attr", "属性")}</span>
                       </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="inspector-mini-btn"
-                      onClick={() => setAttrAddOpen((v) => !v)}
-                      title={t("Add attribute", "添加属性")}
-                    >
-                      <Plus size={11} />
-                      <span>{t("Attr", "属性")}</span>
-                    </button>
-                  </div>
-                </div>
-
-                {seriesEditing ? (
-                  <form className="inspector-tag-form" onSubmit={(e) => void handleSaveSeries(e)}>
-                    <input
-                      value={seriesDraft}
-                      onChange={(e) => setSeriesDraft(e.target.value)}
-                      placeholder={t("Series / franchise name...", "输入所属系列名称...")}
-                      disabled={seriesBusy}
-                      autoFocus
-                    />
-                    <button type="submit" disabled={seriesBusy} aria-label={t("Save series", "保存系列")}>
-                      <Plus size={13} weight="bold" />
-                    </button>
-                  </form>
-                ) : seriesDraft ? (
-                  <div className="inspector-series-row">
-                    <span className="inspector-series-pill" title={seriesDraft}>
-                      <span className="series-prefix">SERIES</span>
-                      <span className="series-name">{seriesDraft}</span>
-                    </span>
-                  </div>
-                ) : null}
-
-                {Object.keys(attrsMap).length > 0 ? (
-                  <div className="inspector-attr-grid">
-                    {Object.entries(attrsMap).map(([k, v]) => (
-                      <div key={k} className="inspector-attr-pill">
-                        <span className="attr-k">{k}</span>
-                        <span className="attr-v" title={v}>{v}</span>
-                        <button
-                          type="button"
-                          onClick={() => void handleRemoveAttribute(k)}
-                          disabled={attrsBusy}
-                          aria-label={t(`Remove ${k}`, `移除 ${k}`)}
-                        >
-                          <X size={10} />
-                        </button>
+                    </div>
+                    {Object.keys(attrsMap).length > 0 ? (
+                      <div className="inspector-attr-grid">
+                        {Object.entries(attrsMap).map(([k, v]) => (
+                          <div key={k} className="inspector-attr-pill">
+                            <span className="attr-k">{k}</span>
+                            <span className="attr-v" title={v}>{v}</span>
+                            <button
+                              type="button"
+                              onClick={() => void handleRemoveAttribute(k)}
+                              disabled={attrsBusy}
+                              aria-label={t(`Remove ${k}`, `移除 ${k}`)}
+                            >
+                              <X size={10} />
+                            </button>
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    ) : null}
+                    {attrAddOpen ? (
+                      <div style={{ display: "grid", gap: 6 }}>
+                        <div className="inspector-quick-tags">
+                          {["code", "studio", "year", "resolution", "note"].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              className="inspector-quick-pill"
+                              onClick={() => setAttrKeyInput(preset)}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                        <form className="inspector-attr-form" onSubmit={(e) => void handleAddAttribute(e)}>
+                          <input
+                            value={attrKeyInput}
+                            onChange={(e) => setAttrKeyInput(e.target.value)}
+                            placeholder={t("Key (e.g. Code)", "键（如 编号/年份）")}
+                            disabled={attrsBusy}
+                          />
+                          <input
+                            value={attrValInput}
+                            onChange={(e) => setAttrValInput(e.target.value)}
+                            placeholder={t("Value", "值")}
+                            disabled={attrsBusy}
+                          />
+                          <button type="submit" disabled={attrsBusy || !attrKeyInput.trim() || !attrValInput.trim()} aria-label={t("Add attribute", "添加属性")}>
+                            <Plus size={13} weight="bold" />
+                          </button>
+                        </form>
+                      </div>
+                    ) : null}
+                    <div className="inspector-tag-form" style={{ marginTop: 8 }}>
+                      <input
+                        value={sourceUrlDraft}
+                        onChange={(e) => setSourceUrlDraft(e.target.value)}
+                        onBlur={() => void handleSaveSourceUrl()}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void handleSaveSourceUrl();
+                          }
+                        }}
+                        placeholder={t("Source URL (Enter or blur to save)", "来源链接（回车或失焦保存）")}
+                      />
+                    </div>
+                    {sourceUrlDraft ? (
+                      <a className="inspector-source-link" href={sourceUrlDraft} target="_blank" rel="noreferrer">
+                        <span>{t("Open source", "打开原网页")}: {sourceUrlDraft}</span>
+                        <ArrowUpRight size={12} />
+                      </a>
+                    ) : null}
                   </div>
-                ) : null}
 
-                {attrAddOpen ? (
-                  <form className="inspector-attr-form" onSubmit={(e) => void handleAddAttribute(e)}>
-                    <input
-                      value={attrKeyInput}
-                      onChange={(e) => setAttrKeyInput(e.target.value)}
-                      placeholder={t("Key (e.g. Code)", "键（如 编号/年份）")}
-                      disabled={attrsBusy}
-                    />
-                    <input
-                      value={attrValInput}
-                      onChange={(e) => setAttrValInput(e.target.value)}
-                      placeholder={t("Value", "值")}
-                      disabled={attrsBusy}
-                    />
-                    <button type="submit" disabled={attrsBusy || !attrKeyInput.trim() || !attrValInput.trim()} aria-label={t("Add attribute", "添加属性")}>
-                      <Plus size={13} weight="bold" />
-                    </button>
-                  </form>
-                ) : null}
-
-                {metaNotice ? <span className="inspector-saved">{metaNotice}</span> : null}
-              </div>
-
-              {/* 合集 / 待看清单 */}
-              <div className="inspector-block">
-                <div className="inspector-label">
-                  <FolderSimplePlus size={13} /> {t("Collections", "加入合集 / 待看清单")}
-                </div>
-                <div className="inspector-tags">
-                  {collections.map((c) => {
-                    const active = assetColIds.includes(c.id);
-                    return (
-                      <button
-                        type="button"
-                        key={c.id}
-                        className={`inspector-quick-pill${active ? " active" : ""}`}
-                        onClick={() => void handleToggleCollection(c.id)}
-                      >
-                        {c.name} ({c.item_count})
-                      </button>
-                    );
-                  })}
-                </div>
-                <form className="inspector-tag-form" onSubmit={(e) => void handleCreateCollection(e)}>
-                  <input
-                    value={newColName}
-                    onChange={(e) => setNewColName(e.target.value)}
-                    placeholder={t("New collection name...", "新建合集名称...")}
-                  />
-                  <button type="submit" disabled={!newColName.trim()} aria-label={t("Create collection", "新建合集")}>
-                    <Plus size={13} weight="bold" />
-                  </button>
-                </form>
-              </div>
-
-              {/* 标签读写 + 热门常用标签一键点贴 */}
-              <div className="inspector-block">
-                <div className="inspector-label">
-                  <Tag size={13} /> {t("Tags", "标签档案")}
-                </div>
-                <div className="inspector-tags">
-                  {tags.length ? (
-                    tags.map((tag) => (
-                      <span className="inspector-tag" key={tag}>
-                        <span>{tag}</span>
-                        <button
-                          type="button"
-                          onClick={() => void handleRemoveTag(tag)}
-                          disabled={tagBusy}
-                          aria-label={t(`Remove tag ${tag}`, `移除标签 ${tag}`)}
-                        >
-                          <X size={10} />
-                        </button>
-                      </span>
-                    ))
-                  ) : (
-                    <span className="inspector-empty">{t("No tags", "暂无标签")}</span>
-                  )}
-                </div>
-                {popularTags.length > 0 ? (
-                  <div className="inspector-quick-tags">
-                    {popularTags
-                      .filter((pt) => !tags.includes(pt.tag))
-                      .slice(0, 8)
-                      .map((pt) => (
-                        <button
-                          type="button"
-                          key={pt.tag}
-                          className="inspector-quick-pill"
-                          onClick={() => void handleAddTag(undefined, pt.tag)}
-                        >
-                          + {pt.tag}
-                        </button>
-                      ))}
-                  </div>
-                ) : null}
-                <form className="inspector-tag-form" onSubmit={(e) => void handleAddTag(e)}>
-                  <input
-                    list="cinevec-popular-tags"
-                    value={tagInput}
-                    onChange={(e) => setTagInput(e.target.value)}
-                    placeholder={t("Add note / tag...", "添加导演注释 / 标签...")}
-                    disabled={tagBusy}
-                  />
-                  <datalist id="cinevec-popular-tags">
-                    {popularTags.map((pt) => (
-                      <option key={pt.tag} value={pt.tag} />
-                    ))}
-                  </datalist>
-                  <button type="submit" disabled={tagBusy || !tagInput.trim()} aria-label={t("Add tag", "添加标签")}>
-                    <Plus size={13} weight="bold" />
-                  </button>
-                </form>
-              </div>
-
-              <div className="inspector-block">
-                <div className="inspector-label">{t("Synopsis & Source", "剧情简介与来源")}</div>
-                {target.plotExcerpt ? (
-                  <blockquote className="inspector-quote">
-                    <span className="quote-badge">{t("Matched Plot Excerpt", "命中的剧情摘要")}</span>
-                    <p>“{target.plotExcerpt}”</p>
-                  </blockquote>
-                ) : null}
-                <textarea
-                  className="inspector-textarea"
-                  rows={3}
-                  value={description}
-                  placeholder={t("Add plot synopsis or description (searchable via Plot Semantic Search)", "补充剧情简介或视频描述（支持按剧情语义检索）")}
-                  onChange={(e) => {
-                    setDescription(e.target.value);
-                    setDescNotice(null);
-                  }}
-                />
-                <div className="inspector-desc-actions">
-                  <button
-                    type="button"
-                    className="inspector-save-btn"
-                    disabled={descBusy}
-                    onClick={() => void handleSaveDescription()}
-                  >
-                    {descBusy ? t("Saving…", "保存中…") : t("Save Description", "保存描述")}
-                  </button>
-                  {descNotice ? <span className="inspector-saved">{descNotice}</span> : null}
-                </div>
-                {target.sourceUrl ? (
-                  <a className="inspector-source-link" href={target.sourceUrl} target="_blank" rel="noreferrer">
-                    <span>{t("Open source", "打开原网页")}: {target.sourceUrl}</span>
-                    <ArrowUpRight size={12} />
-                  </a>
-                ) : null}
-              </div>
-
-              {target.score != null ? (
-                <div className="inspector-block">
-                  <div className="inspector-label">SEMANTIC RELEVANCE</div>
-                  <div className="inspector-score-row">
-                    <strong>{target.score.toFixed(4)}</strong>
-                    <span>
-                      {(hitMethodMap[target.hitSource || ""] &&
-                        t(hitMethodMap[target.hitSource || ""][0], hitMethodMap[target.hitSource || ""][1])) ||
-                        target.hitSource ||
-                        t("Vector Search", "向量检索")}
-                    </span>
-                  </div>
-                  <div className="inspector-score-bar">
-                    <div
-                      className="inspector-score-fill"
-                      style={{ width: `${Math.max(4, Math.min(100, target.score * 100))}%` }}
-                    />
-                  </div>
-                </div>
-              ) : null}
-
-              {target.subtitleExcerpt ? (
-                <div className="inspector-block">
-                  <div className="inspector-label">
-                    <Subtitles size={13} /> {t("Matched Subtitle Cue", "命中的台词 / 字幕片段")}
-                  </div>
-                  <blockquote className="inspector-quote">“{target.subtitleExcerpt}”</blockquote>
-                </div>
-              ) : null}
-
-              {/* 画面人物 */}
-              {assetPeople.length > 0 ? (
-                <div className="inspector-block">
-                  <div className="inspector-label">
-                    <Users size={13} /> {t("People in Frame", "画面人物")} ({assetPeople.length})
-                  </div>
-                  <div className="inspector-people">
-                    {assetPeople.map((p) => (
-                      <Link
-                        key={p.id}
-                        to={`/people?id=${p.id}`}
-                        onClick={onClose}
-                        className="inspector-person-chip"
-                      >
-                        {p.avatar_url ? (
-                          <img src={authorizedMediaUrl(p.avatar_url)} alt={p.display_name} />
-                        ) : (
-                          <Users size={14} />
-                        )}
-                        <span>{p.display_name}</span>
-                      </Link>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
-              {/* 相关资产 / 同人物接着看 */}
-              {related.length > 0 ? (
-                <div className="inspector-block">
-                  <div className="inspector-label">{t("Related / Up Next", "相关资产 / 接着看")}</div>
-                  <div className="inspector-related-grid">
-                    {related.map((item) => {
-                      const thumb = item.video_cover_locator || item.cover_locator || `/api/previews/${item.id}/frames/0`;
-                      const dur = item.kind === "video" ? formatDuration(item.duration_seconds) : null;
-                      return (
-                        <button
-                          type="button"
-                          key={item.id}
-                          className="inspector-related-card"
-                          onClick={() => setOverrideTarget(assetToQuickTarget(item))}
-                          title={item.display_name || item.object_key}
-                        >
-                          <img src={authorizedMediaUrl(thumb)} alt="" loading="lazy" />
-                          {dur ? <span className="duration-badge">{dur}</span> : null}
-                          <span className="inspector-related-name">
-                            {item.display_name || item.object_key.split("/").pop()}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ) : null}
-
-              <div className="inspector-block">
-                <div className="inspector-label">PROVENANCE & VECTOR SPACE</div>
-                <dl className="inspector-meta-list">
-                  <div>
-                    <dt>{t("Asset ID", "资产编号")}</dt>
-                    <dd className="mono">{target.assetId.slice(0, 12)}</dd>
-                  </div>
-                  {durLabel ? (
-                    <div>
-                      <dt>{t("Duration", "视频时长")}</dt>
-                      <dd className="mono">{durLabel}</dd>
+                  {target.score != null ? (
+                    <div className="inspector-block">
+                      <div className="inspector-label">{t("Semantic Relevance", "匹配度")}</div>
+                      <div className="inspector-score-row">
+                        <strong>{target.score.toFixed(4)}</strong>
+                        <span>
+                          {(hitMethodMap[target.hitSource || ""] &&
+                            t(hitMethodMap[target.hitSource || ""][0], hitMethodMap[target.hitSource || ""][1])) ||
+                            target.hitSource ||
+                            t("Vector Search", "向量检索")}
+                        </span>
+                      </div>
+                      <div className="inspector-score-bar">
+                        <div
+                          className="inspector-score-fill"
+                          style={{ width: `${Math.max(4, Math.min(100, target.score * 100))}%` }}
+                        />
+                      </div>
                     </div>
                   ) : null}
-                  {target.objectKey ? (
-                    <div>
-                      <dt>{t("Object Key", "存储对象")}</dt>
-                      <dd className="mono break">{target.objectKey}</dd>
-                    </div>
-                  ) : null}
-                  {target.modelId ? (
-                    <div>
-                      <dt>{t("Vision Model", "视觉模型")}</dt>
-                      <dd>{target.modelId}{target.dim ? ` (${target.dim}D)` : ""}</dd>
-                    </div>
-                  ) : null}
-                  {target.collection ? (
-                    <div>
-                      <dt>{t("Milvus Collection", "Milvus 集合")}</dt>
-                      <dd className="mono break">{target.collection}</dd>
-                    </div>
-                  ) : null}
-                </dl>
-              </div>
 
-              {/* 关联字幕台词时间轴 */}
-              {subtitleCues.length > 0 ? (
-                <div className="inspector-block">
-                  <div className="inspector-label">
-                    <Play size={13} /> {t("Subtitle Timeline", "关联字幕时间轴")} ({subtitleCues.length})
+                  {target.subtitleExcerpt ? (
+                    <div className="inspector-block">
+                      <div className="inspector-label">
+                        <Subtitles size={13} /> {t("Matched Subtitle Cue", "命中的台词 / 字幕片段")}
+                      </div>
+                      <blockquote className="inspector-quote">“{target.subtitleExcerpt}”</blockquote>
+                    </div>
+                  ) : null}
+
+                  <div className="inspector-block">
+                    <div className="inspector-label">{t("File & Index Info", "文件与索引信息")}</div>
+                    <dl className="inspector-meta-list">
+                      <div>
+                        <dt>{t("Asset ID", "文件 ID")}</dt>
+                        <dd className="mono">{target.assetId.slice(0, 12)}</dd>
+                      </div>
+                      {durLabel ? (
+                        <div>
+                          <dt>{t("Duration", "视频时长")}</dt>
+                          <dd className="mono">{durLabel}</dd>
+                        </div>
+                      ) : null}
+                      {target.objectKey ? (
+                        <div>
+                          <dt>{t("Object Key", "文件路径")}</dt>
+                          <dd className="mono break">{target.objectKey}</dd>
+                        </div>
+                      ) : null}
+                      {target.modelId ? (
+                        <div>
+                          <dt>{t("Vision Model", "视觉模型")}</dt>
+                          <dd>{target.modelId}{target.dim ? ` (${target.dim}D)` : ""}</dd>
+                        </div>
+                      ) : null}
+                      {target.collection ? (
+                        <div>
+                          <dt>{t("Milvus Collection", "Milvus 集合")}</dt>
+                          <dd className="mono break">{target.collection}</dd>
+                        </div>
+                      ) : null}
+                    </dl>
                   </div>
-                  <div className="inspector-cues">
-                    {subtitleCues.map((cue) => (
-                      <button
-                        type="button"
-                        key={`${cue.index}-${cue.start}`}
-                        className="inspector-cue-item"
-                        onClick={() => jumpToTime(cue.start)}
-                      >
-                        <span className="cue-time">{fmtTime(cue.start)}</span>
-                        <span className="cue-text">{cue.text}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
+
+                  {subtitleCues.length > 0 ? (
+                    <div className="inspector-block">
+                      <div className="inspector-label">
+                        <Play size={13} /> {t("Subtitle Timeline", "字幕时间轴")} ({subtitleCues.length})
+                      </div>
+                      <div className="inspector-cues">
+                        {subtitleCues.map((cue) => (
+                          <button
+                            type="button"
+                            key={`${cue.index}-${cue.start}`}
+                            className="inspector-cue-item"
+                            onClick={() => jumpToTime(cue.start)}
+                          >
+                            <span className="cue-time">{fmtTime(cue.start)}</span>
+                            <span className="cue-text">{cue.text}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : null}
+                </>
+              )}
             </aside>
           </div>
         </motion.div>

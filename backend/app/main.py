@@ -26,6 +26,7 @@ from app.application.refresh_service import RefreshService
 from app.application.source_service import SourceService
 from app.application.status_service import StatusService
 from app.application.subtitle_service import SubtitleService
+from app.application.watch_folder_service import WatchFolderService
 from app.domain.errors import AppError
 from app.domain.face import FACE_DIM
 from app.infra.cleaner import DefaultFrameCleaner
@@ -601,6 +602,13 @@ def build_container(
         lifecycle=lifecycle,
         api_base_url=api_base_url,
     )
+    watch_folders = WatchFolderService(
+        metadata=metadata,
+        imports=imports,
+        lifecycle=lifecycle,
+        tags=tags,
+        subtitles=subtitles,
+    )
     container = Container(
         settings=settings,
         sources=sources,
@@ -624,6 +632,7 @@ def build_container(
         faces=faces,
         plugin_host=plugin_host,
         meta_index=meta_index,
+        watch_folders=watch_folders,
     )
     dispatcher = JobDispatcher(jobs, settings, work_root=work_dir)
     container_extras = {
@@ -670,9 +679,13 @@ def create_app(
     async def lifespan(app: FastAPI):
         if extras["worker_enabled"]:
             dispatcher.start()
+            if container.watch_folders is not None:
+                container.watch_folders.start()
         try:
             yield
         finally:
+            if container.watch_folders is not None:
+                container.watch_folders.stop()
             dispatcher.stop()
             extras["conn"].close()
 

@@ -1,24 +1,30 @@
 import { authorizationHeader, clearToken, readToken } from "./authStorage";
 import type {
   AppSettings,
+  ArchiveHealthSummary,
   Asset,
   AssetBookmark,
   AssetFacesResponse,
   AssetListResponse,
   Association,
   AuthPublicStatus,
+  ClipItem,
   DashboardResponse,
   DuplicateGroup,
   FaceSearchResponse,
   FrameRecord,
+  GalaxyResponse,
   Job,
   ObjectEntry,
   PersonAssetsResponse,
   PersonSummary,
   PrivacyStatus,
   SearchResponse,
+  SmartCollectionItem,
   Source,
   SystemStatus,
+  TagSummaryItem,
+  WatchedFolderItem,
 } from "./types";
 
 const MOBILE_SERVER_KEY = "cinevec_mobile_server_url";
@@ -217,6 +223,9 @@ export const api = {
       is_private?: boolean;
       series?: string | null;
       attributes?: Record<string, unknown> | null;
+      rating?: number;
+      stack_id?: string | null;
+      stack_primary?: boolean;
     },
   ) => request<Asset>(`/api/assets/${assetId}`, { method: "PATCH", body: JSON.stringify(body) }),
   patchAsset: (
@@ -230,6 +239,9 @@ export const api = {
       is_private?: boolean;
       series?: string | null;
       attributes?: Record<string, unknown> | null;
+      rating?: number;
+      stack_id?: string | null;
+      stack_primary?: boolean;
     },
   ) => request<Asset>(`/api/assets/${assetId}`, { method: "PATCH", body: JSON.stringify(body) }),
   backfillMeta: () => request<{ indexed: number; skipped: number }>("/api/meta/backfill", { method: "POST" }),
@@ -240,6 +252,7 @@ export const api = {
   },
   enqueueVectorize: (assetId: string) =>
     request<{ asset: Asset; job: Job }>(`/api/assets/${assetId}/vectorize`, { method: "POST" }),
+  asset: (assetId: string) => request<Asset>(`/api/assets/${assetId}`),
   retryJob: (id: string) => request<Job>(`/api/jobs/${id}/retry`, { method: "POST" }),
   assets: (opts?: {
     sourceId?: string;
@@ -257,7 +270,17 @@ export const api = {
     untagged?: boolean;
     collectionId?: string;
     recentlyViewed?: boolean;
-    sort?: "recent" | "random" | "duration_desc" | "duration_asc" | "last_viewed";
+    ratingMin?: number;
+    aspectBucket?: string;
+    minResolution?: number;
+    unwatched?: boolean;
+    series?: string;
+    batchId?: string;
+    stackId?: string;
+    collapseStacks?: boolean;
+    tags?: string[];
+    excludeTags?: string[];
+    sort?: "recent" | "random" | "duration_desc" | "duration_asc" | "last_viewed" | "rating_desc";
     limit?: number;
     offset?: number;
   }) => {
@@ -277,19 +300,84 @@ export const api = {
     if (opts?.untagged) params.set("untagged", "true");
     if (opts?.collectionId) params.set("collection_id", opts.collectionId);
     if (opts?.recentlyViewed) params.set("recently_viewed", "true");
+    if (opts?.ratingMin != null && opts.ratingMin > 0) params.set("rating_min", String(opts.ratingMin));
+    if (opts?.aspectBucket) params.set("aspect_bucket", opts.aspectBucket);
+    if (opts?.minResolution != null && opts.minResolution > 0) params.set("min_resolution", String(opts.minResolution));
+    if (opts?.unwatched) params.set("unwatched", "true");
+    if (opts?.series) params.set("series", opts.series);
+    if (opts?.batchId) params.set("batch_id", opts.batchId);
+    if (opts?.stackId) params.set("stack_id", opts.stackId);
+    if (opts?.collapseStacks) params.set("collapse_stacks", "true");
+    for (const tg of opts?.tags || []) params.append("tag", tg);
+    for (const etg of opts?.excludeTags || []) params.append("exclude_tag", etg);
     if (opts?.sort) params.set("sort", opts.sort);
     if (opts?.limit != null) params.set("limit", String(opts.limit));
     if (opts?.offset != null) params.set("offset", String(opts.offset));
     const query = params.toString();
     return request<AssetListResponse>(query ? `/api/assets?${query}` : "/api/assets");
   },
+  shuffleAssets: (opts?: {
+    kind?: string;
+    favoriteOnly?: boolean;
+    pluginId?: string;
+    minDuration?: number;
+    maxDuration?: number;
+    ratingMin?: number;
+    aspectBucket?: string;
+    minResolution?: number;
+    unwatched?: boolean;
+    playableOnly?: boolean;
+    series?: string;
+    tags?: string[];
+    limit?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (opts?.kind) params.set("kind", opts.kind);
+    if (opts?.favoriteOnly) params.set("favorite_only", "true");
+    if (opts?.pluginId) params.set("plugin_id", opts.pluginId);
+    if (opts?.minDuration != null) params.set("min_duration", String(opts.minDuration));
+    if (opts?.maxDuration != null) params.set("max_duration", String(opts.maxDuration));
+    if (opts?.ratingMin != null && opts.ratingMin > 0) params.set("rating_min", String(opts.ratingMin));
+    if (opts?.aspectBucket) params.set("aspect_bucket", opts.aspectBucket);
+    if (opts?.minResolution != null && opts.minResolution > 0) params.set("min_resolution", String(opts.minResolution));
+    if (opts?.unwatched) params.set("unwatched", "true");
+    if (opts?.playableOnly) params.set("playable_only", "true");
+    if (opts?.series) params.set("series", opts.series);
+    for (const tg of opts?.tags || []) params.append("tag", tg);
+    if (opts?.limit != null) params.set("limit", String(opts.limit));
+    const q = params.toString();
+    return request<{ items: Asset[]; limit: number }>(q ? `/api/assets/shuffle?${q}` : "/api/assets/shuffle");
+  },
   objectKeys: (sourceId?: string) =>
     request<{ items: string[] }>(sourceId ? `/api/assets/object-keys?source_id=${encodeURIComponent(sourceId)}` : "/api/assets/object-keys"),
-  batchAssets: (ids: string[], action: "tag" | "exclude" | "vectorize" | "favorite" | "unfavorite" | "private" | "unprivate", tag?: string) =>
-    request<{ ok: boolean; items: Record<string, unknown>[] }>("/api/assets/batch", {
-      method: "POST",
-      body: JSON.stringify({ ids, action, tag: tag ?? null }),
-    }),
+  batchAssets: (
+    ids: string[],
+    action:
+      | "tag"
+      | "remove_tag"
+      | "exclude"
+      | "restore"
+      | "vectorize"
+      | "favorite"
+      | "unfavorite"
+      | "private"
+      | "unprivate"
+      | "add_collection"
+      | "remove_collection"
+      | "set_series"
+      | "set_rating"
+      | "bind_people",
+    extra?: string | { tag?: string; collection_id?: string; series?: string; rating?: number; person_ids?: string[] },
+  ) => {
+    const payload =
+      typeof extra === "string"
+        ? { ids, action, tag: extra }
+        : { ids, action, ...(extra ?? {}) };
+    return request<{ ok: boolean; items?: Record<string, unknown>[]; added?: number; removed?: number }>(
+      "/api/assets/batch",
+      { method: "POST", body: JSON.stringify(payload) },
+    );
+  },
   rebuildPlan: () => request<{ model_mismatch_count: number; rebuildable_count: number; already_ready_count: number }>("/api/rebuild/plan"),
   rebuildQueue: () => request<{ queued_count: number; job_count?: number }>("/api/rebuild/queue", { method: "POST", body: JSON.stringify({ execute: true }) }),
   jobs: (stage?: string) =>
@@ -440,9 +528,27 @@ export const api = {
     }>("/api/settings/api-tokens", { method: "POST", body: JSON.stringify({ name: name || "plugin" }) }),
   revokeApiToken: (id: string) => request<{ ok: boolean }>(`/api/settings/api-tokens/${id}`, { method: "DELETE" }),
   bookmarks: (assetId: string) => request<{ items: AssetBookmark[] }>(`/api/assets/${assetId}/bookmarks`),
-  addBookmark: (assetId: string, body: { start_seconds: number; end_seconds?: number | null; label?: string }) =>
-    request<AssetBookmark>(`/api/assets/${assetId}/bookmarks`, { method: "POST", body: JSON.stringify(body) }),
+  addBookmark: (
+    assetId: string,
+    body: { start_seconds: number; end_seconds?: number | null; label?: string; title?: string; tags?: string[] },
+  ) => request<AssetBookmark>(`/api/assets/${assetId}/bookmarks`, { method: "POST", body: JSON.stringify(body) }),
+  patchBookmark: (
+    bookmarkId: string,
+    body: { start_seconds?: number; end_seconds?: number | null; label?: string; title?: string; tags?: string[] },
+  ) => request<AssetBookmark>(`/api/bookmarks/${bookmarkId}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteBookmark: (bookmarkId: string) => request<{ ok: boolean }>(`/api/bookmarks/${bookmarkId}`, { method: "DELETE" }),
+  clips: (opts?: { personId?: string; tag?: string; series?: string; ratingMin?: number; shuffle?: boolean; limit?: number; offset?: number }) => {
+    const params = new URLSearchParams();
+    if (opts?.personId) params.set("person_id", opts.personId);
+    if (opts?.tag) params.set("tag", opts.tag);
+    if (opts?.series) params.set("series", opts.series);
+    if (opts?.ratingMin != null && opts.ratingMin > 0) params.set("rating_min", String(opts.ratingMin));
+    if (opts?.shuffle) params.set("shuffle", "true");
+    if (opts?.limit != null) params.set("limit", String(opts.limit));
+    if (opts?.offset != null) params.set("offset", String(opts.offset));
+    const q = params.toString();
+    return request<{ items: ClipItem[]; total: number; limit: number; offset: number }>(q ? `/api/clips?${q}` : "/api/clips");
+  },
   privacyStatus: () => request<PrivacyStatus>("/api/privacy/status"),
   setPrivacyPin: (pin: string, currentPin?: string) =>
     request<{ ok: boolean; pin_configured: boolean; unlocked: boolean; unlock_token?: string }>("/api/privacy/pin", {
@@ -461,6 +567,83 @@ export const api = {
     request<{ enabled: boolean }>("/api/jobs/low-power", { method: "PUT", body: JSON.stringify({ enabled }) }),
   duplicates: (threshold = 0.95) =>
     request<{ groups: DuplicateGroup[]; total_groups: number; threshold: number }>(`/api/duplicates?threshold=${threshold}`),
+  mergeDuplicates: (primaryId: string, duplicateIds: string[]) =>
+    request<{ ok: boolean; primary_id: string; merged_ids: string[] }>("/api/duplicates/merge", {
+      method: "POST",
+      body: JSON.stringify({ primary_id: primaryId, duplicate_ids: duplicateIds }),
+    }),
+  stackDuplicates: (primaryId: string, memberIds: string[]) =>
+    request<{ ok: boolean; stack_id: string; primary_id: string; member_ids: string[] }>("/api/duplicates/stack", {
+      method: "POST",
+      body: JSON.stringify({ primary_id: primaryId, member_ids: memberIds }),
+    }),
+  unstackDuplicate: (assetId: string) =>
+    request<{ ok: boolean; asset_id: string }>("/api/duplicates/unstack", {
+      method: "POST",
+      body: JSON.stringify({ asset_id: assetId }),
+    }),
+  ignoreDuplicate: (assetA: string, assetB: string) =>
+    request<{ ok: boolean }>("/api/duplicates/ignore", {
+      method: "POST",
+      body: JSON.stringify({ asset_a: assetA, asset_b: assetB }),
+    }),
+  watchFolders: () => request<{ items: WatchedFolderItem[] }>("/api/watch-folders"),
+  createWatchFolder: (body: {
+    name?: string;
+    path: string;
+    recursive?: boolean;
+    interval_seconds?: number;
+    default_tags?: string[];
+    default_series?: string | null;
+    default_collection_id?: string | null;
+    default_private?: boolean;
+    scan_now?: boolean;
+  }) => request<WatchedFolderItem>("/api/watch-folders", { method: "POST", body: JSON.stringify(body) }),
+  patchWatchFolder: (id: string, body: Record<string, unknown>) =>
+    request<WatchedFolderItem>(`/api/watch-folders/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteWatchFolder: (id: string, purgeAssets = false) =>
+    request<{ ok: boolean }>(`/api/watch-folders/${id}?purge_assets=${purgeAssets}`, { method: "DELETE" }),
+  scanWatchFolder: (id: string) =>
+    request<{ status: string; added: number; removed: number; updated: number; total_scanned: number; message?: string }>(
+      `/api/watch-folders/${id}/scan`,
+      { method: "POST" },
+    ),
+  smartCollections: () => request<{ items: SmartCollectionItem[] }>("/api/smart-collections"),
+  createSmartCollection: (body: { name: string; icon?: string; filter: Record<string, unknown>; sort_by?: string }) =>
+    request<SmartCollectionItem>("/api/smart-collections", { method: "POST", body: JSON.stringify(body) }),
+  patchSmartCollection: (id: string, body: Record<string, unknown>) =>
+    request<SmartCollectionItem>(`/api/smart-collections/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteSmartCollection: (id: string) =>
+    request<{ deleted: boolean }>(`/api/smart-collections/${id}`, { method: "DELETE" }),
+  smartCollectionAssets: (id: string, opts?: { limit?: number; offset?: number }) => {
+    const p = new URLSearchParams();
+    if (opts?.limit != null) p.set("limit", String(opts.limit));
+    if (opts?.offset != null) p.set("offset", String(opts.offset));
+    const q = p.toString();
+    return request<AssetListResponse>(q ? `/api/smart-collections/${id}/assets?${q}` : `/api/smart-collections/${id}/assets`);
+  },
+  patchCollection: (id: string, body: { name?: string; description?: string }) =>
+    request<{ id: string; name: string; description: string; item_count: number }>(`/api/collections/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  tagsSummary: () => request<{ items: TagSummaryItem[] }>("/api/tags/summary"),
+  renameTag: (oldName: string, newName: string) =>
+    request<{ ok: boolean; affected: number }>("/api/tags/rename", {
+      method: "POST",
+      body: JSON.stringify({ old_name: oldName, new_name: newName }),
+    }),
+  mergeTags: (sourceTags: string[], targetTag: string) =>
+    request<{ ok: boolean; merged_count: number }>("/api/tags/merge", {
+      method: "POST",
+      body: JSON.stringify({ source_tags: sourceTags, target_tag: targetTag }),
+    }),
+  patchTagDef: (tag: string, body: { canonical_name?: string | null; parent_tag?: string | null; color?: string | null }) =>
+    request<Record<string, unknown>>(`/api/tags/${encodeURIComponent(tag)}`, { method: "PATCH", body: JSON.stringify(body) }),
+  cleanupOrphanTags: () => request<{ ok: boolean; removed: number }>("/api/tags/cleanup", { method: "POST" }),
+  archiveHealth: () => request<ArchiveHealthSummary>("/api/health/archive"),
+  exportMetadataSnapshot: () => request<Record<string, unknown>>("/api/export/metadata.json"),
+  retryFailedJobs: () => request<{ ok: boolean; retried: number }>("/api/jobs/retry-failed", { method: "POST" }),
   resolvePlay: (assetId: string, startSeconds = 0) =>
     request<{ mode: string; play_url: string | null; external_url: string | null; ttl?: number | null; error?: string }>(
       `/api/assets/${assetId}/resolve-play`,
@@ -556,6 +739,13 @@ export const api = {
       `/api/plugins/installed/${pluginId}/daemon/stop`,
       { method: "POST" },
     ),
+  galaxy: (opts?: { limit?: number; kind?: string }) => {
+    const qs = new URLSearchParams();
+    if (opts?.limit) qs.set("limit", String(opts.limit));
+    if (opts?.kind) qs.set("kind", opts.kind);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<GalaxyResponse>(`/api/galaxy${suffix}`);
+  },
 };
 
 

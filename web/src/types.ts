@@ -51,6 +51,16 @@ export type Asset = {
   last_viewed_at?: string | null;
   series?: string | null;
   attributes?: Record<string, unknown> | null;
+  rating?: number;
+  width?: number | null;
+  height?: number | null;
+  aspect_bucket?: string | null;
+  batch_id?: string | null;
+  norm_code?: string | null;
+  watch_count?: number;
+  stack_id?: string | null;
+  stack_primary?: boolean;
+  stack_count?: number;
   tags_count?: number;
   external_ref?: Record<string, unknown> | null;
   source_url?: string | null;
@@ -352,6 +362,16 @@ export type SearchHit = {
   plot_excerpt?: string | null;
   plot_score?: number | null;
   visual_score?: number | null;
+  match_reason?: string | null;
+  rating?: number;
+  width?: number | null;
+  height?: number | null;
+  aspect_bucket?: string | null;
+  batch_id?: string | null;
+  norm_code?: string | null;
+  watch_count?: number;
+  stack_id?: string | null;
+  stack_primary?: boolean;
   subtitle_hits?: { unit_index: number; time_seconds: number | null; score: number; excerpt?: string | null }[];
   person_id?: string | null;
   person_name?: string | null;
@@ -628,7 +648,69 @@ export type AssetBookmark = {
   start_seconds: number;
   end_seconds: number | null;
   label: string;
+  title?: string;
+  tags?: string[];
   created_at: string;
+  updated_at?: string | null;
+};
+
+export type ClipItem = AssetBookmark & {
+  asset_display_name: string;
+  asset_kind: string;
+  duration_seconds: number | null;
+  series?: string | null;
+  rating?: number;
+  is_favorite?: boolean;
+  is_private?: boolean;
+};
+
+export type WatchedFolderItem = {
+  id: string;
+  name: string;
+  path: string;
+  enabled: boolean;
+  recursive: boolean;
+  interval_seconds: number;
+  default_tags: string[];
+  default_series?: string | null;
+  default_collection_id?: string | null;
+  default_private: boolean;
+  last_scan_at?: string | null;
+  last_status: string;
+  last_message: string;
+  last_added: number;
+  last_removed: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type SmartCollectionItem = {
+  id: string;
+  name: string;
+  icon: string;
+  filter: Record<string, unknown>;
+  sort_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type TagSummaryItem = {
+  tag: string;
+  count: number;
+  canonical_name?: string | null;
+  parent_tag?: string | null;
+  color?: string | null;
+};
+
+export type ArchiveHealthSummary = {
+  total_assets: number;
+  excluded_count: number;
+  untagged_count: number;
+  no_description_count: number;
+  no_cover_count: number;
+  source_invalid_count: number;
+  failed_jobs_count: number;
+  storage_by_origin: { origin: string; count: number; bytes: number }[];
 };
 
 export type PrivacyStatus = {
@@ -641,4 +723,36 @@ export type DuplicateGroup = {
   reason: string;
   score: number;
   items: Asset[];
+};
+
+export type GalaxyNode = {
+  id: string;
+  title: string;
+  kind: string;
+  cover_locator?: string | null;
+  video_cover_locator?: string | null;
+  duration_seconds?: number | null;
+  series?: string | null;
+  tags?: string[];
+  rating?: number;
+  is_favorite?: boolean;
+  x: number;
+  y: number;
+  z: number;
+  has_vector: boolean;
+};
+
+export type GalaxyLink = {
+  source: number;
+  target: number;
+  weight: number;
+  reason: "semantic" | "series";
+};
+
+export type GalaxyResponse = {
+  nodes: GalaxyNode[];
+  links: GalaxyLink[];
+  semantic_ready: boolean;
+  node_count: number;
+  vector_count: number;
 };

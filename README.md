@@ -242,6 +242,13 @@ cd web && npm install && npm run dev
 
 ## 📝 Changelog
 
+### 2026/12/23 (`v3.0`)
+- **3D Semantic Galaxy**: Added a new `Galaxy` view on the homepage powered by lightweight PCA projection of existing vectors. Hover any card to illuminate related items and golden constellation lines; highlights search hits automatically.
+- **Local Watched Folders**: Monitor local folders under **Settings → Watched Folders** to auto-sync added and deleted files with zero-copy playback (original files are never touched).
+- **Custom Player & Cleaner UI**: Replaced the native video control bar with a dark-gold scrubber featuring hover thumbnail previews and hit/bookmark ticks; streamlined the Screening Room top bar & details panel (`Basic` / `More`), grouped Settings into tabs, and moved Library filters into a collapsible drawer.
+- **Search & Library Upgrades**: Added drag-to-crop visual search, `Exact Code` match boosting, Smart Collections, Highlight Clips wall, variant stacking, Tag Manager, People pagination, `Ctrl+K` quick palette, and read-only SQLite WAL concurrency.
+- **Plugin Host Enhancement**: Automatically passes `CINEVEC_FFMPEG_PATH` to plugins so plugins like CineChat can generate video thumbnails without requiring a separate system FFmpeg install.
+
 ### 2026/12/22 (`v2.4`)
 - **Semantic Plot / Synopsis Search (`[All | Visual | Plot]`)**: Reuses `google/embeddinggemma-2` with zero extra model overhead to index `description`, `series`, `attributes`, `tags`, and `people` into an isolated Milvus `meta` collection. Supports dual-path RRF fusion, live millisecond re-indexing on edits (deletes old plot vectors and inserts new ones without re-extracting frames), and `POST /api/meta/backfill`.
 - **Extended Universal Import API**: Added `series`, `attributes` (arbitrary key-value metadata), `is_private`, `is_favorite`, and `people[].avatar_base64` to `POST /api/v1/imports` and `PATCH /api/v1/assets/{id}`.

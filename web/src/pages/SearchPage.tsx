@@ -15,12 +15,14 @@ import {
   ArrowRight,
   ArrowUpRight,
   ClockCounterClockwise,
+  Crop,
   Cube,
   FilmStrip,
   ImageSquare,
   MagnifyingGlass,
   Plus,
   SlidersHorizontal,
+  Sparkle,
   SpinnerGap,
   SquaresFour,
   Star,
@@ -32,20 +34,22 @@ import { usePrivacy } from "../PrivacyContext";
 import { translate, useI18n, type Lang } from "../i18n";
 import { SEARCH_EXAMPLES } from "../i18nDict";
 import CinemaSelect from "../components/CinemaSelect";
+import ImageCropModal from "../components/ImageCropModal";
 import ArcIndicator from "../cinema/ArcIndicator";
 import CinemaCarousel, { type CinemaCarouselHandle, type CinemaSlideItem } from "../cinema/CinemaCarousel";
+import SemanticGalaxy from "../cinema/SemanticGalaxy";
 import ScreeningRoom, { type ScreeningTarget } from "../cinema/ScreeningRoom";
 import AddFlow from "../components/AddFlow";
 import { AnimatedNumber, Banner, Empty, Segmented } from "../components/ui";
 import { formatScrubTime, useVideoScrub } from "../components/useVideoScrub";
 import { EASE, spring } from "../motion";
 import { formatDuration } from "../utils/formatDuration";
-import type { Asset, DetectedFaceChoice, LexicalHit, PersonSummary, PopularTag, SearchHit, SearchResponse, SystemStatus } from "../types";
+import type { Asset, DetectedFaceChoice, GalaxyNode, GalaxyResponse, LexicalHit, PersonSummary, PopularTag, SearchHit, SearchResponse, SystemStatus } from "../types";
 
 type Mode = "semantic" | "face" | "lexical";
 type SearchScope = "all" | "visual" | "plot";
 type HitFilter = "all" | "image" | "video";
-type ViewMode = "cinema" | "grid";
+type ViewMode = "cinema" | "galaxy" | "grid";
 
 function getSourceLabel(lang: Lang, key: string) {
   const map: Record<string, [string, string]> = {
@@ -55,6 +59,9 @@ function getSourceLabel(lang: Lang, key: string) {
     face: ["Face Match", "人脸匹配"],
     mixed: ["Visual + Plot", "画面 + 剧情"],
     visual_only: ["Visual only", "仅画面"],
+    plot_only: ["Plot only", "仅剧情"],
+    visual_and_plot: ["Visual + Plot", "画面 + 剧情"],
+    exact_code: ["Exact Code", "编号精确命中"],
     subtitle_only: ["Subtitle only", "仅字幕"],
     visual_and_subtitle: ["Visual + Subtitle", "画面 + 字幕"],
   };
@@ -228,6 +235,12 @@ export default function SearchPage() {
   const [pluginIds, setPluginIds] = useState<string[]>([]);
   const [pluginFilter, setPluginFilter] = useState<string>("");
   const [durationBucket, setDurationBucket] = useState<"all" | "short" | "medium" | "long">("all");
+  const [ratingMin, setRatingMin] = useState<number>(0);
+  const [aspectBucket, setAspectBucket] = useState<string>("");
+  const [unwatchedOnly, setUnwatchedOnly] = useState(false);
+  const [playableOnly, setPlayableOnly] = useState(false);
+  const [excludeTagsInput, setExcludeTagsInput] = useState("");
+  const [cropOpen, setCropOpen] = useState(false);
   const [personPickerOpen, setPersonPickerOpen] = useState(false);
   const [personFilterQuery, setPersonFilterQuery] = useState("");
 
@@ -245,6 +258,29 @@ export default function SearchPage() {
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [scrollFloat, setScrollFloat] = useState(0);
+  const [galaxyData, setGalaxyData] = useState<GalaxyResponse | null>(null);
+  const [galaxyLoading, setGalaxyLoading] = useState(false);
+
+  useEffect(() => {
+    if (viewMode !== "galaxy") return;
+    if (galaxyData !== null) return;
+    let cancelled = false;
+    setGalaxyLoading(true);
+    void api
+      .galaxy({ limit: 120 })
+      .then((res) => {
+        if (!cancelled) setGalaxyData(res);
+      })
+      .catch(() => {
+        if (!cancelled) setGalaxyData({ nodes: [], links: [], semantic_ready: false, node_count: 0, vector_count: 0 });
+      })
+      .finally(() => {
+        if (!cancelled) setGalaxyLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [viewMode, galaxyData]);
 
   const loadBootstrap = useCallback(() => {
     void api.status().then(setStatus).catch(() => setStatus(null));
@@ -345,6 +381,16 @@ export default function SearchPage() {
     return peopleList.filter((p) => idSet.has(p.id));
   }, [peopleList, selectedPersonIds]);
 
+  const excludedPeople = useMemo(() => {
+    const idSet = new Set(excludePersonIds);
+    return peopleList.filter((p) => idSet.has(p.id));
+  }, [peopleList, excludePersonIds]);
+
+  const parsedExcludeTags = useMemo(
+    () => excludeTagsInput.split(/[,，]/).map((s) => s.trim()).filter(Boolean),
+    [excludeTagsInput],
+  );
+
   function togglePersonSelection(pid: string) {
     setExcludePersonIds((prev) => prev.filter((id) => id !== pid));
     setSelectedPersonIds((prev) =>
@@ -361,7 +407,17 @@ export default function SearchPage() {
 
   async function shuffleShowcase() {
     try {
-      const data = await api.assets({ excluded: false, sort: "random", limit: 24 });
+      const data = await api.shuffleAssets({
+        favoriteOnly: favoriteOnly || undefined,
+        pluginId: pluginFilter || undefined,
+        minDuration: durationBucket === "medium" ? 60 : durationBucket === "long" ? 300 : undefined,
+        maxDuration: durationBucket === "short" ? 60 : durationBucket === "medium" ? 300 : undefined,
+        ratingMin: ratingMin || undefined,
+        aspectBucket: aspectBucket || undefined,
+        unwatched: unwatchedOnly || undefined,
+        playableOnly: playableOnly || undefined,
+        limit: 24,
+      });
       setShowcaseAssets(data.items || []);
       setActiveIndex(0);
       setScrollFloat(0);
@@ -398,9 +454,68 @@ export default function SearchPage() {
     ...(excludePersonIds.length > 0 ? { exclude_person_ids: excludePersonIds } : {}),
     ...(favoriteOnly ? { favorite_only: true } : {}),
     ...(pluginFilter ? { plugin_id: pluginFilter } : {}),
+    ...(ratingMin > 0 ? { rating_min: ratingMin } : {}),
+    ...(aspectBucket ? { aspect_bucket: aspectBucket } : {}),
+    ...(unwatchedOnly ? { unwatched: true } : {}),
+    ...(playableOnly ? { playable_only: true } : {}),
+    ...(parsedExcludeTags.length > 0 ? { exclude_tags: parsedExcludeTags } : {}),
     ...(mode === "semantic" && !imageFile ? { search_scope: searchScope } : {}),
     ...durationRange,
   };
+
+  const canSubmit =
+    mode === "face"
+      ? Boolean(imageFile)
+      : mode === "semantic"
+        ? Boolean(imageFile || query.trim())
+        : Boolean(query.trim());
+
+  const runActiveSearch = useCallback(async () => {
+    if (!canSubmit) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (mode === "semantic") {
+        if (imageFile) {
+          setResult(await api.searchImage(imageFile, { ...extra, query: query.trim() || undefined }));
+        } else {
+          setResult(await api.search(query, extra));
+        }
+      } else if (mode === "face") {
+        if (!imageFile) return;
+        const data = await api.searchFace(imageFile, { ...extra, face_index: selectedFaceIndex });
+        setResult(data);
+        setDetectedFaces(data.detected_faces || []);
+        setSelectedFaceIndex(data.selected_face_index ?? (data.detected_faces?.length ? 0 : null));
+        setFaceMessage(data.message || null);
+      } else {
+        const data = await api.lexicalSearch(query);
+        setLexicalNote((data.notes || []).join(" "));
+        setLexicalItems(data.items as LexicalHit[]);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("No results, or search is not connected yet", "未找到匹配结果，或搜索服务未就绪"));
+    } finally {
+      setBusy(false);
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    mode, query, imageFile, selectedFaceIndex, topN, threshold, personMode,
+    selectedPersonIds, excludePersonIds, favoriteOnly, pluginFilter, durationBucket,
+    ratingMin, aspectBucket, unwatchedOnly, playableOnly, parsedExcludeTags, searchScope,
+  ]);
+
+  const filterKey = `${favoriteOnly}-${pluginFilter}-${durationBucket}-${ratingMin}-${aspectBucket}-${unwatchedOnly}-${playableOnly}-${excludePersonIds.join(",")}-${selectedPersonIds.join(",")}-${personMode}-${parsedExcludeTags.join(",")}-${searchScope}`;
+  const prevFilterKeyRef = useRef(filterKey);
+  useEffect(() => {
+    if (prevFilterKeyRef.current === filterKey) return;
+    prevFilterKeyRef.current = filterKey;
+    if (!result || !canSubmit || busy) return;
+    const timer = window.setTimeout(() => {
+      void runActiveSearch();
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [filterKey, result, canSubmit, busy, runActiveSearch]);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
@@ -442,7 +557,7 @@ export default function SearchPage() {
         setLexicalItems(data.items as LexicalHit[]);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("No results, or search is not connected yet", "没搜到，或检索还没接通"));
+      setError(err instanceof Error ? err.message : t("No results, or search is not connected yet", "未找到匹配结果，或搜索服务未就绪"));
     } finally {
       setBusy(false);
     }
@@ -477,7 +592,7 @@ export default function SearchPage() {
     try {
       setResult(await api.searchImage(file, extra));
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("No results, or search is not connected yet", "没搜到，或检索还没接通"));
+      setError(err instanceof Error ? err.message : t("No results, or search is not connected yet", "未找到匹配结果，或搜索服务未就绪"));
     } finally {
       setBusy(false);
     }
@@ -489,12 +604,6 @@ export default function SearchPage() {
     event.currentTarget.style.setProperty("--spot-y", `${event.clientY - rect.top}px`);
   }
 
-  const canSubmit =
-    mode === "face"
-      ? Boolean(imageFile)
-      : mode === "semantic"
-        ? Boolean(imageFile || query.trim())
-        : Boolean(query.trim());
   const searched = Boolean(result || lexicalItems);
   const canVisual = Boolean(connected && (indexedTotal ?? 0) > 0);
 
@@ -538,7 +647,7 @@ export default function SearchPage() {
           title: target.title,
           kind: item.kind,
           coverUrl: target.coverLocator || `/api/previews/${item.id}/frames/0`,
-          hitSource: item.vectorize ? t("Indexed", "已建索引") : t("Catalog only", "仅登记"),
+          hitSource: item.vectorize ? t("Indexed", "已建索引") : t("Catalog only", "未建索引"),
           sourceMissing: item.source_deleted === true,
         });
         map.set(item.id, target);
@@ -552,7 +661,7 @@ export default function SearchPage() {
           title: target.title,
           kind: item.kind,
           coverUrl: target.coverLocator || `/api/previews/${item.id}/frames/0`,
-          hitSource: item.vectorize ? t("Archive Reel", "馆藏展映") : t("Pending index", "待向量化"),
+          hitSource: item.vectorize ? t("Archive Reel", "全部推荐") : t("Pending index", "待建立索引"),
           sourceMissing: item.source_deleted === true,
         });
         map.set(item.id, target);
@@ -576,6 +685,45 @@ export default function SearchPage() {
     if (item) openSlideById(item.assetId);
   }, [slides, activeIndex, openSlideById]);
 
+  const galaxyHighlightIds = useMemo(() => {
+    if (result) {
+      return new Set(visibleHits.map((h) => h.asset_id));
+    }
+    if (lexicalItems) {
+      return new Set(lexicalItems.map((it) => it.id));
+    }
+    return null;
+  }, [result, visibleHits, lexicalItems]);
+
+  const openGalaxyNode = useCallback(
+    (node: GalaxyNode) => {
+      const existing = screeningMap.get(node.id);
+      if (existing) {
+        setScreening(existing);
+        return;
+      }
+      setScreening({
+        assetId: node.id,
+        kind: node.kind,
+        title: node.title,
+        coverLocator: node.cover_locator ?? null,
+        videoCoverLocator: node.video_cover_locator ?? node.cover_locator ?? null,
+        series: node.series ?? null,
+        tags: node.tags ?? [],
+        rating: node.rating ?? 0,
+        isFavorite: node.is_favorite ?? false,
+        durationSeconds: node.duration_seconds ?? null,
+      });
+      void api
+        .asset(node.id)
+        .then((full) => {
+          setScreening((cur) => (cur && cur.assetId === node.id ? assetToTarget(full) : cur));
+        })
+        .catch(() => undefined);
+    },
+    [screeningMap],
+  );
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (viewMode !== "cinema" || screening || addOpen) return;
@@ -591,6 +739,17 @@ export default function SearchPage() {
       } else if (event.key === "Enter" && slides.length > 0) {
         event.preventDefault();
         openActiveSlide();
+      } else if ((event.key === "s" || event.key === "S") && slides.length > 0) {
+        event.preventDefault();
+        const current = slides[((activeIndex % slides.length) + slides.length) % slides.length];
+        if (current) {
+          const target = screeningMap.get(current.assetId);
+          if (target) {
+            const nextFav = !target.isFavorite;
+            target.isFavorite = nextFav;
+            void api.updateAsset(current.assetId, { is_favorite: nextFav }).catch(() => undefined);
+          }
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -609,7 +768,7 @@ export default function SearchPage() {
       };
     } else if (!canVisual) {
       idleEmpty = {
-        title: t("Visual search is not ready yet", "现在还不能按画面搜"),
+        title: t("Visual search is not ready yet", "暂不支持按画面搜索"),
         body: connected
           ? pendingTotal > 0
             ? t("Files are still extracting frames or embeddings. You can search by filename or tags in the meantime.", "有文件还在抽帧或编码。可以先用「文件名 / 标签」。")
@@ -617,7 +776,7 @@ export default function SearchPage() {
           : t("Text and image search require both the embedding model and Milvus to be ready. You can use Lexical search meanwhile.", "文字和图片搜索需要模型和索引都接通。可以先用「文件名 / 标签」。"),
         action: connected
           ? pendingTotal > 0
-            ? { to: "/activity", label: t("Go to Activity", "去仪表盘") }
+            ? { to: "/activity", label: t("Go to Activity", "去任务中心") }
             : { to: "/library", label: t("Go to Library", "去资料库") }
           : { to: "/settings", label: t("Go to Settings", "去设置") },
       };
@@ -707,7 +866,7 @@ export default function SearchPage() {
             <div className="stage-status-chip">
               <span className="status-tag">LEXICAL MATCH</span>
               <strong>{lexicalItems.length}</strong>
-              <span>{t("matching assets", "个匹配档案")}</span>
+              <span>{t("matching assets", "条结果")}</span>
             </div>
           ) : (
             <div className="stage-status-chip">
@@ -739,7 +898,7 @@ export default function SearchPage() {
           {searched ? (
             <button type="button" className="stage-reset-btn" onClick={resetResults}>
               <ArrowCounterClockwise size={13} />
-              <span>{t("Back to Reel", "返回展映")}</span>
+              <span>{t("Back to Reel", "返回首页")}</span>
             </button>
           ) : null}
         </div>
@@ -770,10 +929,10 @@ export default function SearchPage() {
               type="button"
               className="stage-reset-btn"
               onClick={() => void shuffleShowcase()}
-              title={t("Shuffle archive reel", "随机漫步换一批展映")}
+              title={t("Shuffle archive reel", "随机换一批")}
             >
               <ArrowCounterClockwise size={13} />
-              <span>{t("Shuffle", "随机漫步")}</span>
+              <span>{t("Shuffle", "换一批")}</span>
             </button>
           ) : null}
           <div className="view-mode-switch" data-tour="view-toggle" role="group" aria-label={t("View mode", "视图切换")}>
@@ -787,11 +946,19 @@ export default function SearchPage() {
             </button>
             <button
               type="button"
+              className={viewMode === "galaxy" ? "active" : ""}
+              onClick={() => setViewMode("galaxy")}
+            >
+              <Sparkle size={14} weight={viewMode === "galaxy" ? "fill" : "regular"} />
+              <span>{t("Galaxy", "星海")}</span>
+            </button>
+            <button
+              type="button"
               className={viewMode === "grid" ? "active" : ""}
               onClick={() => setViewMode("grid")}
             >
               <SquaresFour size={14} weight={viewMode === "grid" ? "fill" : "regular"} />
-              <span>{t("Film Grid", "胶片网格")}</span>
+              <span>{t("Film Grid", "网格视图")}</span>
             </button>
           </div>
         </div>
@@ -818,7 +985,7 @@ export default function SearchPage() {
           {busy ? (
             <div className="stage-center-state">
               <SpinnerGap size={28} className="spin" />
-              <p>{t("Traversing semantic vector space...", "正在穿透高维语义空间...")}</p>
+              <p>{t("Traversing semantic vector space...", "正在搜索...")}</p>
             </div>
           ) : slides.length > 0 ? (
             <>
@@ -863,7 +1030,38 @@ export default function SearchPage() {
           ) : (
             <div className="stage-center-state">
               <Empty title={t("No frames match this filter", "当前筛选条件没有匹配画面")}>
-                <button type="button" className="btn" onClick={resetResults}>{t("Show Full Reel", "返回全部展映")}</button>
+                <button type="button" className="btn" onClick={resetResults}>{t("Show Full Reel", "显示全部")}</button>
+              </Empty>
+            </div>
+          )}
+        </section>
+      ) : viewMode === "galaxy" ? (
+        <section className="cinema-webgl-stage" aria-label={t("3D Semantic Galaxy", "3D 语义星海")}>
+          {galaxyLoading && !galaxyData ? (
+            <div className="stage-center-state">
+              <SpinnerGap size={28} className="spin" />
+              <p>{t("Projecting semantic constellation...", "正在构建语义星海...")}</p>
+            </div>
+          ) : galaxyData && galaxyData.nodes.length > 0 ? (
+            <SemanticGalaxy
+              nodes={galaxyData.nodes}
+              links={galaxyData.links}
+              semanticReady={galaxyData.semantic_ready}
+              highlightIds={galaxyHighlightIds}
+              paused={Boolean(screening || addOpen)}
+              onSelect={openGalaxyNode}
+            />
+          ) : (
+            <div className="stage-center-state">
+              <Empty
+                title={t("No stars in the galaxy yet", "星海暂时还是空的")}
+                action={
+                  <button type="button" className="btn primary" onClick={() => setAddOpen(true)}>
+                    {t("Import Media", "添加资源")}
+                  </button>
+                }
+              >
+                {t("Import images or videos to illuminate your semantic constellation.", "导入图片或视频后，即可在这里漫游你的语义星海。")}
               </Empty>
             </div>
           )}
@@ -888,9 +1086,9 @@ export default function SearchPage() {
                       <div className="result-block-head">
                         <span className="eyebrow">
                           {hitFilter === "image"
-                            ? t("Image Frames", "图片帧")
+                            ? t("Image Frames", "图片")
                             : hitFilter === "video"
-                              ? t("Video Reels", "视频卷")
+                              ? t("Video Reels", "视频")
                               : t("Ranked Matches", "相关度排序")}
                         </span>
                         <span className="result-count">{visibleHits.length}</span>
@@ -925,7 +1123,7 @@ export default function SearchPage() {
           ) : slides.length > 0 ? (
             <div className="results">
               <div className="result-block-head" style={{ marginBottom: 18 }}>
-                <span className="eyebrow">{t("ARCHIVE SHOWCASE · RECENT MEDIA", "ARCHIVE SHOWCASE · 最近档案")}</span>
+                <span className="eyebrow">{t("ARCHIVE SHOWCASE · RECENT MEDIA", "最近添加")}</span>
                 <span className="result-count">{slides.length}</span>
               </div>
               <div className={`hit-grid${denseGrid ? " dense" : ""}`}>
@@ -1014,17 +1212,17 @@ export default function SearchPage() {
                       type="button"
                       className={personMode === "or" ? "active" : ""}
                       onClick={() => setPersonMode("or")}
-                      title={t("Union: match any selected person", "并集：包含任意所选人物")}
+                      title={t("Union: match any selected person", "包含任一：匹配任意选中人物")}
                     >
-                      {t("OR", "并集")}
+                      {t("OR", "包含任一")}
                     </button>
                     <button
                       type="button"
                       className={personMode === "and" ? "active" : ""}
                       onClick={() => setPersonMode("and")}
-                      title={t("Intersection: co-appearance of all selected", "交集：同时同框")}
+                      title={t("Intersection: co-appearance of all selected", "同时出现：所有选中人物同框")}
                     >
-                      {t("AND", "交集")}
+                      {t("AND", "同时出现")}
                     </button>
                   </div>
                 ) : null}
@@ -1130,11 +1328,11 @@ export default function SearchPage() {
                 />
               </label>
               <div className="dock-tune-pills">
-                <span>{t("Strictness", "严格度")}</span>
+                <span>{t("Strictness", "匹配精度")}</span>
                 <div className="person-mode-switch">
                   {[
                     { val: "0", label: t("Loose", "宽松") },
-                    { val: "0.22", label: t("Balanced", "推荐") },
+                    { val: "0.22", label: t("Balanced", "适中") },
                     { val: "0.32", label: t("Strict", "严格") },
                   ].map((opt) => (
                     <button
@@ -1179,12 +1377,66 @@ export default function SearchPage() {
                   ariaLabel={t("Source plugin", "来源插件")}
                 />
               ) : null}
+              <CinemaSelect
+                compact
+                value={String(ratingMin)}
+                options={[
+                  { value: "0", label: t("Any rating", "不限评分") },
+                  { value: "3", label: "3★+" },
+                  { value: "4", label: "4★+" },
+                  { value: "5", label: "5★" },
+                ]}
+                onChange={(val) => setRatingMin(Number(val) || 0)}
+                ariaLabel={t("Minimum rating", "最低评分")}
+              />
+              <CinemaSelect
+                compact
+                value={aspectBucket}
+                options={[
+                  { value: "", label: t("Any aspect", "不限画幅") },
+                  { value: "landscape", label: t("Landscape 16:9", "横屏") },
+                  { value: "portrait", label: t("Portrait 9:16", "竖屏") },
+                  { value: "square", label: t("Square", "方图") },
+                ]}
+                onChange={(val) => setAspectBucket(val)}
+                ariaLabel={t("Aspect ratio", "画幅比例")}
+              />
+              <button
+                type="button"
+                className={`dock-filter-pill${unwatchedOnly ? " active" : ""}`}
+                onClick={() => setUnwatchedOnly((v) => !v)}
+              >
+                {t("Unwatched", "未观看")}
+              </button>
+              <button
+                type="button"
+                className={`dock-filter-pill${playableOnly ? " active" : ""}`}
+                onClick={() => setPlayableOnly((v) => !v)}
+              >
+                {t("Playable only", "仅可在线播放")}
+              </button>
+              <input
+                type="text"
+                className="input"
+                style={{ width: 150, height: 32, fontSize: 12, padding: "0 10px" }}
+                value={excludeTagsInput}
+                onChange={(e) => setExcludeTagsInput(e.target.value)}
+                placeholder={t("Exclude tags (-tag1,tag2)", "排除标签（逗号分隔）")}
+              />
             </motion.div>
           ) : null}
         </AnimatePresence>
 
-        {mode === "semantic" && selectedPeople.length > 0 && !personPickerOpen ? (
-          <div className="selected-people-bar" role="region" aria-label={t("Selected people", "已选人物")}>
+        {mode === "semantic" &&
+        (selectedPeople.length > 0 ||
+          excludedPeople.length > 0 ||
+          ratingMin > 0 ||
+          Boolean(aspectBucket) ||
+          unwatchedOnly ||
+          playableOnly ||
+          parsedExcludeTags.length > 0) &&
+        !personPickerOpen ? (
+          <div className="selected-people-bar" role="region" aria-label={t("Active filters", "已选过滤条件")}>
             {selectedPeople.map((p) => (
               <span key={p.id} className="person-filter-chip">
                 {p.avatar_url ? (
@@ -1202,10 +1454,67 @@ export default function SearchPage() {
                 </button>
               </span>
             ))}
+            {excludedPeople.map((p) => (
+              <span key={`ex-${p.id}`} className="person-filter-chip is-exclude">
+                <span>− {p.display_name}</span>
+                <button
+                  type="button"
+                  onClick={() => toggleExcludePerson(p.id)}
+                  aria-label={t("Remove excluded person", "取消排除人物")}
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+            {parsedExcludeTags.map((tg) => (
+              <span key={`extag-${tg}`} className="person-filter-chip is-exclude">
+                <span>− #{tg}</span>
+              </span>
+            ))}
+            {ratingMin > 0 ? (
+              <span className="person-filter-chip">
+                <span>{ratingMin}★+</span>
+                <button type="button" onClick={() => setRatingMin(0)} aria-label="Clear rating">
+                  <X size={12} />
+                </button>
+              </span>
+            ) : null}
+            {aspectBucket ? (
+              <span className="person-filter-chip">
+                <span>{aspectBucket}</span>
+                <button type="button" onClick={() => setAspectBucket("")} aria-label="Clear aspect">
+                  <X size={12} />
+                </button>
+              </span>
+            ) : null}
+            {unwatchedOnly ? (
+              <span className="person-filter-chip">
+                <span>{t("Unwatched", "未看")}</span>
+                <button type="button" onClick={() => setUnwatchedOnly(false)} aria-label="Clear unwatched">
+                  <X size={12} />
+                </button>
+              </span>
+            ) : null}
+            {playableOnly ? (
+              <span className="person-filter-chip">
+                <span>{t("Playable", "可播放")}</span>
+                <button type="button" onClick={() => setPlayableOnly(false)} aria-label="Clear playable">
+                  <X size={12} />
+                </button>
+              </span>
+            ) : null}
             <button
               type="button"
               className="person-filter-chip"
-              onClick={() => setSelectedPersonIds([])}
+              onClick={() => {
+                setSelectedPersonIds([]);
+                setExcludePersonIds([]);
+                setRatingMin(0);
+                setAspectBucket("");
+                setUnwatchedOnly(false);
+                setPlayableOnly(false);
+                setExcludeTagsInput("");
+              }}
               style={{ cursor: "pointer", opacity: 0.78 }}
             >
               <span>{t("Clear all", "清空")}</span>
@@ -1261,7 +1570,7 @@ export default function SearchPage() {
                 setError(null);
               }}
             >
-              {t("Semantic", "向量匹配")}
+              {t("Semantic", "智能搜索")}
             </button>
             <button
               type="button"
@@ -1273,7 +1582,7 @@ export default function SearchPage() {
                 setError(null);
               }}
             >
-              {t("Face", "人脸识别")}
+              {t("Face", "按脸搜人")}
             </button>
             <button
               type="button"
@@ -1285,7 +1594,7 @@ export default function SearchPage() {
                 setError(null);
               }}
             >
-              {t("Name / Tag", "文件名/标签")}
+              {t("Name / Tag", "关键词")}
             </button>
           </div>
 
@@ -1350,7 +1659,7 @@ export default function SearchPage() {
                 ) : null}
               </div>
               {!imageFile ? (
-                <div className="dock-scope-switch" role="group" aria-label={t("Search scope", "语义范围")}>
+                <div className="dock-scope-switch" role="group" aria-label={t("Search scope", "搜索范围")}>
                   {(
                     [
                       { key: "all", label: t("All", "综合") },
@@ -1380,20 +1689,31 @@ export default function SearchPage() {
                 </button>
               ) : null}
               {imageFile ? (
-                <button
-                  type="button"
-                  className="dock-icon-btn"
-                  onClick={() => setPickedImage(null)}
-                  title={t("Clear image", "清除图片")}
-                  aria-label={t("Clear image", "清除图片")}
-                >
-                  <X size={14} />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="dock-icon-btn"
+                    onClick={() => setCropOpen(true)}
+                    title={t("Crop search region", "框选搜图")}
+                    aria-label={t("Crop search region", "框选搜图")}
+                  >
+                    <Crop size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className="dock-icon-btn"
+                    onClick={() => setPickedImage(null)}
+                    title={t("Clear image", "清除图片")}
+                    aria-label={t("Clear image", "清除图片")}
+                  >
+                    <X size={14} />
+                  </button>
+                </>
               ) : null}
               <label
                 className="dock-icon-btn dock-attach-btn"
-                title={t("Attach reference image", "上传样图搜相似")}
-                aria-label={t("Attach reference image", "上传样图搜相似")}
+                title={t("Attach reference image", "以图搜图")}
+                aria-label={t("Attach reference image", "以图搜图")}
               >
                 <ImageSquare size={16} />
                 <input type="file" accept="image/*" hidden disabled={busy} onChange={onPickImage} />
@@ -1449,17 +1769,18 @@ export default function SearchPage() {
             {mode === "semantic" ? (
               <button
                 type="button"
-                className={`dock-icon-btn${selectedPersonIds.length > 0 || personPickerOpen ? " active" : ""}`}
+                className={`dock-icon-btn${selectedPersonIds.length > 0 || excludePersonIds.length > 0 || personPickerOpen ? " active" : ""}`}
                 onClick={() => {
                   setTuneOpen(false);
+                  setHistoryOpen(false);
                   const next = !personPickerOpen;
                   setPersonPickerOpen(next);
                   if (next) {
                     void api.people({ limit: 100 }).then((data) => setPeopleList(data.items || [])).catch(() => undefined);
                   }
                 }}
-                title={t("Filter by people (multi-select union)", "多选人物过滤（并集）")}
-                aria-label={t("Filter by people", "多选人物过滤")}
+                title={t("Filter by people (multi-select union)", "按人物筛选（多选）")}
+                aria-label={t("Filter by people", "按人物筛选")}
               >
                 <User size={16} />
               </button>
@@ -1468,9 +1789,13 @@ export default function SearchPage() {
               <button
                 type="button"
                 className={`dock-icon-btn${tuneOpen ? " active" : ""}`}
-                onClick={() => setTuneOpen((v) => !v)}
-                title={t("Search tuning (Top N / Threshold)", "检索参数 (TopN / 阈值)")}
-                aria-label={t("Search tuning", "检索参数")}
+                onClick={() => {
+                  setPersonPickerOpen(false);
+                  setHistoryOpen(false);
+                  setTuneOpen((v) => !v);
+                }}
+                title={t("Search tuning (Top N / Threshold)", "搜索设置（条数 / 精度）")}
+                aria-label={t("Search tuning", "搜索设置")}
               >
                 <SlidersHorizontal size={16} />
               </button>
@@ -1541,6 +1866,16 @@ export default function SearchPage() {
           loadBootstrap();
         }}
       />
+      {cropOpen && imageFile ? (
+        <ImageCropModal
+          file={imageFile}
+          onCancel={() => setCropOpen(false)}
+          onConfirm={(cropped) => {
+            setPickedImage(cropped);
+            setCropOpen(false);
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -1618,7 +1953,7 @@ function LexicalHitCard({
         <p className="hit-meta">
           <span>{item.lifecycle_label || item.status}</span>
           <span className="meta-dot" />
-          <span>{item.vectorize ? t("Indexed", "已加入检索") : t("Catalog only", "仅登记")}</span>
+          <span>{item.vectorize ? t("Indexed", "已建索引") : t("Catalog only", "未建索引")}</span>
         </p>
 
         <div className="hit-tags">
@@ -1630,11 +1965,6 @@ function LexicalHitCard({
             <span className="tag-chip muted">{t("No tags yet", "还没有标签")}</span>
           )}
         </div>
-
-        <Link className="hit-link" to={`/library?id=${item.id}`}>
-          {t("Open in Library", "在资料库打开")}
-          <ArrowUpRight size={13} />
-        </Link>
       </div>
     </motion.article>
   );
@@ -1658,8 +1988,29 @@ function SearchHitCard({
   const fill = scoreFill(item.score);
   const durLabel = item.kind === "video" ? formatDuration(item.duration_seconds) : null;
   const [starred, setStarred] = useState(Boolean(item.is_favorite));
+  const [hoveredTick, setHoveredTick] = useState<{ locator: string; timeSeconds: number } | null>(null);
   const scrub = useVideoScrub(item.asset_id, item.kind === "video", item.duration_seconds);
   const excerptText = item.plot_excerpt || item.subtitle_excerpt;
+  const maxPreviewSec = useMemo(
+    () => Math.max(...item.previews.map((p) => Number(p.time_seconds ?? 0)), 1),
+    [item.previews],
+  );
+  const railDenom = Math.max(Number(item.duration_seconds || 0), maxPreviewSec, 1);
+  const topTimePills = useMemo(() => {
+    if (isPlotOnly || item.kind !== "video") return [];
+    const seen = new Set<number>();
+    const out: number[] = [];
+    for (const p of item.previews) {
+      if (p.time_seconds == null) continue;
+      const sec = Math.max(0, Math.round(Number(p.time_seconds)));
+      if (!seen.has(sec)) {
+        seen.add(sec);
+        out.push(Number(p.time_seconds));
+      }
+      if (out.length >= 3) break;
+    }
+    return out;
+  }, [item.previews, item.kind, isPlotOnly]);
 
   return (
     <motion.article
@@ -1685,8 +2036,10 @@ function SearchHitCard({
         onPointerMove={scrub.onPointerMove}
         onPointerUp={scrub.onPointerUp}
       >
-        {scrub.storyboardStyle ? (
+        {scrub.storyboardStyle && !hoveredTick ? (
           <div className="scrub-storyboard" style={scrub.storyboardStyle} />
+        ) : hoveredTick?.locator ? (
+          <img src={authorizedMediaUrl(hoveredTick.locator)} alt="" />
         ) : cover ? (
           <img src={scrub.activeSrc || authorizedMediaUrl(cover)} alt="" loading="lazy" />
         ) : (
@@ -1695,14 +2048,38 @@ function SearchHitCard({
             {t("No preview", "无预览")}
           </span>
         )}
-        {!isPlotOnly && item.kind === "video" && item.previews.length > 1 && !scrub.scrubbing ? (
-          <span className="aurora-hit-rail" aria-hidden="true">
+        {!isPlotOnly && item.kind === "video" && item.previews.length > 0 ? (
+          <span
+            className="aurora-hit-rail"
+            onClick={(e) => e.stopPropagation()}
+            onMouseMove={(e) => e.stopPropagation()}
+            onMouseLeave={() => setHoveredTick(null)}
+          >
             {item.previews.map((fr, fi) => {
-              const maxT = Math.max(...item.previews.map((p) => Number(p.time_seconds ?? 0)), 1);
-              const pct = Math.min(96, Math.max(4, (Number(fr.time_seconds ?? 0) / maxT) * 100));
-              return <span key={`${item.asset_id}-tk-${fi}`} className="aurora-hit-tick" style={{ left: `${pct}%` }} />;
+              const tSec = Number(fr.time_seconds ?? 0);
+              const pct = Math.min(97, Math.max(3, (tSec / railDenom) * 100));
+              return (
+                <span
+                  key={`${item.asset_id}-tk-${fi}`}
+                  role="button"
+                  tabIndex={0}
+                  className="aurora-hit-tick"
+                  style={{ left: `${pct}%` }}
+                  title={formatScrubTime(tSec)}
+                  onMouseEnter={() => {
+                    if (fr.locator) setHoveredTick({ locator: fr.locator, timeSeconds: tSec });
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpen({ ...hitToTarget(item), startSeconds: tSec });
+                  }}
+                />
+              );
             })}
           </span>
+        ) : null}
+        {hoveredTick ? (
+          <span className="scrub-time-pill">{formatScrubTime(hoveredTick.timeSeconds)}</span>
         ) : null}
         {scrub.scrubbing && scrub.activeTime !== null ? (
           <>
@@ -1761,11 +2138,31 @@ function SearchHitCard({
         <strong className="hit-name">{fileName(item)}</strong>
         <p className="hit-meta">
           <span className={`hit-source-pill${isPlotOnly ? " is-plot" : isMixed ? " is-mixed" : ""}`}>{method}</span>
+          {item.match_reason === "exact_code" ? (
+            <span className="hit-source-pill" style={{ borderColor: "rgba(229,193,123,0.6)", color: "#e5c17b" }}>
+              {t("Exact Code", "编号精准匹配")}
+            </span>
+          ) : null}
           <span className="meta-dot" />
           <span>{item.source_available ? t("Source available", "源文件可用") : t("Source unavailable", "源文件不可用")}</span>
         </p>
 
-        <div className="score-line" title={t("Relevance score is for ranking only, not accuracy", "相关度只用来排序，不是正确率")}>
+        {topTimePills.length > 0 ? (
+          <div className="hit-time-pills">
+            {topTimePills.map((sec, idx) => (
+              <button
+                key={`${item.asset_id}-tp-${idx}`}
+                type="button"
+                className="hit-time-pill"
+                onClick={() => onOpen({ ...hitToTarget(item), startSeconds: sec })}
+              >
+                ▶ {formatScrubTime(sec)}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        <div className="score-line" title={t("Relevance score is for ranking only, not accuracy", "匹配度仅用于结果排序，不代表绝对准确率")}>
           <span className="score-value">{item.score.toFixed(4)}</span>
           <span className="score-track">
             <motion.span
@@ -1780,11 +2177,6 @@ function SearchHitCard({
         {excerptText ? (
           <p className={`hit-excerpt${isPlotOnly || isMixed || item.plot_excerpt ? " is-plot" : ""}`}>{excerptText}</p>
         ) : null}
-
-        <Link className="hit-link" to={`/library?id=${item.asset_id}`}>
-          {t("Open in Library", "在资料库打开")}
-          <ArrowUpRight size={13} />
-        </Link>
       </div>
     </motion.article>
   );

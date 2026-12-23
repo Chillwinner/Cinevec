@@ -343,7 +343,14 @@ class PipelineService:
         dest = self._work_root / job.id / f"original{_suffix_for(asset.object_key, asset.kind)}"
         dest.parent.mkdir(parents=True, exist_ok=True)
         timing_start(ck, "download")
-        if (source.endpoint or "").startswith("local://") and self._store is not None and self._store.available():
+        if getattr(asset, "origin", "") == "local_watch":
+            ext_ref = getattr(asset, "external_ref", None) or {}
+            local_path = Path(str(ext_ref.get("local_path") or ""))
+            if not local_path.is_file():
+                raise NotFoundError("本地监测目录源文件不存在")
+            ck["local_watch_readonly"] = True
+            path = local_path
+        elif (source.endpoint or "").startswith("local://") and self._store is not None and self._store.available():
             dest.write_bytes(self._store.get_bytes(asset.object_key))
             path = dest
         else:
@@ -363,6 +370,8 @@ class PipelineService:
         return (self._model_strategy() or "").strip() == PREPROCESS_FULL_FRAME
 
     def _encode_dir(self, job: Job, ck: dict[str, Any]) -> Path:
+        if ck.get("local_watch_readonly"):
+            return self._work_root / job.id / "encode"
         work = ck.get("work_path")
         if work:
             return Path(work).parent / "encode"
@@ -455,7 +464,11 @@ class PipelineService:
             self._metadata.update_asset_status(asset_id, "media_ready")
         work = ck.get("work_path")
         if work:
-            if not ck.get("keep_work"):
+            if ck.get("local_watch_readonly"):
+                if not ck.get("keep_work"):
+                    safe_rmtree(self._work_root / job_id)
+                    ck.pop("work_path", None)
+            elif not ck.get("keep_work"):
                 safe_rmtree(Path(work).parent)
                 ck.pop("work_path", None)
             else:

@@ -353,3 +353,57 @@ class MilvusLiteIndex:
                 message=redact(f"Milvus Lite 按 asset_id 删除向量失败：{getattr(exc, 'message', exc)}"),
                 refs=[f"{name}::asset:{clean_asset}" for name in targets],
             )
+
+    def fetch_representative_vectors(
+        self,
+        modality: str = "frame",
+        asset_ids: list[str] | None = None,
+        *,
+        limit: int = 160,
+    ) -> dict[str, list[float]]:
+        """Return one representative embedding vector per asset_id (lowest unit_index)."""
+        if not self.available():
+            return {}
+        try:
+            name = self.name_for(modality)
+        except Exception:
+            return {}
+        wanted = [aid.strip() for aid in (asset_ids or []) if aid and aid.strip()]
+        out: dict[str, tuple[int, list[float]]] = {}
+        try:
+            with self._lock:
+                client = self._ensure_client()
+                if not client.has_collection(name):
+                    return {}
+                self._ensure_loaded(client, name)
+                if not hasattr(client, "query"):
+                    return {}
+                chunks = [wanted[i : i + 40] for i in range(0, len(wanted), 40)] if wanted else [None]
+                for chunk in chunks:
+                    if chunk:
+                        quoted = ", ".join(json.dumps(x) for x in chunk)
+                        expr = f"asset_id in [{quoted}]"
+                        max_rows = min(1600, max(len(chunk) * 6, 64))
+                    else:
+                        expr = ""
+                        max_rows = min(1600, max(limit * 4, 64))
+                    kwargs: dict[str, Any] = {
+                        "collection_name": name,
+                        "output_fields": ["asset_id", "unit_index", "vector"],
+                        "limit": max_rows,
+                    }
+                    if expr:
+                        kwargs["filter"] = expr
+                    rows = client.query(**kwargs) or []
+                    for row in rows:
+                        aid = str(row.get("asset_id") or "")
+                        vec = row.get("vector")
+                        if not aid or not vec:
+                            continue
+                        uidx = int(row.get("unit_index") or 0)
+                        prev = out.get(aid)
+                        if prev is None or uidx < prev[0]:
+                            out[aid] = (uidx, list(vec))
+        except Exception:
+            return {k: v[1] for k, v in out.items()}
+        return {k: v[1] for k, v in out.items()}

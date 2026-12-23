@@ -6,9 +6,16 @@ import threading
 import uuid
 from typing import Any
 
-from app.domain.errors import ConflictError, NotFoundError
+from app.domain.errors import AppError, ConflictError, NotFoundError
 from app.domain.face import average_normalized_vectors, decode_vector_blob, encode_vector_blob
-from app.domain.models import Asset, Job, JobStatus, Source
+from app.domain.models import (
+    Asset,
+    Job,
+    JobStatus,
+    Source,
+    compute_aspect_bucket,
+    normalize_code,
+)
 from app.infra.clock import iso, now, parse_dt
 from app.infra.object_keys import display_name_from_key
 
@@ -77,6 +84,15 @@ def _asset_from_row(row: sqlite3.Row) -> Asset:
         last_viewed_at=_row_val(row, "last_viewed_at"),
         series=_row_val(row, "series"),
         attributes=_parse_json_obj(_row_val(row, "attributes")),
+        rating=int(_row_val(row, "rating", 0) or 0),
+        width=_row_val(row, "width"),
+        height=_row_val(row, "height"),
+        aspect_bucket=_row_val(row, "aspect_bucket"),
+        batch_id=_row_val(row, "batch_id"),
+        norm_code=_row_val(row, "norm_code"),
+        watch_count=int(_row_val(row, "watch_count", 0) or 0),
+        stack_id=_row_val(row, "stack_id"),
+        stack_primary=bool(_row_val(row, "stack_primary", 0)),
     )
 
 
@@ -246,8 +262,47 @@ class SqliteMetadataRepository:
     def set_source_probe(self, source_id: str, status: str, message: str) -> Source:
         return self.update_source(source_id, last_probe_status=status, last_probe_message=message)
 
+    def _sync_asset_fts(self, asset_id: str) -> None:
+        try:
+            row = self._conn.execute(
+                "SELECT id, display_name, series, description, attributes FROM assets WHERE id = ?",
+                (asset_id,),
+            ).fetchone()
+            self._conn.execute("DELETE FROM assets_fts WHERE asset_id = ?", (asset_id,))
+            if row is None:
+                return
+            tag_rows = self._conn.execute(
+                "SELECT tag FROM asset_tags WHERE asset_id = ?",
+                (asset_id,),
+            ).fetchall()
+            tags_str = " ".join(str(r["tag"]) for r in tag_rows if r["tag"])
+            attrs = _parse_json_obj(row["attributes"]) or {}
+            attrs_str = " ".join(f"{k} {v}" for k, v in attrs.items())
+            self._conn.execute(
+                """
+                INSERT INTO assets_fts(asset_id, display_name, series, description, tags, attributes)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    asset_id,
+                    str(row["display_name"] or ""),
+                    str(row["series"] or ""),
+                    str(row["description"] or ""),
+                    tags_str,
+                    attrs_str,
+                ),
+            )
+        except sqlite3.OperationalError:
+            pass
+
     def upsert_asset(self, asset: Asset) -> Asset:
         ts = iso()
+        norm_code = getattr(asset, "norm_code", None) or normalize_code(
+            getattr(asset, "display_name", None) or asset.object_key
+        )
+        width = getattr(asset, "width", None)
+        height = getattr(asset, "height", None)
+        aspect_bucket = getattr(asset, "aspect_bucket", None) or compute_aspect_bucket(width, height)
         try:
             self._conn.execute(
                 """
@@ -256,9 +311,12 @@ class SqliteMetadataRepository:
                     lifecycle, index_state, version, ready_version, size, etag, last_modified,
                     excluded, source_deleted, vector_purge_status, vector_purge_message,
                     origin, display_name, external_ref, description, cover_key, plugin_id,
+                    series, attributes,
+                    rating, width, height, aspect_bucket, batch_id, norm_code, watch_count,
+                    stack_id, stack_primary,
                     created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(source_id, object_key) DO UPDATE SET
                     kind=excluded.kind,
                     vectorize=excluded.vectorize,
@@ -272,6 +330,13 @@ class SqliteMetadataRepository:
                     description=CASE WHEN excluded.description != '' THEN excluded.description ELSE assets.description END,
                     cover_key=COALESCE(excluded.cover_key, assets.cover_key),
                     plugin_id=COALESCE(excluded.plugin_id, assets.plugin_id),
+                    series=COALESCE(excluded.series, assets.series),
+                    attributes=COALESCE(excluded.attributes, assets.attributes),
+                    width=COALESCE(excluded.width, assets.width),
+                    height=COALESCE(excluded.height, assets.height),
+                    aspect_bucket=COALESCE(excluded.aspect_bucket, assets.aspect_bucket),
+                    batch_id=COALESCE(excluded.batch_id, assets.batch_id),
+                    norm_code=COALESCE(excluded.norm_code, assets.norm_code),
                     updated_at=excluded.updated_at
                 """,
                 (
@@ -298,17 +363,30 @@ class SqliteMetadataRepository:
                     asset.description or "",
                     asset.cover_key,
                     asset.plugin_id,
+                    getattr(asset, "series", None),
+                    _dump_json_obj(getattr(asset, "attributes", None)),
+                    int(getattr(asset, "rating", 0) or 0),
+                    width,
+                    height,
+                    aspect_bucket,
+                    getattr(asset, "batch_id", None),
+                    norm_code,
+                    int(getattr(asset, "watch_count", 0) or 0),
+                    getattr(asset, "stack_id", None),
+                    int(bool(getattr(asset, "stack_primary", False))),
                     ts,
                     ts,
                 ),
             )
         except sqlite3.IntegrityError as exc:
             raise ConflictError("资源登记冲突") from exc
-        self._conn.commit()
         row = self._conn.execute(
             "SELECT * FROM assets WHERE source_id = ? AND object_key = ?",
             (asset.source_id, asset.object_key),
         ).fetchone()
+        if row is not None:
+            self._sync_asset_fts(row["id"])
+        self._conn.commit()
         return _asset_from_row(row)
 
     def _asset_filter_sql(
@@ -331,6 +409,16 @@ class SqliteMetadataRepository:
         untagged: bool | None = None,
         collection_id: str | None = None,
         recently_viewed: bool | None = None,
+        rating_min: int | None = None,
+        aspect_bucket: str | None = None,
+        min_resolution: int | None = None,
+        unwatched: bool | None = None,
+        series: str | None = None,
+        batch_id: str | None = None,
+        stack_id: str | None = None,
+        collapse_stacks: bool = False,
+        tags: list[str] | None = None,
+        exclude_tags: list[str] | None = None,
     ) -> tuple[str, list[Any]]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -376,14 +464,47 @@ class SqliteMetadataRepository:
             params.append(collection_id.strip())
         if recently_viewed is True:
             clauses.append("last_viewed_at IS NOT NULL")
+        if rating_min is not None and int(rating_min) > 0:
+            clauses.append("COALESCE(rating, 0) >= ?")
+            params.append(int(rating_min))
+        if aspect_bucket and aspect_bucket.strip() in {"landscape", "portrait", "square"}:
+            clauses.append("aspect_bucket = ?")
+            params.append(aspect_bucket.strip())
+        if min_resolution is not None and int(min_resolution) > 0:
+            clauses.append("height IS NOT NULL AND MAX(COALESCE(width, 0), COALESCE(height, 0)) >= ?")
+            params.append(int(min_resolution))
+        if unwatched is True:
+            clauses.append("COALESCE(watch_count, 0) = 0 AND COALESCE(last_position_seconds, 0) <= 0 AND last_viewed_at IS NULL")
+        if series and series.strip():
+            clauses.append("series = ?")
+            params.append(series.strip())
+        if batch_id and batch_id.strip():
+            clauses.append("batch_id = ?")
+            params.append(batch_id.strip())
+        if stack_id and stack_id.strip():
+            clauses.append("stack_id = ?")
+            params.append(stack_id.strip())
+        elif collapse_stacks:
+            clauses.append("(stack_id IS NULL OR COALESCE(stack_primary, 0) = 1)")
+        for t in (tags or []):
+            cleaned_t = str(t or "").strip()
+            if cleaned_t:
+                clauses.append("EXISTS (SELECT 1 FROM asset_tags it WHERE it.asset_id = assets.id AND it.tag = ?)")
+                params.append(cleaned_t)
+        for et in (exclude_tags or []):
+            cleaned_et = str(et or "").strip()
+            if cleaned_et:
+                clauses.append("NOT EXISTS (SELECT 1 FROM asset_tags xt WHERE xt.asset_id = assets.id AND xt.tag = ?)")
+                params.append(cleaned_et)
         if query:
             like = self._like_contains(query.strip())
             clauses.append(
                 "(object_key LIKE ? ESCAPE char(92) OR IFNULL(display_name, '') LIKE ? ESCAPE char(92) "
                 "OR IFNULL(description, '') LIKE ? ESCAPE char(92) "
+                "OR IFNULL(series, '') LIKE ? ESCAPE char(92) "
                 "OR EXISTS (SELECT 1 FROM asset_tags x WHERE x.asset_id = assets.id AND x.tag LIKE ? ESCAPE char(92)))"
             )
-            params.extend([like, like, like, like])
+            params.extend([like, like, like, like, like])
         if ref_id and ref_id.strip():
             cleaned = ref_id.strip()
             clauses.append("(object_key = ? OR json_extract(external_ref, '$.ref_id') = ?)")
@@ -411,6 +532,16 @@ class SqliteMetadataRepository:
         untagged: bool | None = None,
         collection_id: str | None = None,
         recently_viewed: bool | None = None,
+        rating_min: int | None = None,
+        aspect_bucket: str | None = None,
+        min_resolution: int | None = None,
+        unwatched: bool | None = None,
+        series: str | None = None,
+        batch_id: str | None = None,
+        stack_id: str | None = None,
+        collapse_stacks: bool = False,
+        tags: list[str] | None = None,
+        exclude_tags: list[str] | None = None,
         sort: str | None = None,
         limit: int | None = None,
         offset: int = 0,
@@ -433,6 +564,16 @@ class SqliteMetadataRepository:
             untagged=untagged,
             collection_id=collection_id,
             recently_viewed=recently_viewed,
+            rating_min=rating_min,
+            aspect_bucket=aspect_bucket,
+            min_resolution=min_resolution,
+            unwatched=unwatched,
+            series=series,
+            batch_id=batch_id,
+            stack_id=stack_id,
+            collapse_stacks=collapse_stacks,
+            tags=tags,
+            exclude_tags=exclude_tags,
         )
         if sort == "random":
             order_clause = "ORDER BY RANDOM()"
@@ -442,6 +583,8 @@ class SqliteMetadataRepository:
             order_clause = "ORDER BY (duration_seconds IS NULL), duration_seconds ASC, created_at DESC"
         elif sort == "last_viewed":
             order_clause = "ORDER BY (last_viewed_at IS NULL), last_viewed_at DESC, created_at DESC"
+        elif sort == "rating_desc":
+            order_clause = "ORDER BY COALESCE(rating, 0) DESC, created_at DESC"
         else:
             order_clause = "ORDER BY created_at DESC"
         sql = f"SELECT * FROM assets {where} {order_clause}"
@@ -471,6 +614,16 @@ class SqliteMetadataRepository:
         untagged: bool | None = None,
         collection_id: str | None = None,
         recently_viewed: bool | None = None,
+        rating_min: int | None = None,
+        aspect_bucket: str | None = None,
+        min_resolution: int | None = None,
+        unwatched: bool | None = None,
+        series: str | None = None,
+        batch_id: str | None = None,
+        stack_id: str | None = None,
+        collapse_stacks: bool = False,
+        tags: list[str] | None = None,
+        exclude_tags: list[str] | None = None,
     ) -> int:
         where, params = self._asset_filter_sql(
             source_id,
@@ -490,9 +643,46 @@ class SqliteMetadataRepository:
             untagged=untagged,
             collection_id=collection_id,
             recently_viewed=recently_viewed,
+            rating_min=rating_min,
+            aspect_bucket=aspect_bucket,
+            min_resolution=min_resolution,
+            unwatched=unwatched,
+            series=series,
+            batch_id=batch_id,
+            stack_id=stack_id,
+            collapse_stacks=collapse_stacks,
+            tags=tags,
+            exclude_tags=exclude_tags,
         )
         row = self._conn.execute(f"SELECT COUNT(*) AS n FROM assets {where}", params).fetchone()
         return int(row["n"] if row else 0)
+
+    def list_asset_ids_filtered(self, source_id: str | None = None, **filters: Any) -> list[str]:
+        where, params = self._asset_filter_sql(source_id, **filters)
+        rows = self._conn.execute(f"SELECT id FROM assets {where}", params).fetchall()
+        return [str(r["id"]) for r in rows]
+
+    def find_assets_by_norm_code(self, norm_code: str, include_private: bool = False) -> list[Asset]:
+        code = (norm_code or "").strip().upper()
+        if not code:
+            return []
+        priv_sql = "" if include_private else "AND COALESCE(is_private, 0) = 0"
+        rows = self._conn.execute(
+            f"SELECT * FROM assets WHERE norm_code = ? AND COALESCE(excluded, 0) = 0 {priv_sql} ORDER BY created_at DESC",
+            (code,),
+        ).fetchall()
+        return [_asset_from_row(r) for r in rows]
+
+    def get_stack_counts(self, stack_ids: list[str]) -> dict[str, int]:
+        cleaned = list(dict.fromkeys(str(s).strip() for s in stack_ids if str(s or "").strip()))
+        if not cleaned:
+            return {}
+        ph = ",".join("?" for _ in cleaned)
+        rows = self._conn.execute(
+            f"SELECT stack_id, COUNT(*) AS n FROM assets WHERE stack_id IN ({ph}) AND COALESCE(excluded, 0) = 0 GROUP BY stack_id",
+            tuple(cleaned),
+        ).fetchall()
+        return {str(r["stack_id"]): int(r["n"] or 0) for r in rows}
 
     def get_assets_by_ids(self, asset_ids: list[str]) -> dict[str, Asset]:
         cleaned = list(dict.fromkeys(str(aid or "").strip() for aid in asset_ids if str(aid or "").strip()))
@@ -674,7 +864,8 @@ class SqliteMetadataRepository:
         return _asset_from_row(row) if row else None
 
     def update_asset(self, asset_id: str, **fields: Any) -> Asset:
-        if self.get_asset(asset_id) is None:
+        existing = self.get_asset(asset_id)
+        if existing is None:
             raise NotFoundError("资源不存在")
         allowed = {
             "kind", "vectorize", "status", "lifecycle", "index_state", "version",
@@ -684,23 +875,31 @@ class SqliteMetadataRepository:
             "origin", "display_name", "external_ref", "description", "cover_key",
             "plugin_id", "is_favorite", "is_private", "duration_seconds", "storyboard_key",
             "last_position_seconds", "last_viewed_at", "series", "attributes",
+            "rating", "width", "height", "aspect_bucket", "batch_id", "norm_code",
+            "watch_count", "stack_id", "stack_primary",
         }
         updates: dict[str, Any] = {}
         for key, value in fields.items():
             if key not in allowed:
                 continue
-            if key in {"vectorize", "excluded", "source_deleted", "is_favorite", "is_private"}:
+            if key in {"vectorize", "excluded", "source_deleted", "is_favorite", "is_private", "stack_primary"}:
                 value = int(bool(value))
             if key in {"external_ref", "attributes"} and not isinstance(value, str):
                 value = _dump_json_obj(value)
             updates[key] = value
+        if "display_name" in updates and "norm_code" not in updates:
+            updates["norm_code"] = normalize_code(updates["display_name"] or existing.object_key)
+        w = updates.get("width", existing.width)
+        h = updates.get("height", existing.height)
+        if ("width" in updates or "height" in updates) and "aspect_bucket" not in updates:
+            updates["aspect_bucket"] = compute_aspect_bucket(w, h)
         if not updates:
-            asset = self.get_asset(asset_id)
-            assert asset is not None
-            return asset
+            return existing
         updates["updated_at"] = iso()
         assignments = ", ".join(f"{k} = ?" for k in updates)
         self._conn.execute(f"UPDATE assets SET {assignments} WHERE id = ?", (*updates.values(), asset_id))
+        if any(k in updates for k in ("display_name", "series", "description", "attributes")):
+            self._sync_asset_fts(asset_id)
         self._conn.commit()
         asset = self.get_asset(asset_id)
         assert asset is not None
@@ -722,26 +921,40 @@ class SqliteMetadataRepository:
 
     def list_tags_for_assets(self, asset_ids: list[str]) -> dict[str, list[str]]:
         out: dict[str, list[str]] = {aid: [] for aid in asset_ids}
-        if not asset_ids:
+        cleaned = list(dict.fromkeys(str(aid or "").strip() for aid in asset_ids if str(aid or "").strip()))
+        if not cleaned:
             return out
-        placeholders = ",".join("?" for _ in asset_ids)
-        rows = self._conn.execute(
-            f"SELECT asset_id, tag FROM asset_tags WHERE asset_id IN ({placeholders}) ORDER BY tag COLLATE NOCASE",
-            tuple(asset_ids),
-        ).fetchall()
-        for row in rows:
-            out.setdefault(row["asset_id"], []).append(row["tag"])
+        for i in range(0, len(cleaned), 500):
+            chunk = cleaned[i : i + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = self._conn.execute(
+                f"SELECT asset_id, tag FROM asset_tags WHERE asset_id IN ({placeholders}) ORDER BY tag COLLATE NOCASE",
+                tuple(chunk),
+            ).fetchall()
+            for row in rows:
+                out.setdefault(row["asset_id"], []).append(row["tag"])
         return out
 
     def add_tag(self, asset_id: str, tag: str) -> None:
+        cleaned = (tag or "").strip()
+        if not cleaned:
+            return
+        row = self._conn.execute(
+            "SELECT canonical_name FROM tag_definitions WHERE name = ? AND canonical_name IS NOT NULL",
+            (cleaned,),
+        ).fetchone()
+        if row and row["canonical_name"]:
+            cleaned = str(row["canonical_name"]).strip()
         self._conn.execute(
             "INSERT OR IGNORE INTO asset_tags(asset_id, tag, created_at) VALUES (?, ?, ?)",
-            (asset_id, tag, iso()),
+            (asset_id, cleaned, iso()),
         )
+        self._sync_asset_fts(asset_id)
         self._conn.commit()
 
     def remove_tag(self, asset_id: str, tag: str) -> None:
         self._conn.execute("DELETE FROM asset_tags WHERE asset_id = ? AND tag = ?", (asset_id, tag))
+        self._sync_asset_fts(asset_id)
         self._conn.commit()
 
     def search_lexical(self, query: str, source_id: str | None = None) -> list[dict[str, Any]]:
@@ -2034,22 +2247,30 @@ class SqliteMetadataRepository:
         ).fetchall()
         return {str(r["asset_id"]) for r in rows}
 
+    def _bookmark_from_row(self, r: sqlite3.Row) -> dict[str, Any]:
+        raw_tags = _row_val(r, "tags_json", "[]")
+        try:
+            tags = json.loads(raw_tags) if isinstance(raw_tags, str) else list(raw_tags or [])
+        except (TypeError, json.JSONDecodeError):
+            tags = []
+        return {
+            "id": str(r["id"]),
+            "asset_id": str(r["asset_id"]),
+            "start_seconds": float(r["start_seconds"]),
+            "end_seconds": float(r["end_seconds"]) if r["end_seconds"] is not None else None,
+            "label": str(r["label"] or ""),
+            "title": str(_row_val(r, "title", "") or ""),
+            "tags": [str(t) for t in tags if str(t).strip()],
+            "created_at": str(r["created_at"]),
+            "updated_at": _row_val(r, "updated_at"),
+        }
+
     def list_bookmarks(self, asset_id: str) -> list[dict[str, Any]]:
         rows = self._conn.execute(
             "SELECT * FROM asset_bookmarks WHERE asset_id = ? ORDER BY start_seconds ASC, created_at ASC",
             (asset_id,),
         ).fetchall()
-        return [
-            {
-                "id": str(r["id"]),
-                "asset_id": str(r["asset_id"]),
-                "start_seconds": float(r["start_seconds"]),
-                "end_seconds": float(r["end_seconds"]) if r["end_seconds"] is not None else None,
-                "label": str(r["label"] or ""),
-                "created_at": str(r["created_at"]),
-            }
-            for r in rows
-        ]
+        return [self._bookmark_from_row(r) for r in rows]
 
     def add_bookmark(
         self,
@@ -2058,17 +2279,32 @@ class SqliteMetadataRepository:
         start_seconds: float,
         end_seconds: float | None = None,
         label: str = "",
+        title: str = "",
+        tags: list[str] | None = None,
     ) -> dict[str, Any]:
         if self.get_asset(asset_id) is None:
             raise NotFoundError("资源不存在")
         bid = str(uuid.uuid4())
         ts = iso()
+        clean_label = (label or "").strip()[:120]
+        clean_title = (title or clean_label).strip()[:160]
+        clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()]
         self._conn.execute(
             """
-            INSERT INTO asset_bookmarks(id, asset_id, start_seconds, end_seconds, label, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO asset_bookmarks(id, asset_id, start_seconds, end_seconds, label, title, tags_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (bid, asset_id, max(0.0, float(start_seconds)), float(end_seconds) if end_seconds is not None else None, (label or "").strip()[:120], ts),
+            (
+                bid,
+                asset_id,
+                max(0.0, float(start_seconds)),
+                float(end_seconds) if end_seconds is not None else None,
+                clean_label,
+                clean_title,
+                json.dumps(clean_tags, ensure_ascii=False),
+                ts,
+                ts,
+            ),
         )
         self._conn.commit()
         return {
@@ -2076,14 +2312,115 @@ class SqliteMetadataRepository:
             "asset_id": asset_id,
             "start_seconds": max(0.0, float(start_seconds)),
             "end_seconds": float(end_seconds) if end_seconds is not None else None,
-            "label": (label or "").strip()[:120],
+            "label": clean_label,
+            "title": clean_title,
+            "tags": clean_tags,
             "created_at": ts,
+            "updated_at": ts,
         }
+
+    def update_bookmark(
+        self,
+        bookmark_id: str,
+        *,
+        start_seconds: float | None = None,
+        end_seconds: float | None = None,
+        label: str | None = None,
+        title: str | None = None,
+        tags: list[str] | None = None,
+    ) -> dict[str, Any]:
+        row = self._conn.execute("SELECT * FROM asset_bookmarks WHERE id = ?", (bookmark_id,)).fetchone()
+        if row is None:
+            raise NotFoundError("书签不存在")
+        updates: dict[str, Any] = {}
+        if start_seconds is not None:
+            updates["start_seconds"] = max(0.0, float(start_seconds))
+        if end_seconds is not None:
+            updates["end_seconds"] = float(end_seconds)
+        if label is not None:
+            updates["label"] = str(label).strip()[:120]
+        if title is not None:
+            updates["title"] = str(title).strip()[:160]
+        if tags is not None:
+            clean_tags = [str(t).strip() for t in tags if str(t).strip()]
+            updates["tags_json"] = json.dumps(clean_tags, ensure_ascii=False)
+        if updates:
+            updates["updated_at"] = iso()
+            assign = ", ".join(f"{k} = ?" for k in updates)
+            self._conn.execute(f"UPDATE asset_bookmarks SET {assign} WHERE id = ?", (*updates.values(), bookmark_id))
+            self._conn.commit()
+        updated = self._conn.execute("SELECT * FROM asset_bookmarks WHERE id = ?", (bookmark_id,)).fetchone()
+        return self._bookmark_from_row(updated)
 
     def delete_bookmark(self, bookmark_id: str) -> bool:
         cur = self._conn.execute("DELETE FROM asset_bookmarks WHERE id = ?", (bookmark_id,))
         self._conn.commit()
         return cur.rowcount > 0
+
+    def list_all_clips(
+        self,
+        *,
+        person_id: str | None = None,
+        tag: str | None = None,
+        series: str | None = None,
+        rating_min: int | None = None,
+        include_private: bool = False,
+        shuffle: bool = False,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        clauses = ["COALESCE(a.excluded, 0) = 0"]
+        params: list[Any] = []
+        if not include_private:
+            clauses.append("COALESCE(a.is_private, 0) = 0")
+        if series and series.strip():
+            clauses.append("a.series = ?")
+            params.append(series.strip())
+        if rating_min is not None and int(rating_min) > 0:
+            clauses.append("COALESCE(a.rating, 0) >= ?")
+            params.append(int(rating_min))
+        if tag and tag.strip():
+            cleaned_t = tag.strip()
+            clauses.append(
+                "(b.tags_json LIKE ? ESCAPE char(92) OR EXISTS (SELECT 1 FROM asset_tags at WHERE at.asset_id = a.id AND at.tag = ?))"
+            )
+            params.extend([self._like_contains(cleaned_t), cleaned_t])
+        if person_id and person_id.strip():
+            pid = person_id.strip()
+            clauses.append(
+                "(EXISTS (SELECT 1 FROM faces f WHERE f.asset_id = a.id AND f.person_id = ?) "
+                "OR EXISTS (SELECT 1 FROM asset_people ap WHERE ap.asset_id = a.id AND ap.person_id = ?))"
+            )
+            params.extend([pid, pid])
+        where = "WHERE " + " AND ".join(clauses)
+        order = "ORDER BY RANDOM()" if shuffle else "ORDER BY b.created_at DESC"
+        total_row = self._conn.execute(
+            f"SELECT COUNT(*) AS n FROM asset_bookmarks b JOIN assets a ON a.id = b.asset_id {where}",
+            params,
+        ).fetchone()
+        rows = self._conn.execute(
+            f"""
+            SELECT b.*, a.display_name, a.object_key, a.kind, a.duration_seconds, a.series, a.rating, a.cover_key, a.is_favorite, a.is_private
+            FROM asset_bookmarks b
+            JOIN assets a ON a.id = b.asset_id
+            {where}
+            {order}
+            LIMIT ? OFFSET ?
+            """,
+            (*params, int(limit), int(offset)),
+        ).fetchall()
+        items = []
+        for r in rows:
+            item = self._bookmark_from_row(r)
+            item["asset_display_name"] = r["display_name"] or str(r["object_key"]).rsplit("/", 1)[-1]
+            item["asset_kind"] = r["kind"]
+            item["duration_seconds"] = float(r["duration_seconds"]) if r["duration_seconds"] is not None else None
+            item["series"] = r["series"]
+            item["rating"] = int(r["rating"] or 0)
+            item["is_favorite"] = bool(r["is_favorite"])
+            item["is_private"] = bool(r["is_private"])
+            items.append(item)
+        return {"items": items, "total": int(total_row["n"] if total_row else 0), "limit": limit, "offset": offset}
 
     def list_popular_tags(
         self,
@@ -2210,6 +2547,46 @@ class SqliteMetadataRepository:
         self._conn.commit()
         return cur.rowcount > 0
 
+    def update_collection(
+        self,
+        collection_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        row = self._conn.execute("SELECT * FROM collections WHERE id = ?", (collection_id,)).fetchone()
+        if row is None:
+            raise NotFoundError("合集不存在")
+        updates: dict[str, Any] = {}
+        if name is not None:
+            cleaned = name.strip()
+            if not cleaned:
+                raise AppError("invalid", "合集名称不能为空。")
+            updates["name"] = cleaned
+        if description is not None:
+            updates["description"] = description.strip()
+        if updates:
+            updates["updated_at"] = iso()
+            assign = ", ".join(f"{k} = ?" for k in updates)
+            self._conn.execute(f"UPDATE collections SET {assign} WHERE id = ?", (*updates.values(), collection_id))
+            self._conn.commit()
+        updated = self._conn.execute(
+            """
+            SELECT c.*, COUNT(ci.asset_id) AS item_count
+            FROM collections c LEFT JOIN collection_items ci ON ci.collection_id = c.id
+            WHERE c.id = ? GROUP BY c.id
+            """,
+            (collection_id,),
+        ).fetchone()
+        return {
+            "id": updated["id"],
+            "name": updated["name"],
+            "description": updated["description"] or "",
+            "item_count": int(updated["item_count"] or 0),
+            "created_at": updated["created_at"],
+            "updated_at": updated["updated_at"],
+        }
+
     def add_to_collection(self, collection_id: str, asset_ids: list[str]) -> int:
         exists = self._conn.execute("SELECT 1 FROM collections WHERE id = ?", (collection_id,)).fetchone()
         if not exists:
@@ -2297,6 +2674,578 @@ class SqliteMetadataRepository:
         for r in rows:
             out.setdefault(r["asset_id"], {})[int(r["chunk_index"])] = str(r["text"] or "")
         return out
+
+    # ---- Duplicates Ignore, Lossless Merge & Stacks (Migration v21) ----
+
+    def add_duplicate_ignore(self, asset_a: str, asset_b: str) -> None:
+        a, b = sorted((str(asset_a).strip(), str(asset_b).strip()))
+        if not a or not b or a == b:
+            return
+        self._conn.execute(
+            "INSERT OR IGNORE INTO duplicate_ignores(asset_a, asset_b, created_at) VALUES (?, ?, ?)",
+            (a, b, iso()),
+        )
+        self._conn.commit()
+
+    def list_duplicate_ignores(self) -> set[tuple[str, str]]:
+        rows = self._conn.execute("SELECT asset_a, asset_b FROM duplicate_ignores").fetchall()
+        return {(str(r["asset_a"]), str(r["asset_b"])) for r in rows}
+
+    def merge_duplicate_assets(self, primary_id: str, duplicate_ids: list[str]) -> dict[str, Any]:
+        primary = self.get_asset(primary_id)
+        if primary is None:
+            raise NotFoundError("主资源不存在")
+        dup_ids = [str(d).strip() for d in duplicate_ids if str(d or "").strip() and str(d).strip() != primary_id]
+        if not dup_ids:
+            return {"primary_id": primary_id, "merged_ids": []}
+        ts = iso()
+        primary_tags = set(self.list_tags(primary_id))
+        merged_desc = (primary.description or "").strip()
+        merged_attrs = dict(primary.attributes or {})
+        merged_series = primary.series
+        merged_fav = bool(primary.is_favorite)
+        merged_rating = int(getattr(primary, "rating", 0) or 0)
+        merged_pos = float(primary.last_position_seconds or 0.0) if primary.last_position_seconds is not None else None
+        merged_ids: list[str] = []
+
+        for did in dup_ids:
+            dup = self.get_asset(did)
+            if dup is None:
+                continue
+            merged_ids.append(did)
+            for t in self.list_tags(did):
+                if t not in primary_tags:
+                    self._conn.execute(
+                        "INSERT OR IGNORE INTO asset_tags(asset_id, tag, created_at) VALUES (?, ?, ?)",
+                        (primary_id, t, ts),
+                    )
+                    primary_tags.add(t)
+            if not merged_series and dup.series:
+                merged_series = dup.series
+            dup_desc = (dup.description or "").strip()
+            if dup_desc and dup_desc not in merged_desc:
+                merged_desc = f"{merged_desc}\n\n{dup_desc}".strip() if merged_desc else dup_desc
+            if isinstance(dup.attributes, dict):
+                for k, v in dup.attributes.items():
+                    merged_attrs.setdefault(k, v)
+            if dup.is_favorite:
+                merged_fav = True
+            merged_rating = max(merged_rating, int(getattr(dup, "rating", 0) or 0))
+            if dup.last_position_seconds is not None:
+                merged_pos = max(merged_pos or 0.0, float(dup.last_position_seconds))
+            # Reassign bookmarks & collections & people links
+            self._conn.execute(
+                "UPDATE asset_bookmarks SET asset_id = ?, updated_at = ? WHERE asset_id = ?",
+                (primary_id, ts, did),
+            )
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO collection_items(collection_id, asset_id, position, added_at)
+                SELECT collection_id, ?, position, added_at FROM collection_items WHERE asset_id = ?
+                """,
+                (primary_id, did),
+            )
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO asset_people(asset_id, person_id, created_at)
+                SELECT ?, person_id, created_at FROM asset_people WHERE asset_id = ?
+                """,
+                (primary_id, did),
+            )
+            self._conn.execute(
+                "UPDATE assets SET excluded = 1, lifecycle = 'excluded', updated_at = ? WHERE id = ?",
+                (ts, did),
+            )
+
+        self._conn.execute(
+            """
+            UPDATE assets
+            SET series = ?, description = ?, attributes = ?, is_favorite = ?, rating = ?,
+                last_position_seconds = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                merged_series,
+                merged_desc,
+                _dump_json_obj(merged_attrs),
+                int(merged_fav),
+                merged_rating,
+                merged_pos,
+                ts,
+                primary_id,
+            ),
+        )
+        self._sync_asset_fts(primary_id)
+        self._conn.commit()
+        return {"primary_id": primary_id, "merged_ids": merged_ids}
+
+    def stack_assets(self, primary_id: str, member_ids: list[str]) -> dict[str, Any]:
+        primary = self.get_asset(primary_id)
+        if primary is None:
+            raise NotFoundError("主资源不存在")
+        members = [str(m).strip() for m in member_ids if str(m or "").strip()]
+        if primary_id not in members:
+            members.insert(0, primary_id)
+        stack_id = primary.stack_id or str(uuid.uuid4())
+        ts = iso()
+        for mid in members:
+            if self.get_asset(mid) is None:
+                continue
+            self._conn.execute(
+                "UPDATE assets SET stack_id = ?, stack_primary = ?, updated_at = ? WHERE id = ?",
+                (stack_id, 1 if mid == primary_id else 0, ts, mid),
+            )
+        self._conn.commit()
+        return {"stack_id": stack_id, "primary_id": primary_id, "member_ids": members}
+
+    def unstack_asset(self, asset_id: str) -> dict[str, Any]:
+        asset = self.get_asset(asset_id)
+        if asset is None:
+            raise NotFoundError("资源不存在")
+        sid = asset.stack_id
+        ts = iso()
+        self._conn.execute(
+            "UPDATE assets SET stack_id = NULL, stack_primary = 0, updated_at = ? WHERE id = ?",
+            (ts, asset_id),
+        )
+        if sid:
+            rem = self._conn.execute(
+                "SELECT id, stack_primary FROM assets WHERE stack_id = ? AND COALESCE(excluded, 0) = 0 ORDER BY created_at DESC",
+                (sid,),
+            ).fetchall()
+            if len(rem) == 1:
+                self._conn.execute(
+                    "UPDATE assets SET stack_id = NULL, stack_primary = 0, updated_at = ? WHERE id = ?",
+                    (ts, rem[0]["id"]),
+                )
+            elif len(rem) > 1 and not any(int(r["stack_primary"] or 0) == 1 for r in rem):
+                self._conn.execute(
+                    "UPDATE assets SET stack_primary = 1, updated_at = ? WHERE id = ?",
+                    (ts, rem[0]["id"]),
+                )
+        self._conn.commit()
+        return {"ok": True, "asset_id": asset_id, "former_stack_id": sid}
+
+    # ---- Watched Folders (Migration v21) ----
+
+    def _watched_folder_from_row(self, r: sqlite3.Row) -> dict[str, Any]:
+        raw_tags = _row_val(r, "default_tags_json", "[]")
+        try:
+            tags = json.loads(raw_tags) if isinstance(raw_tags, str) else list(raw_tags or [])
+        except (TypeError, json.JSONDecodeError):
+            tags = []
+        return {
+            "id": str(r["id"]),
+            "name": str(r["name"]),
+            "path": str(r["path"]),
+            "enabled": bool(r["enabled"]),
+            "recursive": bool(r["recursive"]),
+            "interval_seconds": int(r["interval_seconds"] or 60),
+            "default_tags": [str(t) for t in tags if str(t).strip()],
+            "default_series": _row_val(r, "default_series"),
+            "default_collection_id": _row_val(r, "default_collection_id"),
+            "default_private": bool(_row_val(r, "default_private", 0)),
+            "last_scan_at": _row_val(r, "last_scan_at"),
+            "last_status": str(_row_val(r, "last_status", "idle") or "idle"),
+            "last_message": str(_row_val(r, "last_message", "") or ""),
+            "last_added": int(_row_val(r, "last_added", 0) or 0),
+            "last_removed": int(_row_val(r, "last_removed", 0) or 0),
+            "created_at": str(r["created_at"]),
+            "updated_at": str(r["updated_at"]),
+        }
+
+    def list_watched_folders(self) -> list[dict[str, Any]]:
+        rows = self._conn.execute("SELECT * FROM watched_folders ORDER BY created_at ASC").fetchall()
+        return [self._watched_folder_from_row(r) for r in rows]
+
+    def get_watched_folder(self, folder_id: str) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM watched_folders WHERE id = ?", (folder_id,)).fetchone()
+        return self._watched_folder_from_row(row) if row else None
+
+    def create_watched_folder(
+        self,
+        name: str,
+        path: str,
+        *,
+        recursive: bool = True,
+        interval_seconds: int = 60,
+        default_tags: list[str] | None = None,
+        default_series: str | None = None,
+        default_collection_id: str | None = None,
+        default_private: bool = False,
+    ) -> dict[str, Any]:
+        fid = str(uuid.uuid4())
+        ts = iso()
+        clean_name = (name or "").strip() or path
+        clean_path = str(path).strip()
+        clean_tags = [str(t).strip() for t in (default_tags or []) if str(t).strip()]
+        try:
+            self._conn.execute(
+                """
+                INSERT INTO watched_folders(
+                    id, name, path, enabled, recursive, interval_seconds,
+                    default_tags_json, default_series, default_collection_id, default_private,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    fid,
+                    clean_name,
+                    clean_path,
+                    int(bool(recursive)),
+                    max(10, int(interval_seconds or 60)),
+                    json.dumps(clean_tags, ensure_ascii=False),
+                    (default_series or "").strip() or None,
+                    (default_collection_id or "").strip() or None,
+                    int(bool(default_private)),
+                    ts,
+                    ts,
+                ),
+            )
+            self._conn.commit()
+        except sqlite3.IntegrityError as exc:
+            raise ConflictError("该本地目录已在监测列表中。") from exc
+        folder = self.get_watched_folder(fid)
+        assert folder is not None
+        return folder
+
+    def update_watched_folder(self, folder_id: str, **fields: Any) -> dict[str, Any]:
+        if self.get_watched_folder(folder_id) is None:
+            raise NotFoundError("监测目录不存在")
+        updates: dict[str, Any] = {}
+        for k in ("name", "enabled", "recursive", "interval_seconds", "default_series", "default_collection_id", "default_private"):
+            if k in fields and fields[k] is not None:
+                v = fields[k]
+                if k in {"enabled", "recursive", "default_private"}:
+                    v = int(bool(v))
+                elif k == "interval_seconds":
+                    v = max(10, int(v))
+                elif k in {"name", "default_series", "default_collection_id"}:
+                    v = str(v).strip() or None
+                updates[k] = v
+        if "default_tags" in fields and fields["default_tags"] is not None:
+            clean_tags = [str(t).strip() for t in fields["default_tags"] if str(t).strip()]
+            updates["default_tags_json"] = json.dumps(clean_tags, ensure_ascii=False)
+        if updates:
+            updates["updated_at"] = iso()
+            assign = ", ".join(f"{k} = ?" for k in updates)
+            self._conn.execute(f"UPDATE watched_folders SET {assign} WHERE id = ?", (*updates.values(), folder_id))
+            self._conn.commit()
+        folder = self.get_watched_folder(folder_id)
+        assert folder is not None
+        return folder
+
+    def delete_watched_folder(self, folder_id: str) -> bool:
+        cur = self._conn.execute("DELETE FROM watched_folders WHERE id = ?", (folder_id,))
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    def update_watched_folder_status(
+        self,
+        folder_id: str,
+        *,
+        status: str,
+        message: str = "",
+        added: int = 0,
+        removed: int = 0,
+    ) -> None:
+        ts = iso()
+        self._conn.execute(
+            """
+            UPDATE watched_folders
+            SET last_scan_at = ?, last_status = ?, last_message = ?, last_added = ?, last_removed = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (ts, status, message, int(added), int(removed), ts, folder_id),
+        )
+        self._conn.commit()
+
+    # ---- Smart Collections (Migration v21) ----
+
+    def _smart_collection_from_row(self, r: sqlite3.Row) -> dict[str, Any]:
+        try:
+            flt = json.loads(r["filter_json"] or "{}")
+            if not isinstance(flt, dict):
+                flt = {}
+        except (TypeError, json.JSONDecodeError):
+            flt = {}
+        return {
+            "id": str(r["id"]),
+            "name": str(r["name"]),
+            "icon": str(r["icon"] or "sparkles"),
+            "filter": flt,
+            "sort_by": str(r["sort_by"] or "recent"),
+            "created_at": str(r["created_at"]),
+            "updated_at": str(r["updated_at"]),
+        }
+
+    def list_smart_collections(self) -> list[dict[str, Any]]:
+        rows = self._conn.execute("SELECT * FROM smart_collections ORDER BY created_at ASC").fetchall()
+        return [self._smart_collection_from_row(r) for r in rows]
+
+    def get_smart_collection(self, sc_id: str) -> dict[str, Any] | None:
+        row = self._conn.execute("SELECT * FROM smart_collections WHERE id = ?", (sc_id,)).fetchone()
+        return self._smart_collection_from_row(row) if row else None
+
+    def create_smart_collection(
+        self,
+        name: str,
+        filter_dict: dict[str, Any],
+        *,
+        icon: str = "sparkles",
+        sort_by: str = "recent",
+    ) -> dict[str, Any]:
+        cleaned = (name or "").strip()
+        if not cleaned:
+            raise AppError("invalid", "智能合集名称不能为空。")
+        sc_id = str(uuid.uuid4())
+        ts = iso()
+        self._conn.execute(
+            """
+            INSERT INTO smart_collections(id, name, icon, filter_json, sort_by, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                sc_id,
+                cleaned,
+                (icon or "sparkles").strip()[:40],
+                json.dumps(filter_dict or {}, ensure_ascii=False),
+                (sort_by or "recent").strip()[:32],
+                ts,
+                ts,
+            ),
+        )
+        self._conn.commit()
+        sc = self.get_smart_collection(sc_id)
+        assert sc is not None
+        return sc
+
+    def update_smart_collection(self, sc_id: str, **fields: Any) -> dict[str, Any]:
+        if self.get_smart_collection(sc_id) is None:
+            raise NotFoundError("智能合集不存在")
+        updates: dict[str, Any] = {}
+        if "name" in fields and fields["name"] is not None:
+            cleaned = str(fields["name"]).strip()
+            if not cleaned:
+                raise AppError("invalid", "智能合集名称不能为空。")
+            updates["name"] = cleaned
+        if "icon" in fields and fields["icon"] is not None:
+            updates["icon"] = str(fields["icon"]).strip()[:40]
+        if "sort_by" in fields and fields["sort_by"] is not None:
+            updates["sort_by"] = str(fields["sort_by"]).strip()[:32]
+        if "filter" in fields and isinstance(fields["filter"], dict):
+            updates["filter_json"] = json.dumps(fields["filter"], ensure_ascii=False)
+        if updates:
+            updates["updated_at"] = iso()
+            assign = ", ".join(f"{k} = ?" for k in updates)
+            self._conn.execute(f"UPDATE smart_collections SET {assign} WHERE id = ?", (*updates.values(), sc_id))
+            self._conn.commit()
+        sc = self.get_smart_collection(sc_id)
+        assert sc is not None
+        return sc
+
+    def delete_smart_collection(self, sc_id: str) -> bool:
+        cur = self._conn.execute("DELETE FROM smart_collections WHERE id = ?", (sc_id,))
+        self._conn.commit()
+        return cur.rowcount > 0
+
+    # ---- Tag Governance (Migration v21) ----
+
+    def list_tags_summary(self, include_private: bool = False) -> list[dict[str, Any]]:
+        priv_sql = "" if include_private else "AND COALESCE(a.is_private, 0) = 0"
+        rows = self._conn.execute(
+            f"""
+            SELECT t.tag AS name, COUNT(DISTINCT t.asset_id) AS count,
+                   d.canonical_name, d.parent_tag, d.color
+            FROM asset_tags t
+            JOIN assets a ON a.id = t.asset_id
+            LEFT JOIN tag_definitions d ON d.name = t.tag
+            WHERE COALESCE(a.excluded, 0) = 0 {priv_sql}
+            GROUP BY t.tag
+            ORDER BY count DESC, t.tag COLLATE NOCASE ASC
+            """
+        ).fetchall()
+        return [
+            {
+                "tag": str(r["name"]),
+                "count": int(r["count"] or 0),
+                "canonical_name": r["canonical_name"],
+                "parent_tag": r["parent_tag"],
+                "color": r["color"],
+            }
+            for r in rows
+        ]
+
+    def upsert_tag_definition(
+        self,
+        name: str,
+        *,
+        canonical_name: str | None = None,
+        parent_tag: str | None = None,
+        color: str | None = None,
+    ) -> dict[str, Any]:
+        cleaned = (name or "").strip()
+        if not cleaned:
+            raise AppError("invalid", "标签名不能为空。")
+        ts = iso()
+        self._conn.execute(
+            """
+            INSERT INTO tag_definitions(name, canonical_name, parent_tag, color, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET
+                canonical_name=COALESCE(excluded.canonical_name, tag_definitions.canonical_name),
+                parent_tag=COALESCE(excluded.parent_tag, tag_definitions.parent_tag),
+                color=COALESCE(excluded.color, tag_definitions.color),
+                updated_at=excluded.updated_at
+            """,
+            (
+                cleaned,
+                (canonical_name or "").strip() or None,
+                (parent_tag or "").strip() or None,
+                (color or "").strip() or None,
+                ts,
+            ),
+        )
+        self._conn.commit()
+        row = self._conn.execute("SELECT * FROM tag_definitions WHERE name = ?", (cleaned,)).fetchone()
+        return dict(row) if row else {"name": cleaned}
+
+    def rename_tag(self, old_name: str, new_name: str) -> dict[str, Any]:
+        old_c = (old_name or "").strip()
+        new_c = (new_name or "").strip()
+        if not old_c or not new_c:
+            raise AppError("invalid", "标签名称不能为空。")
+        if old_c == new_c:
+            return {"old_name": old_c, "new_name": new_c, "affected": 0}
+        ts = iso()
+        rows = self._conn.execute("SELECT asset_id FROM asset_tags WHERE tag = ?", (old_c,)).fetchall()
+        aids = [str(r["asset_id"]) for r in rows]
+        for aid in aids:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO asset_tags(asset_id, tag, created_at) VALUES (?, ?, ?)",
+                (aid, new_c, ts),
+            )
+        self._conn.execute("DELETE FROM asset_tags WHERE tag = ?", (old_c,))
+        self._conn.execute(
+            """
+            INSERT INTO tag_definitions(name, canonical_name, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET canonical_name=excluded.canonical_name, updated_at=excluded.updated_at
+            """,
+            (old_c, new_c, ts),
+        )
+        for aid in aids:
+            self._sync_asset_fts(aid)
+        self._conn.commit()
+        return {"old_name": old_c, "new_name": new_c, "affected": len(aids)}
+
+    def merge_tags(self, source_tags: list[str], target_tag: str) -> dict[str, Any]:
+        target = (target_tag or "").strip()
+        if not target:
+            raise AppError("invalid", "目标标签不能为空。")
+        total = 0
+        for src in source_tags:
+            s = str(src or "").strip()
+            if not s or s == target:
+                continue
+            res = self.rename_tag(s, target)
+            total += int(res.get("affected") or 0)
+        return {"target_tag": target, "merged_count": total}
+
+    def cleanup_orphan_tags(self) -> int:
+        cur = self._conn.execute(
+            """
+            DELETE FROM tag_definitions
+            WHERE canonical_name IS NULL
+              AND NOT EXISTS (SELECT 1 FROM asset_tags t WHERE t.tag = tag_definitions.name)
+            """
+        )
+        self._conn.commit()
+        return int(cur.rowcount or 0)
+
+    # ---- Archive Health & Metadata Snapshot Backup ----
+
+    def archive_health_summary(self, include_private: bool = False) -> dict[str, Any]:
+        priv_sql = "" if include_private else "AND COALESCE(is_private, 0) = 0"
+        row = self._conn.execute(
+            f"""
+            SELECT
+                COUNT(CASE WHEN COALESCE(excluded, 0) = 0 THEN 1 END) AS total_assets,
+                COUNT(CASE WHEN COALESCE(excluded, 0) = 1 THEN 1 END) AS excluded_count,
+                COUNT(CASE WHEN COALESCE(excluded, 0) = 0 AND NOT EXISTS (SELECT 1 FROM asset_tags t WHERE t.asset_id = assets.id) THEN 1 END) AS untagged_count,
+                COUNT(CASE WHEN COALESCE(excluded, 0) = 0 AND TRIM(COALESCE(description, '')) = '' THEN 1 END) AS no_description_count,
+                COUNT(CASE WHEN COALESCE(excluded, 0) = 0 AND cover_key IS NULL AND kind IN ('image', 'video') THEN 1 END) AS no_cover_count,
+                COUNT(CASE WHEN COALESCE(excluded, 0) = 0 AND (COALESCE(source_deleted, 0) = 1 OR lifecycle IN ('missing', 'source_invalid')) THEN 1 END) AS source_invalid_count
+            FROM assets
+            WHERE 1=1 {priv_sql}
+            """
+        ).fetchone()
+        failed_row = self._conn.execute("SELECT COUNT(*) AS n FROM jobs WHERE status = 'failed'").fetchone()
+        origin_rows = self._conn.execute(
+            f"""
+            SELECT COALESCE(origin, 'external') AS origin, COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes
+            FROM assets WHERE COALESCE(excluded, 0) = 0 {priv_sql}
+            GROUP BY COALESCE(origin, 'external')
+            """
+        ).fetchall()
+        return {
+            "total_assets": int(row["total_assets"] or 0),
+            "excluded_count": int(row["excluded_count"] or 0),
+            "untagged_count": int(row["untagged_count"] or 0),
+            "no_description_count": int(row["no_description_count"] or 0),
+            "no_cover_count": int(row["no_cover_count"] or 0),
+            "source_invalid_count": int(row["source_invalid_count"] or 0),
+            "failed_jobs_count": int(failed_row["n"] or 0),
+            "storage_by_origin": [
+                {"origin": str(r["origin"]), "count": int(r["count"] or 0), "bytes": int(r["bytes"] or 0)}
+                for r in origin_rows
+            ],
+        }
+
+    def export_metadata_snapshot(self, include_private: bool = False, limit: int = 10000) -> dict[str, Any]:
+        assets = self.list_assets(excluded=False, include_private=include_private, limit=limit)
+        ids = [a.id for a in assets]
+        tags_map = self.list_tags_for_assets(ids)
+        bms_map: dict[str, list[dict[str, Any]]] = {aid: [] for aid in ids}
+        for i in range(0, len(ids), 500):
+            chunk = ids[i : i + 500]
+            ph = ",".join("?" for _ in chunk)
+            bm_rows = self._conn.execute(
+                f"SELECT * FROM asset_bookmarks WHERE asset_id IN ({ph}) ORDER BY start_seconds ASC, created_at ASC",
+                tuple(chunk),
+            ).fetchall()
+            for r in bm_rows:
+                bms_map.setdefault(str(r["asset_id"]), []).append(self._bookmark_from_row(r))
+        items = []
+        for a in assets:
+            items.append(
+                {
+                    "id": a.id,
+                    "object_key": a.object_key,
+                    "display_name": a.display_name,
+                    "series": a.series,
+                    "description": a.description,
+                    "rating": a.rating,
+                    "is_favorite": a.is_favorite,
+                    "attributes": a.attributes,
+                    "tags": tags_map.get(a.id) or [],
+                    "bookmarks": bms_map.get(a.id) or [],
+                }
+            )
+        return {"version": "v21", "exported_at": iso(), "count": len(items), "items": items}
+
+    def retry_failed_jobs(self) -> int:
+        ts = iso()
+        cur = self._conn.execute(
+            """
+            UPDATE jobs
+            SET status = 'waiting', stage = 'queued', step = '等待重试', error_code = NULL, error_message = NULL,
+                lease_until = NULL, updated_at = ?
+            WHERE status = 'failed' AND job_type IN ('index_asset', 'index_faces', 'vector_purge')
+            """,
+            (ts,),
+        )
+        self._conn.commit()
+        return int(cur.rowcount or 0)
 
 
 EMBED_LANE_STAGES = (

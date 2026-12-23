@@ -17,6 +17,7 @@ DESCRIBE_PATH = "/v2/vectordb/collections/describe"
 LOAD_PATH = "/v2/vectordb/collections/load"
 UPSERT_PATH = "/v2/vectordb/entities/upsert"
 SEARCH_PATH = "/v2/vectordb/entities/search"
+QUERY_PATH = "/v2/vectordb/entities/query"
 DELETE_PATH = "/v2/vectordb/entities/delete"
 
 SAFE_NAME = re.compile(r"[^a-zA-Z0-9_]+")
@@ -455,3 +456,45 @@ class MilvusRestIndex:
                 message=redact(f"按 asset_id 删除向量失败：{getattr(exc, 'message', exc)}"),
                 refs=[f"{name}::asset:{clean_asset}" for name in targets],
             )
+
+    def fetch_representative_vectors(
+        self,
+        modality: str = "frame",
+        asset_ids: list[str] | None = None,
+        *,
+        limit: int = 160,
+    ) -> dict[str, list[float]]:
+        """Return one representative embedding vector per asset_id via Milvus REST v2 query."""
+        if not self.available():
+            return {}
+        try:
+            name = self.name_for(modality)
+        except Exception:
+            return {}
+        wanted = [aid.strip() for aid in (asset_ids or []) if aid and aid.strip()]
+        out: dict[str, tuple[int, list[float]]] = {}
+        try:
+            chunks = [wanted[i : i + 30] for i in range(0, len(wanted), 30)] if wanted else [None]
+            for chunk in chunks:
+                payload: dict[str, Any] = {
+                    "collectionName": name,
+                    "outputFields": ["asset_id", "unit_index", "vector"],
+                    "limit": min(1000, max((len(chunk) * 6 if chunk else limit * 4), 64)),
+                }
+                if chunk:
+                    quoted = ", ".join(json.dumps(x) for x in chunk)
+                    payload["filter"] = f"asset_id in [{quoted}]"
+                res = self._post(QUERY_PATH, payload)
+                rows = res.get("data") or []
+                for row in rows:
+                    aid = str(row.get("asset_id") or "")
+                    vec = row.get("vector")
+                    if not aid or not vec:
+                        continue
+                    uidx = int(row.get("unit_index") or 0)
+                    prev = out.get(aid)
+                    if prev is None or uidx < prev[0]:
+                        out[aid] = (uidx, list(vec))
+        except Exception:
+            return {k: v[1] for k, v in out.items()}
+        return {k: v[1] for k, v in out.items()}

@@ -152,6 +152,18 @@ class SubtitleService:
         return "paused" if saved == "paused" else "blocked"
 
     def _download(self, job: Job, subtitle, ck: dict[str, Any]) -> str:
+        if getattr(subtitle, "origin", "") == "local_watch":
+            ext_ref = getattr(subtitle, "external_ref", None) or {}
+            local_path = Path(str(ext_ref.get("local_path") or ""))
+            if not local_path.is_file():
+                raise AppError("source_invalid", "本地监测目录字幕文件不存在")
+            dest = self._work_root / job.id / Path(subtitle.object_key).name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(local_path.read_bytes())
+            ck["work_path"] = str(dest)
+            ck["downloaded"] = True
+            saved = self._persist_job(job.id, stage="download", step="已只读复制本地字幕（不修改原文件）", progress=0.2, checkpoint=ck)
+            return "paused" if saved == "paused" else "continue"
         source = self._metadata.get_source(subtitle.source_id)
         if source is None or source.deleted:
             raise AppError("source_invalid", "字幕来源已失效或不可用，无法只读下载")

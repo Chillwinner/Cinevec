@@ -299,6 +299,8 @@ class RebuildService:
                     {"full_frame_source": "sampled_frame", "encode_local": True},
                 )
             ck["work_path"] = str(local)
+            if getattr(asset, "origin", "") == "local_watch":
+                ck["local_watch_readonly"] = True
             self._persist(job.id, checkpoint=ck)
             return
         raise AppError("invalid", f"不支持的资源类型：{asset.kind}")
@@ -311,7 +313,7 @@ class RebuildService:
             from PIL import Image
 
             image = Image.open(path).convert("RGB")
-            dest = path.parent / "encode"
+            dest = (self._work_root / job.id / "encode") if (getattr(asset, "origin", "") == "local_watch" and self._work_root is not None) else (path.parent / "encode")
             dest.mkdir(parents=True, exist_ok=True)
             out = dest / "unit_000000.png"
             out.write_bytes(render_model_input(image, SampleSettings(), strategy=space.preprocess_version))
@@ -319,10 +321,18 @@ class RebuildService:
             extra["full_frame_source"] = "local_preprocessed"
         remember_encode_unit(ck, int(frame["index"]), path)
         ck["work_path"] = str(local)
+        if getattr(asset, "origin", "") == "local_watch":
+            ck["local_watch_readonly"] = True
         self._persist(job.id, checkpoint=ck)
         self._metadata.merge_frame_extra(asset.id, int(frame["index"]), extra)
 
     def _download_source(self, job: Job, asset) -> Path:
+        if getattr(asset, "origin", "") == "local_watch":
+            ext_ref = getattr(asset, "external_ref", None) or {}
+            local_path = Path(str(ext_ref.get("local_path") or ""))
+            if not local_path.is_file():
+                raise AppError("not_found", "本地监测目录源文件不存在")
+            return local_path
         if self._work_root is None or self._reader is None:
             raise AppError("rebuild_execute_disabled", "工作目录或来源读取器尚未装配。")
         dest = self._work_root / job.id / f"original{Path(asset.object_key).suffix or '.bin'}"

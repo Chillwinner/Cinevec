@@ -14,6 +14,7 @@ from app.application.status_service import StatusService
 from app.application.subtitle_service import SubtitleService
 from app.application.tag_service import TagService
 from app.application.upload_service import UploadService
+from app.application.watch_folder_service import WatchFolderService
 from app.application.auth_service import AuthService
 from app.application.api_token_service import ApiTokenService
 from app.application.face_service import FaceService
@@ -48,3 +49,4 @@ class Container:
     faces: FaceService | None = None
     plugin_host: PluginHostService | None = None
     meta_index: MetaIndexService | None = None
+    watch_folders: WatchFolderService | None = None
