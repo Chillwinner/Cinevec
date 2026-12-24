@@ -15,6 +15,7 @@ import {
   SpinnerGap,
   Stack,
   Star,
+  Tag,
   Trash,
   X,
 } from "@phosphor-icons/react";
@@ -24,7 +25,7 @@ import { usePrivacy } from "../PrivacyContext";
 import { useI18n } from "../i18n";
 import CinemaSelect from "../components/CinemaSelect";
 import { ClipsWallPanel, TagManagerPanel } from "../components/LibraryPanels";
-import { Banner, Empty, PageHead, Pill, Segmented } from "../components/ui";
+import { Banner, Empty, PageHead, Pill, Portal, Segmented } from "../components/ui";
 import { formatScrubTime, useVideoScrub } from "../components/useVideoScrub";
 import { EASE, spring } from "../motion";
 import { formatDuration } from "../utils/formatDuration";
@@ -273,6 +274,7 @@ export default function LibraryPage() {
   const [batchSeries, setBatchSeries] = useState("");
   const [batchColId, setBatchColId] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchMoreOpen, setBatchMoreOpen] = useState(false);
   const lastSelectedIdRef = useRef<string | null>(null);
 
   const [screening, setScreening] = useState<ScreeningTarget | null>(null);
@@ -384,6 +386,10 @@ export default function LibraryPage() {
   }, [filter, vaultUnlocked, load, setParam]);
 
   useEffect(() => {
+    if (selectedIds.length === 0) setBatchMoreOpen(false);
+  }, [selectedIds.length]);
+
+  useEffect(() => {
     if (!selectedId) return;
     const hit = assets.find((a) => a.id === selectedId);
     if (hit) {
@@ -490,6 +496,7 @@ export default function LibraryPage() {
       | "remove_tag"
       | "exclude"
       | "restore"
+      | "delete"
       | "vectorize"
       | "favorite"
       | "unfavorite"
@@ -501,15 +508,29 @@ export default function LibraryPage() {
     extra?: { tag?: string; collection_id?: string; series?: string; rating?: number },
   ) {
     if (selectedIds.length === 0 || busy) return;
+    if (action === "delete") {
+      const ok = window.confirm(
+        t(
+          `Permanently delete ${selectedIds.length} selected item(s)? This removes metadata, vectors, and previews.`,
+          `确定要彻底删除已选的 ${selectedIds.length} 条记录吗？将清除索引、向量与平台预览，不可撤销。`,
+        ),
+      );
+      if (!ok) return;
+    }
     setBusy(true);
     setNotice(null);
     setError(null);
     try {
       await api.batchAssets(selectedIds, action, extra);
-      setNotice(t(`Updated ${selectedIds.length} items.`, `已批量处理 ${selectedIds.length} 条资产。`));
+      setNotice(
+        action === "delete"
+          ? t(`Permanently deleted ${selectedIds.length} item(s).`, `已彻底删除 ${selectedIds.length} 条记录。`)
+          : t(`Updated ${selectedIds.length} items.`, `已批量处理 ${selectedIds.length} 条资产。`),
+      );
       const touched = new Set(selectedIds);
-      if (action === "exclude" || action === "restore") {
+      if (action === "exclude" || action === "restore" || action === "delete") {
         setAssets((prev) => prev.filter((a) => !touched.has(a.id)));
+        setTotal((prev) => Math.max(0, prev - touched.size));
       } else if (action === "favorite" || action === "unfavorite") {
         setAssets((prev) => prev.map((a) => (touched.has(a.id) ? { ...a, is_favorite: action === "favorite" } : a)));
       } else if (action === "set_rating" && extra?.rating != null) {
@@ -522,6 +543,31 @@ export default function LibraryPage() {
       setBatchSeries("");
     } catch (err) {
       setError(err instanceof Error ? err.message : t("Batch action failed", "批量操作失败"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleEmptyRecycleBin() {
+    if (busy || assets.length === 0) return;
+    const ok = window.confirm(
+      t(
+        "Empty the Recycle Bin? All excluded items will be permanently removed from CineVec (external files stay untouched).",
+        "确定要清空回收站吗？回收站内的所有记录、向量与平台预览将被彻底删除，不可撤销。",
+      ),
+    );
+    if (!ok) return;
+    setBusy(true);
+    setNotice(null);
+    setError(null);
+    try {
+      const res = await api.emptyRecycleBin();
+      setAssets([]);
+      setSelectedIds([]);
+      setTotal(0);
+      setNotice(t(`Emptied Recycle Bin (${res.deleted_count} item(s) deleted).`, `已清空回收站，共彻底删除 ${res.deleted_count} 条记录。`));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t("Failed to empty Recycle Bin", "清空回收站失败"));
     } finally {
       setBusy(false);
     }
@@ -972,6 +1018,24 @@ export default function LibraryPage() {
         </Empty>
       ) : (
         <>
+          {filter === "excluded" ? (
+            <div className="recycle-bin-bar">
+              <span>
+                {t(
+                  `Recycle Bin (${total} item(s)) — hidden from search. Restore or permanently delete below.`,
+                  `回收站（共 ${total} 项）— 此处内容不会出现在搜索结果中，可还原或彻底删除。`,
+                )}
+              </span>
+              <button
+                type="button"
+                className="btn danger"
+                disabled={busy}
+                onClick={() => void handleEmptyRecycleBin()}
+              >
+                <Trash size={13} /> {t("Empty Recycle Bin", "清空回收站")}
+              </button>
+            </div>
+          ) : null}
           <div className="library-grid">
             {assets.map((asset) => (
               <LibraryTile
@@ -1003,83 +1067,119 @@ export default function LibraryPage() {
         </>
       )}
 
-      <AnimatePresence>
-        {selectedIds.length > 0 ? (
-          <motion.div
-            className="batch-bar"
-            initial={{ opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 24 }}
-            transition={spring}
-          >
-            <strong>{t(`${selectedIds.length} selected`, `已选 ${selectedIds.length} 项`)}</strong>
-            <input
-              className="input"
-              style={{ width: 130, height: 32 }}
-              value={batchTag}
-              onChange={(e) => setBatchTag(e.target.value)}
-              placeholder={t("Tag...", "标签...")}
-            />
-            <button type="button" className="btn" disabled={busy || !batchTag.trim()} onClick={() => void runBatch("tag", { tag: batchTag.trim() })}>
-              {t("+Tag", "加标签")}
-            </button>
-            <button type="button" className="btn ghost" disabled={busy || !batchTag.trim()} onClick={() => void runBatch("remove_tag", { tag: batchTag.trim() })}>
-              {t("-Tag", "删标签")}
-            </button>
-            <input
-              className="input"
-              style={{ width: 120, height: 32 }}
-              value={batchSeries}
-              onChange={(e) => setBatchSeries(e.target.value)}
-              placeholder={t("Series...", "系列...")}
-            />
-            <button type="button" className="btn" disabled={busy || !batchSeries.trim()} onClick={() => void runBatch("set_series", { series: batchSeries.trim() })}>
-              {t("Series", "设系列")}
-            </button>
-            {collections.length > 0 ? (
-              <div style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
-                <CinemaSelect
-                  compact
-                  value={batchColId}
-                  options={[{ value: "", label: t("Collection...", "合集...") }, ...collections.map((c) => ({ value: c.id, label: c.name }))]}
-                  onChange={(val) => setBatchColId(val)}
-                />
+      <Portal>
+        <AnimatePresence>
+          {selectedIds.length > 0 ? (
+            <motion.div
+              className="batch-bar"
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 24 }}
+              transition={spring}
+            >
+              <div className="batch-bar-row">
+                <strong className="batch-count">
+                  {t(`${selectedIds.length} selected`, `已选 ${selectedIds.length} 项`)}
+                </strong>
                 <button
                   type="button"
-                  className="btn"
-                  disabled={busy || !batchColId}
-                  onClick={() => void runBatch("add_collection", { collection_id: batchColId })}
+                  className="btn ghost"
+                  onClick={() => {
+                    const allLoadedIds = assets.map((a) => a.id);
+                    const allPicked = allLoadedIds.length > 0 && allLoadedIds.every((id) => selectedIds.includes(id));
+                    setSelectedIds(allPicked ? [] : allLoadedIds);
+                  }}
                 >
-                  {t("+Col", "加入合集")}
+                  {assets.length > 0 && assets.every((a) => selectedIds.includes(a.id))
+                    ? t("Unselect All", "取消全选")
+                    : t("Select All", "全选当前")}
+                </button>
+                {filter === "excluded" ? (
+                  <>
+                    <button type="button" className="btn primary" disabled={busy} onClick={() => void runBatch("restore")}>
+                      <ArrowCounterClockwise size={13} /> {t("Restore", "批量还原")}
+                    </button>
+                    <button type="button" className="btn danger" disabled={busy} onClick={() => void runBatch("delete")}>
+                      <Trash size={13} /> {t("Delete Forever", "彻底删除")}
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="btn danger" disabled={busy} onClick={() => void runBatch("exclude")}>
+                    <Trash size={13} /> {t("Delete", "删除")}
+                  </button>
+                )}
+                <button type="button" className="btn" disabled={busy} onClick={() => void runBatch("favorite")}>
+                  <Star size={13} /> {t("Star", "收藏")}
+                </button>
+                {vaultUnlocked ? (
+                  <button type="button" className="btn" disabled={busy} onClick={() => void runBatch("private")}>
+                    <Lock size={13} /> {t("Protect", "私密")}
+                  </button>
+                ) : null}
+                <button type="button" className="btn" disabled={busy} onClick={() => void runBatch("vectorize")}>
+                  {t("Index", "重建索引")}
+                </button>
+                <button
+                  type="button"
+                  className={`btn ghost${batchMoreOpen ? " active" : ""}`}
+                  onClick={() => setBatchMoreOpen((v) => !v)}
+                >
+                  <Tag size={13} /> {t("Tags & Organize", "标签 / 整理")}
+                </button>
+                <button type="button" className="btn ghost" onClick={() => setSelectedIds([])}>
+                  <X size={13} /> {t("Cancel", "取消")}
                 </button>
               </div>
-            ) : null}
-            <button type="button" className="btn" disabled={busy} onClick={() => void runBatch("favorite")}>
-              <Star size={13} /> {t("Star", "收藏")}
-            </button>
-            {vaultUnlocked ? (
-              <button type="button" className="btn" disabled={busy} onClick={() => void runBatch("private")}>
-                <Lock size={13} /> {t("Protect", "私密")}
-              </button>
-            ) : null}
-            <button type="button" className="btn" disabled={busy} onClick={() => void runBatch("vectorize")}>
-              {t("Index", "重建索引")}
-            </button>
-            {filter === "excluded" ? (
-              <button type="button" className="btn primary" disabled={busy} onClick={() => void runBatch("restore")}>
-                <ArrowCounterClockwise size={13} /> {t("Restore", "批量还原")}
-              </button>
-            ) : (
-              <button type="button" className="btn danger ghost" disabled={busy} onClick={() => void runBatch("exclude")}>
-                <Trash size={13} /> {t("Exclude", "移入回收站")}
-              </button>
-            )}
-            <button type="button" className="btn ghost" onClick={() => setSelectedIds([])}>
-              {t("Cancel", "取消")}
-            </button>
-          </motion.div>
-        ) : null}
-      </AnimatePresence>
+
+              {batchMoreOpen ? (
+                <div className="batch-bar-subrow">
+                  <input
+                    className="input"
+                    style={{ width: 130, height: 32 }}
+                    value={batchTag}
+                    onChange={(e) => setBatchTag(e.target.value)}
+                    placeholder={t("Tag...", "标签...")}
+                  />
+                  <button type="button" className="btn" disabled={busy || !batchTag.trim()} onClick={() => void runBatch("tag", { tag: batchTag.trim() })}>
+                    {t("+Tag", "加标签")}
+                  </button>
+                  <button type="button" className="btn ghost" disabled={busy || !batchTag.trim()} onClick={() => void runBatch("remove_tag", { tag: batchTag.trim() })}>
+                    {t("-Tag", "删标签")}
+                  </button>
+                  <input
+                    className="input"
+                    style={{ width: 120, height: 32 }}
+                    value={batchSeries}
+                    onChange={(e) => setBatchSeries(e.target.value)}
+                    placeholder={t("Series...", "系列...")}
+                  />
+                  <button type="button" className="btn" disabled={busy || !batchSeries.trim()} onClick={() => void runBatch("set_series", { series: batchSeries.trim() })}>
+                    {t("Series", "设系列")}
+                  </button>
+                  {collections.length > 0 ? (
+                    <div style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+                      <CinemaSelect
+                        compact
+                        value={batchColId}
+                        options={[{ value: "", label: t("Collection...", "合集...") }, ...collections.map((c) => ({ value: c.id, label: c.name }))]}
+                        onChange={(val) => setBatchColId(val)}
+                      />
+                      <button
+                        type="button"
+                        className="btn"
+                        disabled={busy || !batchColId}
+                        onClick={() => void runBatch("add_collection", { collection_id: batchColId })}
+                      >
+                        {t("+Col", "加入合集")}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+      </Portal>
 
       {/* Space 键轻量速览浮层 */}
       {quickPeekAsset ? (

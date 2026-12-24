@@ -93,6 +93,47 @@ class LifecycleService:
             self._enqueue_index(asset)
         return asset
 
+    def permanent_delete_asset(self, asset_id: str) -> dict[str, Any]:
+        """Permanently purge vectors, faces, platform artifacts, and SQLite metadata for an asset."""
+        asset = self._metadata.get_asset(asset_id)
+        if asset is None:
+            raise NotFoundError("资源不存在")
+        self._cancel_purge_jobs(asset.id)
+        if self._face_service is not None:
+            try:
+                self._face_service.purge_asset_faces(asset.id)
+            except Exception:
+                pass
+        try:
+            self._purge_vectors(asset)
+        except Exception:
+            pass
+        try:
+            self._purge_artifacts(asset)
+        except Exception:
+            pass
+        try:
+            self._metadata.restore_exclusion(asset.source_id, asset.object_key)
+        except Exception:
+            pass
+        deleted = self._metadata.delete_asset_record(asset.id)
+        return {"id": asset_id, "deleted": bool(deleted)}
+
+    def empty_recycle_bin(self) -> dict[str, Any]:
+        """Permanently delete all excluded assets currently in the recycle bin."""
+        excluded_assets = self._metadata.list_assets(
+            excluded=True,
+            include_private=True,
+            limit=5000,
+            offset=0,
+        )
+        deleted_count = 0
+        for asset in excluded_assets:
+            res = self.permanent_delete_asset(asset.id)
+            if res.get("deleted"):
+                deleted_count += 1
+        return {"deleted_count": deleted_count}
+
     def exclude_status(self, asset) -> dict[str, Any]:
         return lifecycle_flags(asset)
 
@@ -322,6 +363,7 @@ class LifecycleService:
         if (getattr(asset, "origin", "external") or "external") == "hosted":
             add(asset.object_key)
         add(getattr(asset, "cover_key", None))
+        add(getattr(asset, "storyboard_key", None))
         return keys
 
     def _purge_artifacts(self, asset) -> dict[str, Any]:

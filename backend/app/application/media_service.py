@@ -73,14 +73,8 @@ class MediaService:
                 raise NotFoundError("原文件现在不在")
             size = int(local_path.stat().st_size)
             start, end, partial = parse_byte_range(range_header, size)
-            if size == 0:
-                data = b""
-            else:
-                with open(local_path, "rb") as fh:
-                    fh.seek(start)
-                    data = fh.read(end - start + 1)
             return {
-                "data": data,
+                "file_path": local_path,
                 "start": start,
                 "end": end,
                 "size": size,
@@ -88,6 +82,22 @@ class MediaService:
                 "content_type": content_type,
             }
         if origin == "hosted":
+            local_fn = getattr(self._store, "local_path", None)
+            hosted_path = local_fn(asset.object_key) if callable(local_fn) else None
+            if hosted_path is not None and hosted_path.is_file():
+                size = int(hosted_path.stat().st_size)
+                guessed = mimetypes.guess_type(hosted_path.name)[0]
+                if guessed:
+                    content_type = guessed
+                start, end, partial = parse_byte_range(range_header, size)
+                return {
+                    "file_path": hosted_path,
+                    "start": start,
+                    "end": end,
+                    "size": size,
+                    "partial": partial,
+                    "content_type": content_type,
+                }
             info = self._store.head(asset.object_key)
             size = int(info.get("size") or 0)
             content_type = info.get("content_type") or content_type

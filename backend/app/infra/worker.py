@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from pathlib import Path
@@ -7,6 +8,8 @@ from typing import TYPE_CHECKING
 
 from app.domain.errors import AppError
 from app.infra.clock import now
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from app.application.job_service import JobService
@@ -47,8 +50,8 @@ class JobDispatcher:
         if self._work_root is not None:
             try:
                 self._jobs.cleanup_orphan_work(self._work_root)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("cleanup_orphan_work failed: %s", exc)
         if not (self._preprocess_thread and self._preprocess_thread.is_alive()):
             self._preprocess_thread = threading.Thread(
                 target=self._loop,
@@ -90,30 +93,32 @@ class JobDispatcher:
                 if lane == "preprocess":
                     try:
                         self._jobs.tick_schedule()
-                    except Exception:
+                    except Exception as exc:
                         # 调度失败不中断分发循环
-                        pass
+                        logger.debug("tick_schedule failed: %s", exc)
                 if self._jobs.query_priority_active() or (self._low_power_mode and self._playback_active()):
                     time.sleep(max(self._settings.worker_poll_seconds, 0.35))
                     continue
                 if self._low_power_mode:
                     with self._low_power_lock:
                         job = self._jobs.claim_next(worker_id, lane=lane)
-                        if job is None:
-                            time.sleep(max(self._settings.worker_poll_seconds, 0.4))
-                            continue
-                        try:
-                            self._jobs.run_claimed(job, worker_id, lane=lane)
-                        except AppError as exc:
+                        if job is not None:
                             try:
-                                self._jobs.fail(job.id, exc.code, exc.message)
-                            except Exception:
-                                pass
-                        except Exception as exc:
-                            try:
-                                self._jobs.fail(job.id, "worker_error", f"任务执行出错：{exc}")
-                            except Exception:
-                                pass
+                                self._jobs.run_claimed(job, worker_id, lane=lane)
+                            except AppError as exc:
+                                try:
+                                    self._jobs.fail(job.id, exc.code, exc.message)
+                                except Exception as fail_exc:
+                                    logger.warning("Failed to mark job %s failed: %s", job.id, fail_exc)
+                            except Exception as exc:
+                                logger.warning("Unexpected error running job %s on lane %s: %s", job.id, lane, exc)
+                                try:
+                                    self._jobs.fail(job.id, "worker_error", f"任务执行出错：{exc}")
+                                except Exception as fail_exc:
+                                    logger.warning("Failed to mark job %s failed: %s", job.id, fail_exc)
+                    if job is None:
+                        time.sleep(max(self._settings.worker_poll_seconds, 0.4))
+                        continue
                     time.sleep(0.15)
                     _ = now()
                     continue
@@ -126,15 +131,17 @@ class JobDispatcher:
                 except AppError as exc:
                     try:
                         self._jobs.fail(job.id, exc.code, exc.message)
-                    except Exception:
-                        pass
+                    except Exception as fail_exc:
+                        logger.warning("Failed to mark job %s failed: %s", job.id, fail_exc)
                 except Exception as exc:  # 保底：未知错误写入任务，避免卡死
+                    logger.warning("Unexpected error running job %s on lane %s: %s", job.id, lane, exc)
                     try:
                         self._jobs.fail(job.id, "worker_error", f"任务执行出错：{exc}")
-                    except Exception:
-                        pass
+                    except Exception as fail_exc:
+                        logger.warning("Failed to mark job %s failed: %s", job.id, fail_exc)
                 # 一个安全单元结束后再检查查询优先
                 _ = now()
-            except Exception:
+            except Exception as exc:
                 # 兜底守护：防止任何未预期异常导致后台预处理/向量化线程永久退出
+                logger.warning("Worker loop error on lane %s: %s", lane, exc)
                 time.sleep(max(self._settings.worker_poll_seconds, 0.5))

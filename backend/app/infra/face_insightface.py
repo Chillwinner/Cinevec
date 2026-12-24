@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
 import threading
 import urllib.error
 import urllib.request
@@ -227,7 +228,7 @@ class InsightFaceLocalRecognizer:
                     if target.parent != root_resolved:
                         continue
                     with zf.open(member, "r") as src, open(target, "wb") as dst:
-                        dst.write(src.read())
+                        shutil.copyfileobj(src, dst)
         finally:
             for p in (zip_part, zip_final):
                 try:

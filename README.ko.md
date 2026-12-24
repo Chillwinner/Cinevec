@@ -98,7 +98,7 @@
 
 ## 🚀 30초 빠른 배포
 
-**필수 환경변수 0개.** SQLite, Milvus Lite, MinIO, EmbeddingGemma 2, 3D UI가 바로 실행됩니다.
+**필수 환경변수 0개.** SQLite, Milvus Lite, 로컬 디스크 저장(MinIO 불필요), EmbeddingGemma 2, 3D UI가 바로 실행됩니다(MinIO는 `--profile minio`로 선택 사용).
 
 ### ⚡ 방법 A: GHCR 사전 빌드 이미지로 즉시 실행 (가장 빠름)
 
@@ -135,9 +135,11 @@ CineVec 코어는 깔끔하고 가볍게 유지되며, 외부 수집기나 자�
 
 ---
 
-## ⚙️ 권장 사양 및 `EmbeddingGemma 2`
+## ⚙️ 실제 메모리 사용량 및 N100 성능 예상
 
-| 구성 요소 | CPU / 메모리 | 디스크 | 비고 |
+| 구성 요소 | 평소 메모리 사용량 | 디스크 | 비고 |
 | :--- | :--- | :--- | :--- |
-| **CineVec 코어** (API + Milvus Lite + Web) | **1–2 vCPU · 0.5 GB 미만** (MinIO 포함 ~0.8 GB) | 5 GB+ | N100 미니 PC 또는 가정용 NAS에서 24시간 구동 가능. |
-| **임베딩 모델** (`google/embeddinggemma-2`) | **2+ 코어 · ~2.5 GB RAM** (GPU / Mac MPS 가속) | ~2 GB | 오디오 타워 비활성화로 경량화 · 100개 이상 언어 지원. |
+| **CineVec 코어** (API + Milvus Lite + 로컬 저장 + Web) | **약 180–300 MB** | 5 GB+ | MinIO 없이 N100 미니 PC·가정용 NAS에서 24시간 구동 가능. |
+| **임베딩 모델** (`google/embeddinggemma-2`, 텍스트+이미지 전용) | **약 1.2–1.6 GB** (GPU 2–3 GB VRAM) | ~2 GB | 전체 합계 **약 1.5–1.9 GB**. 별도 PC로 분리 시 본체만 ~250 MB. |
+
+**Intel N100 (4코어 CPU) 예상 소요 시간**: 사진 100장 **15–25초** / 10분 영상 **20–40초** / 1–2시간 영화(최대 360프레임) **1.5–2.5분** / 시맨틱·키워드 검색 **0.1–0.3초**.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import mimetypes
 import os
 import tempfile
@@ -221,6 +222,51 @@ class LocalDiskFileStore(LocalFileStore):
         guessed = mimetypes.guess_type(dest.name)[0] or "application/octet-stream"
         return {"size": dest.stat().st_size, "content_type": guessed}
 
+    def local_path(self, key: str) -> Path | None:
+        try:
+            dest = self._path(key)
+        except DependencyError:
+            return None
+        return dest if dest.is_file() else None
+
+    def put_stream(self, key: str, stream, content_type: str, *, overwrite: bool = False) -> str:
+        dest = self._path(key)
+        if dest.is_file() and not overwrite:
+            raise ConflictError("对象已存在，拒绝覆盖")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".tmp-", dir=str(dest.parent))
+        try:
+            with os.fdopen(fd, "wb") as out:
+                while True:
+                    chunk = stream.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+            os.replace(tmp_name, dest)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+        self.put_count += 1
+        return key
+
+    def delete_object(self, key: str) -> bool:
+        dest = self._path(key)
+        if not dest.is_file():
+            return False
+        dest.unlink()
+        root_resolved = self.root.resolve()
+        parent = dest.parent
+        while parent != root_resolved and root_resolved in parent.parents:
+            try:
+                parent.rmdir()
+                parent = parent.parent
+            except OSError:
+                break
+        return True
+
 
 class S3FileStore:
     def __init__(self, source: Source, access_key: str | None, secret_key: str | None) -> None:
@@ -277,7 +323,8 @@ class S3FileStore:
         client, bucket = self._client()
         try:
             obj = client.get_object(Bucket=bucket, Key=key)
-            return obj["Body"].read()
+            with contextlib.closing(obj["Body"]) as body:
+                return body.read()
         except Exception as exc:
             raise DependencyError(redact(f"读取预览失败：{exc}")) from exc
 
@@ -296,7 +343,8 @@ class S3FileStore:
         client, bucket = self._client()
         try:
             obj = client.get_object(Bucket=bucket, Key=key, Range=f"bytes={int(start)}-{int(end)}")
-            return obj["Body"].read()
+            with contextlib.closing(obj["Body"]) as body:
+                return body.read()
         except Exception as exc:
             raise DependencyError(redact(f"分段读取对象失败：{exc}")) from exc
 

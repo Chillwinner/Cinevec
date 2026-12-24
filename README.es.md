@@ -98,7 +98,7 @@ Describe una escena en lenguaje natural (más de 100 idiomas), pega una captura 
 
 ## 🚀 Despliegue Rápido en 30 Segundos
 
-**Cero variables de entorno obligatorias.** Todo funciona listo para usar con SQLite, Milvus Lite, MinIO, EmbeddingGemma 2 y la interfaz 3D.
+**Cero variables de entorno obligatorias.** Todo funciona listo para usar con SQLite, Milvus Lite, almacenamiento local en disco (sin MinIO), EmbeddingGemma 2 y la interfaz 3D (MinIO opcional con `--profile minio`).
 
 ### ⚡ Opción A: Imágenes Precompiladas en GHCR (Más Rápido)
 
@@ -135,9 +135,11 @@ El núcleo de CineVec se mantiene limpio y autónomo: los conectores externos y 
 
 ---
 
-## ⚙️ Especificaciones y `EmbeddingGemma 2`
+## ⚙️ Uso Real de Memoria y Estimación en Intel N100
 
-| Componente | CPU / RAM | Disco | Notas |
+| Componente | RAM Habitual | Disco | Notas |
 | :--- | :--- | :--- | :--- |
-| **CineVec Core** (API + Milvus Lite + Web) | **1–2 vCPU · < 0.5 GB RAM** (~0.8 GB con MinIO) | 5 GB+ | Funciona 24/7 en un mini PC N100 o NAS doméstico. |
-| **Codificador** (`google/embeddinggemma-2`) | **2+ núcleos · ~2.5 GB RAM** (más rápido con GPU / MPS) | ~2 GB | Torre de audio desactivada por defecto · más de 100 idiomas. |
+| **CineVec Core** (API + Milvus Lite + Disco Local + Web) | **~180–300 MB** | 5 GB+ | Sin MinIO; funciona 24/7 en un mini PC N100 o NAS doméstico. |
+| **Codificador** (`google/embeddinggemma-2`, solo texto + imagen) | **~1.2–1.6 GB** (o 2–3 GB VRAM) | ~2 GB | Todo junto ~**1.5–1.9 GB RAM**; separable a otro PC para dejar solo ~250 MB en el NAS. |
+
+**Estimación en Intel N100 (CPU 4 núcleos)**: 100 fotos **~15–25 s** · Vídeo de 10 min **~20–40 s** · Película de 1–2 h (tope 360 fotogramas) **~1.5–2.5 min** · Búsqueda semántica/palabras clave **0.1–0.3 s**.

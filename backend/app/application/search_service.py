@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+import threading
 from typing import Any
 
 from app.application.meta_index_service import extract_display_excerpt
@@ -32,6 +33,8 @@ class SearchService:
         self._settings_getter = settings_getter
         self._subtitle_encoder = subtitle_encoder
         self._current_space = current_space
+        self._query_priority_lock = threading.Lock()
+        self._active_queries = 0
 
 
     def _profile_state(self, asset):
@@ -91,8 +94,18 @@ class SearchService:
         tags: list[str] | None = None,
         exclude_tags: list[str] | None = None,
     ) -> dict[str, Any]:
+        priority_acquired = False
         if self._jobs is not None:
-            self._jobs.set_query_priority(True)
+            with self._query_priority_lock:
+                self._active_queries += 1
+                priority_acquired = True
+                if self._active_queries == 1:
+                    try:
+                        self._jobs.set_query_priority(True)
+                    except Exception:
+                        self._active_queries -= 1
+                        priority_acquired = False
+                        raise
         try:
             text = (query_text or "").strip()
             if has_image and not image_bytes:
@@ -256,8 +269,11 @@ class SearchService:
                 },
             }
         finally:
-            if self._jobs is not None:
-                self._jobs.set_query_priority(False)
+            if priority_acquired and self._jobs is not None:
+                with self._query_priority_lock:
+                    self._active_queries = max(0, self._active_queries - 1)
+                    if self._active_queries == 0:
+                        self._jobs.set_query_priority(False)
 
     def _with_provenance(self, item: AssetResult, asset) -> dict:
         data = asdict(item)

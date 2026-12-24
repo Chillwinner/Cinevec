@@ -480,6 +480,8 @@ export type MarketplacePlugin = {
   download_url: string;
   downloads?: Record<string, string>;
   sha256?: string;
+  repo_url?: string;
+  official?: boolean;
   registry_id: string;
   registry_name: string;
   installed: boolean;
@@ -741,6 +743,34 @@ export type ArchiveHealthSummary = {
   source_invalid_count: number;
   failed_jobs_count: number;
   storage_by_origin: { origin: string; count: number; bytes: number }[];
+};
+
+export type VerifySourceMissingItem = {
+  asset_id: string;
+  title: string;
+  plugin_id: string;
+  reason: string;
+  cover_locator?: string | null;
+  is_favorite?: boolean;
+};
+
+export type VerifySourceUncertainItem = {
+  asset_id: string;
+  title: string;
+  plugin_id: string;
+  code: string;
+  reason: string;
+  cover_locator?: string | null;
+};
+
+export type VerifySourcesResult = {
+  checked: number;
+  alive_count: number;
+  local_protected_count: number;
+  missing: VerifySourceMissingItem[];
+  uncertain: VerifySourceUncertainItem[];
+  aborted: boolean;
+  abort_reason?: string;
 };
 
 export type PrivacyStatus = {

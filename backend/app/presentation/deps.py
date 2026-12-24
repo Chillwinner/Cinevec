@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import Any
 
 from app.application.dashboard import DashboardService
 from app.application.import_service import ImportService
@@ -6,6 +7,7 @@ from app.application.job_service import JobService
 from app.application.lifecycle_service import LifecycleService
 from app.application.lexical_search import LexicalSearchService
 from app.application.media_service import MediaService
+from app.application.pipeline_service import PipelineService
 from app.application.refresh_service import RefreshService
 from app.application.search_service import SearchService
 from app.application.settings_service import SettingsService
@@ -50,3 +52,5 @@ class Container:
     plugin_host: PluginHostService | None = None
     meta_index: MetaIndexService | None = None
     watch_folders: WatchFolderService | None = None
+    file_store: Any = None
+    pipeline: PipelineService | None = None

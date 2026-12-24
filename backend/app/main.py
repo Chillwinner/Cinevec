@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -396,7 +398,14 @@ STORAGE_BACKEND_FACTORIES = {
 def build_file_store(metadata: SqliteMetadataRepository, override=None, *, settings: Settings | None = None):
     if override is not None:
         return override
-    backend = (getattr(settings, "storage_backend", "s3") or "s3").strip().lower()
+    backend = (getattr(settings, "storage_backend", "local") or "local").strip().lower()
+    explicit_env = bool(os.environ.get("CINEVEC_STORAGE_BACKEND") or os.environ.get("PICA_STORAGE_BACKEND"))
+    if backend == "local" and not explicit_env:
+        existing_platform = metadata.get_platform_storage()
+        if existing_platform is not None and not (existing_platform.endpoint or "").startswith("local://"):
+            backend = "s3"
+        elif existing_platform is None and settings is not None and settings.auto_init_platform_storage and settings.s3_endpoint:
+            backend = "s3"
     factory = STORAGE_BACKEND_FACTORIES.get(backend)
     if factory is None or settings is None:
         return PlatformResolvingFileStore(metadata)
@@ -633,6 +642,8 @@ def build_container(
         plugin_host=plugin_host,
         meta_index=meta_index,
         watch_folders=watch_folders,
+        file_store=store,
+        pipeline=pipeline,
     )
     dispatcher = JobDispatcher(jobs, settings, work_root=work_dir)
     container_extras = {
@@ -687,6 +698,10 @@ def create_app(
             if container.watch_folders is not None:
                 container.watch_folders.stop()
             dispatcher.stop()
+            if container.plugin_host is not None:
+                container.plugin_host.shutdown_all()
+            if container.pipeline is not None:
+                container.pipeline.shutdown()
             extras["conn"].close()
 
     app = FastAPI(title="Pica API", version="0.5.0", lifespan=lifespan)

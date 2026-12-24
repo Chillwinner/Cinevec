@@ -41,9 +41,19 @@ function stem(key: string) {
   return key.replace(/\.[^.]+$/, "").split("/").pop() || key;
 }
 
-export default function AddFlow({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function AddFlow({
+  open,
+  onClose,
+  initialStep = "pick",
+  initialSourceId,
+}: {
+  open: boolean;
+  onClose: () => void;
+  initialStep?: Step;
+  initialSourceId?: string;
+}) {
   const { lang, t } = useI18n();
-  const [step, setStep] = useState<Step>("pick");
+  const [step, setStep] = useState<Step>(initialStep);
   const [sources, setSources] = useState<Source[]>([]);
   const [sourceId, setSourceId] = useState("");
   const [prefix, setPrefix] = useState("");
@@ -66,22 +76,31 @@ export default function AddFlow({ open, onClose }: { open: boolean; onClose: () 
   const [dropActive, setDropActive] = useState(false);
   const [knownKeys, setKnownKeys] = useState<Set<string>>(new Set());
 
-  async function loadSources() {
+  async function loadSources(preferredId?: string) {
     const data = await api.sources();
-    setSources(data.items);
-    if (!sourceId && data.items[0]) setSourceId(data.items[0].id);
+    const s3Only = data.items.filter((s) => !(s.endpoint || "").startsWith("local://"));
+    setSources(s3Only);
+    const targetId = preferredId || sourceId;
+    if (targetId && s3Only.some((s) => s.id === targetId)) {
+      setSourceId(targetId);
+    } else if (s3Only[0]) {
+      setSourceId(s3Only[0].id);
+    } else {
+      setSourceId("");
+    }
   }
 
   useEffect(() => {
     if (!open) return;
-    setStep("pick");
+    setStep(initialStep);
     setError(null);
     setNotice(null);
     setDropActive(false);
     setUploadProgress(null);
-    void loadSources().catch((err: Error) => setError(err.message));
+    if (initialSourceId) setSourceId(initialSourceId);
+    void loadSources(initialSourceId).catch((err: Error) => setError(err.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, initialStep, initialSourceId]);
 
   useEffect(() => {
     if (!open) return;

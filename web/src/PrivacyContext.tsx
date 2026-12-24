@@ -141,14 +141,14 @@ export function PrivacyProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggleBossMode = useCallback(() => {
-    setBossMode((cur) => {
-      if (!cur) {
-        pauseAllMedia();
-        void lockVault();
-      }
-      return !cur;
-    });
-  }, [lockVault]);
+    if (!bossMode) {
+      pauseAllMedia();
+      void lockVault();
+      setBossMode(true);
+    } else {
+      setBossMode(false);
+    }
+  }, [bossMode, lockVault]);
 
   // Mount data-privacy on <html> so ALL <Portal> overlays (ScreeningRoom, dialogs) inherit Safe Blur!
   useEffect(() => {

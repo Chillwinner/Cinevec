@@ -8,9 +8,9 @@ from app.domain.ports import MetadataRepository
 from app.infra.object_keys import display_name_from_key
 
 LEXICAL_NOTES = [
-    "这是文件名、人工标签、描述信息与已命名人物的包含匹配，不调用 embedding，不与语义搜索融合。",
-    "同一资产同时命中文件名、标签、描述或人物时合并，并标明匹配依据。",
-    "当前不做错别字容错或语义理解；排序为：多字段命中优先，其次文件名命中，然后按对象键。",
+    "这是标题/文件名、系列名、编号、人工标签、简介剧情、人物与自定义属性的精确包含匹配，不调用 embedding。",
+    "同一资产同时命中多个字段时自动合并，并标明匹配依据。",
+    "支持忽略横杠/空格匹配编号（如 ssis001 命中 SSIS-001）；多字段命中优先排序。",
     "标签仅文件级，不支持时间段标签。",
 ]
 

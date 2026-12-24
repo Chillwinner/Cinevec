@@ -12,6 +12,7 @@
 
 services:
   minio:
+    profiles: ["minio"]
     image: minio/minio:latest
     command: server /data --console-address ":9001"
     environment:
@@ -30,6 +31,7 @@ services:
     restart: unless-stopped
 
   minio-init:
+    profiles: ["minio"]
     image: minio/mc:latest
     depends_on:
       minio:
@@ -70,9 +72,6 @@ services:
 
   backend:
     image: ${CINEVEC_BACKEND_IMAGE:-ghcr.io/chillwinner/cinevec-backend:latest}
-    depends_on:
-      minio-init:
-        condition: service_completed_successfully
     environment:
       CINEVEC_HOST: 0.0.0.0
       CINEVEC_PORT: 8008
@@ -83,10 +82,10 @@ services:
       CINEVEC_MILVUS_LITE_PATH: ${CINEVEC_MILVUS_LITE_PATH:-data/milvus_lite.db}
       CINEVEC_VECTOR_URI: ${CINEVEC_VECTOR_URI:-}
       CINEVEC_VECTOR_TOKEN: ${CINEVEC_VECTOR_TOKEN:-}
-      CINEVEC_STORAGE_BACKEND: ${CINEVEC_STORAGE_BACKEND:-s3}
+      CINEVEC_STORAGE_BACKEND: ${CINEVEC_STORAGE_BACKEND:-local}
       CINEVEC_STORAGE_LOCAL_DIR: ${CINEVEC_STORAGE_LOCAL_DIR:-data/store}
-      CINEVEC_AUTO_INIT_PLATFORM_STORAGE: ${CINEVEC_AUTO_INIT_PLATFORM_STORAGE:-true}
-      CINEVEC_S3_ENDPOINT: ${CINEVEC_S3_ENDPOINT:-http://minio:9000}
+      CINEVEC_AUTO_INIT_PLATFORM_STORAGE: ${CINEVEC_AUTO_INIT_PLATFORM_STORAGE:-false}
+      CINEVEC_S3_ENDPOINT: ${CINEVEC_S3_ENDPOINT:-}
       CINEVEC_S3_REGION: ${CINEVEC_S3_REGION:-us-east-1}
       CINEVEC_S3_BUCKET: ${CINEVEC_S3_BUCKET:-cinevec-media}
       CINEVEC_S3_ACCESS_KEY: ${CINEVEC_S3_ACCESS_KEY:-${MINIO_ROOT_USER:-minioadmin}}

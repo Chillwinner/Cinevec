@@ -5,7 +5,7 @@ import uuid
 from typing import Any
 
 from fastapi import UploadFile
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 
 from app.domain.errors import AppError, NotFoundError
 from app.domain.models import Asset
@@ -160,21 +160,46 @@ def apply_asset_patch(container: Container, asset_id: str, payload: dict[str, An
     return updated, tags
 
 
+def _iter_file_range(file_path, start: int, length: int, chunk_size: int = 256 * 1024):
+    with open(file_path, "rb") as fh:
+        fh.seek(start)
+        remaining = length
+        while remaining > 0:
+            chunk = fh.read(min(chunk_size, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+
+
 def media_range_response(container: Container, asset_id: str, range_header: str | None) -> Response:
     media = container.media
     if media is None:
         raise AppError("invalid", "原件读取尚未装配。")
     payload = media.open(asset_id, range_header)
+    file_path = payload.get("file_path")
+    size = int(payload.get("size") or 0)
+    start = int(payload.get("start") or 0)
+    end = int(payload.get("end") or -1)
+    content_length = max(0, end - start + 1) if size > 0 and end >= start else 0
+
     headers = {
         "Accept-Ranges": "bytes",
         "Content-Type": payload["content_type"],
-        "Content-Length": str(len(payload["data"])),
+        "Content-Length": str(content_length if file_path is not None else len(payload.get("data") or b"")),
         "Cache-Control": "private, max-age=60",
     }
     status = 200
     if payload["partial"]:
         status = 206
-        headers["Content-Range"] = f"bytes {payload['start']}-{payload['end']}/{payload['size']}"
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    if file_path is not None:
+        return StreamingResponse(
+            _iter_file_range(file_path, start, content_length),
+            status_code=status,
+            media_type=payload["content_type"],
+            headers=headers,
+        )
     return Response(
         content=payload["data"],
         status_code=status,

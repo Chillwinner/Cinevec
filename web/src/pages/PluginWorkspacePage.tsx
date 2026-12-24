@@ -1,4 +1,4 @@
-import { FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -37,420 +37,26 @@ import PluginImportPipeline from "../components/PluginImportPipeline";
 import { Banner, Empty, PageHead, Portal } from "../components/ui";
 import { formatDuration } from "../utils/formatDuration";
 import type { InstalledPlugin, PluginCandidate, PluginConfigField, PluginRun } from "../types";
-
-type ChatEntry = {
-  id: string;
-  title: string;
-  username?: string;
-  kind?: string;
-  unread?: number;
-  platform?: string;
-  media_count?: number;
-  photo_count?: number;
-  video_count?: number;
-};
-
-type AuthState = {
-  authenticated: boolean;
-  account?: string;
-  qr_data_url?: string;
-  need_code?: boolean;
-  need_2fa?: boolean;
-  phone_code_hash?: string;
-  message?: string;
-};
-
-type CloudFolder = {
-  name: string;
-  path: string;
-};
-
-type CloudMediaItem = {
-  ref_id: string;
-  name: string;
-  path: string;
-  kind: "video" | "image";
-  size_bytes?: number | null;
-  duration_seconds?: number | null;
-  thumb_url?: string | null;
-  thumb_is_proxy?: boolean;
-  modified?: string | null;
-  already_imported?: boolean;
-};
+import type { AuthState, ChatEntry, CloudFavorite, CloudFolder, CloudMediaItem } from "./pluginWorkspace/types";
+import {
+  capRecord,
+  CLOUD_SCHEMA_I18N,
+  cloudBaseName,
+  extractCloudMonthKey,
+  fmtBytes,
+  formatCloudError,
+  formatCloudFolderLabel,
+  normalizeCloudDirResponse,
+  normalizeCloudFavorites,
+  normalizeCloudPath,
+  parentCloudPath,
+  splitCloudBreadcrumbs,
+} from "./pluginWorkspace/cloudUtils";
+import { CloudMediaTile } from "./pluginWorkspace/CloudMediaTile";
 
 const CLOUD_PAGE_SIZE = 24;
-
-type CloudMediaTileProps = {
-  item: CloudMediaItem;
-  idx: number;
-  picked: boolean;
-  resolvedThumb: string | null;
-  broken: boolean;
-  importedLabel: string;
-  onToggle: (refId: string, idx: number, shiftKey: boolean) => void;
-  onThumbError: (refId: string) => void;
-};
-
-const CloudMediaTile = memo(function CloudMediaTile({
-  item,
-  idx,
-  picked,
-  resolvedThumb,
-  broken,
-  importedLabel,
-  onToggle,
-  onThumbError,
-}: CloudMediaTileProps) {
-  const [loaded, setLoaded] = useState(false);
-  const imgRef = useRef<HTMLImageElement | null>(null);
-  const dur = item.kind === "video" ? formatDuration(item.duration_seconds) : null;
-  const showImg = Boolean(resolvedThumb) && !broken;
-  const isWaitingProxy = Boolean(item.thumb_is_proxy && item.thumb_url && !resolvedThumb && !broken);
-  const sizeText = fmtBytes(item.size_bytes);
-
-  useEffect(() => {
-    const el = imgRef.current;
-    if (resolvedThumb && el && el.complete && el.naturalWidth > 0) {
-      setLoaded(true);
-    } else if (!resolvedThumb) {
-      setLoaded(false);
-    }
-  }, [resolvedThumb]);
-
-  return (
-    <article
-      role="checkbox"
-      aria-checked={picked}
-      aria-label={item.name}
-      tabIndex={0}
-      className={`lib-tile cloud-media-tile${picked ? " is-checked checked" : ""}${item.already_imported ? " is-imported" : ""}`}
-      onKeyDown={(e) => {
-        if (e.key === " " || e.key === "Enter") {
-          e.preventDefault();
-          onToggle(item.ref_id, idx, e.shiftKey);
-        }
-      }}
-      onClick={(e) => onToggle(item.ref_id, idx, e.shiftKey)}
-    >
-      <div className="lib-thumb-wrap">
-        {showImg ? (
-          <>
-            {!loaded ? <div className="lib-thumb cloud-thumb-skeleton" aria-hidden="true" /> : null}
-            <img
-              ref={imgRef}
-              className={`lib-thumb cloud-thumb-img${loaded ? " is-loaded" : ""}`}
-              src={resolvedThumb!}
-              alt={item.name}
-              loading="lazy"
-              decoding="async"
-              fetchPriority="low"
-              onLoad={() => setLoaded(true)}
-              onError={() => onThumbError(item.ref_id)}
-            />
-          </>
-        ) : isWaitingProxy ? (
-          <div className="lib-thumb cloud-thumb-skeleton" aria-hidden="true" />
-        ) : (
-          <div className="lib-thumb lib-thumb-empty">
-            {item.kind === "video" ? <FilmStrip size={26} /> : <ImageSquare size={26} />}
-          </div>
-        )}
-        <span className={`lib-check${picked ? " on" : ""}`} aria-hidden="true">
-          {picked ? <Check size={12} weight="bold" /> : null}
-        </span>
-        {dur ? <span className="duration-badge">{dur}</span> : null}
-        {item.already_imported ? (
-          <span className="plugin-imported-tag">{importedLabel}</span>
-        ) : null}
-        <div className="lib-cap cloud-media-cap">
-          <span className="cloud-media-name" title={item.name}>
-            {item.name}
-          </span>
-          {sizeText ? <span className="cloud-media-size">{sizeText}</span> : null}
-        </div>
-      </div>
-    </article>
-  );
-});
-
-type CloudFavorite = {
-  path: string;
-  label: string;
-};
-
-function fmtBytes(n?: number | null) {
-  if (!n || n <= 0) return "";
-  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
-function normalizeCloudPath(raw?: string | null): string {
-  const s = String(raw || "/").trim().replace(/\\/g, "/");
-  if (!s || s === "/") return "/";
-  const withLead = s.startsWith("/") ? s : `/${s}`;
-  return withLead.replace(/\/+/g, "/").replace(/\/$/, "") || "/";
-}
-
-function parentCloudPath(raw: string): string {
-  const norm = normalizeCloudPath(raw);
-  if (norm === "/") return "/";
-  const idx = norm.lastIndexOf("/");
-  if (idx <= 0) return "/";
-  return norm.slice(0, idx) || "/";
-}
-
-function extractCloudMonthKey(raw?: string | number | null): string {
-  if (raw == null || raw === "") return "";
-  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
-    const ms = raw > 1e12 ? raw : raw * 1000;
-    const d = new Date(ms);
-    if (!Number.isNaN(d.getTime())) {
-      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-    }
-    return "";
-  }
-  const s = String(raw).trim();
-  if (!s) return "";
-  const match = s.match(/^(\d{4})[-/](\d{1,2})/);
-  if (match) {
-    const yr = Number(match[1]);
-    const mo = Number(match[2]);
-    if (yr >= 1970 && yr <= 2100 && mo >= 1 && mo <= 12) {
-      return `${yr}-${String(mo).padStart(2, "0")}`;
-    }
-  }
-  const num = Number(s);
-  if (Number.isFinite(num) && num > 1e8) {
-    return extractCloudMonthKey(num);
-  }
-  const d = new Date(s);
-  if (!Number.isNaN(d.getTime())) {
-    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-  }
-  return "";
-}
-
-function formatCloudFolderLabel(folderPath: string, rootLabel: string): string {
-  const norm = normalizeCloudPath(folderPath);
-  if (norm === "/") return rootLabel;
-  return norm.replace(/^\/+/, "").split("/").filter(Boolean).join(" / ");
-}
-
-function cloudBaseName(path: string): string {
-  const norm = normalizeCloudPath(path);
-  if (norm === "/") return "/";
-  const parts = norm.split("/").filter(Boolean);
-  return parts[parts.length - 1] || norm;
-}
-
-function splitCloudBreadcrumbs(raw: string): { label: string; path: string }[] {
-  const norm = normalizeCloudPath(raw);
-  const crumbs: { label: string; path: string }[] = [{ label: "", path: "/" }];
-  if (norm === "/") return crumbs;
-  const parts = norm.split("/").filter(Boolean);
-  let acc = "";
-  for (const part of parts) {
-    acc += `/${part}`;
-    crumbs.push({ label: part, path: acc });
-  }
-  return crumbs;
-}
-
-function normalizeCloudFavorites(raw: unknown): CloudFavorite[] {
-  if (!Array.isArray(raw)) return [];
-  const seen = new Set<string>();
-  const out: CloudFavorite[] = [];
-  for (const entry of raw) {
-    let path = "";
-    let label = "";
-    if (typeof entry === "string") {
-      path = normalizeCloudPath(entry);
-      label = cloudBaseName(path);
-    } else if (entry && typeof entry === "object") {
-      const obj = entry as Record<string, unknown>;
-      path = normalizeCloudPath(String(obj.path || obj.dir || ""));
-      label = String(obj.label || obj.name || obj.title || cloudBaseName(path));
-    }
-    if (!path || path === "/" || seen.has(path)) continue;
-    seen.add(path);
-    out.push({ path, label: label || cloudBaseName(path) });
-  }
-  return out;
-}
-
-const CLOUD_SCHEMA_I18N: Record<
-  string,
-  {
-    label: [string, string];
-    help?: [string, string];
-    placeholder?: [string, string];
-  }
-> = {
-  prefer_proxy: {
-    label: ["Prefer Alist proxy (/p/)", "优先使用代理链接（/p/）"],
-    help: [
-      "Route playback and downloads through OpenList/Alist proxy to avoid cloud hotlink 403 errors.",
-      "优先走 OpenList / Alist 的 /p/ 代理地址，避免网盘防盗链导致 403 无法播放。",
-    ],
-  },
-  concurrency: {
-    label: ["Concurrency (1–3)", "并发数（1–3）"],
-  },
-  fast_thumb_only: {
-    label: ["Fast thumbnail mode", "仅拉取快速缩略图"],
-    help: [
-      "Prefer provider thumbnails for faster indexing on slow cloud drives.",
-      "导入时优先使用网盘自带缩略图，加快慢速网盘的索引速度。",
-    ],
-  },
-  default_tags: {
-    label: ["Default tags", "默认标签"],
-    help: [
-      "Comma-separated tags automatically applied to imported items.",
-      "用逗号分隔，导入时自动为素材打上这些标签。",
-    ],
-    placeholder: ["e.g. cloud, movie", "例如：网盘, 电影"],
-  },
-  default_private: {
-    label: ["Import as private", "默认设为私密"],
-    help: [
-      "Newly imported items will be placed in the protected vault.",
-      "导入后默认放入私密空间，解锁后才可见。",
-    ],
-  },
-};
-
-function formatCloudError(err: unknown, fallback: string, lang?: string): string {
-  const isEn = lang === "en";
-  let msg = "";
-  if (err instanceof Error) {
-    msg = err.message || "";
-  } else if (typeof err === "string") {
-    msg = err;
-  } else if (err && typeof err === "object") {
-    const obj = err as Record<string, unknown>;
-    msg = String(obj.message || obj.error || obj.detail || "");
-  }
-  msg = msg.trim();
-  if (!msg) return fallback;
-  if (msg.startsWith("{") || msg.startsWith("[")) {
-    try {
-      const parsed = JSON.parse(msg) as Record<string, unknown>;
-      const inner = String(parsed.detail || parsed.message || parsed.error || "").trim();
-      if (inner && !inner.startsWith("{")) msg = inner;
-      else return fallback;
-    } catch {
-      return fallback;
-    }
-  }
-  if (/failed to fetch|networkerror/i.test(msg)) {
-    return isEn
-      ? "Network error. Make sure the URL is reachable and the CineVec backend is running."
-      : "网络连接失败，请确认地址可访问且 CineVec 后端正在运行。";
-  }
-  if (isEn) {
-    if (/连不上|无法连接|连接失败/.test(msg)) {
-      return "Could not reach the OpenList / Alist server. Check the URL and network.";
-    }
-    if (/账号或密码|密码错误|认证失败|令牌/.test(msg)) {
-      return "Invalid username, password, or access token.";
-    }
-    if (/没有查看|无权限|权限不足/.test(msg)) {
-      return "You do not have permission to view this directory.";
-    }
-  }
-  if (/401|unauthorized|token|password|登录/i.test(msg) && msg.length > 120) {
-    return isEn
-      ? "Authentication required. Please check your username, password, or access token."
-      : "该目录需要账号密码或访问令牌验证，请检查后重试。";
-  }
-  return msg.length > 180 ? `${msg.slice(0, 177)}...` : msg;
-}
-
-function normalizeCloudDirResponse(data: Record<string, unknown>, fallbackPath: string): {
-  path: string;
-  folders: CloudFolder[];
-  media: CloudMediaItem[];
-  favorites?: CloudFavorite[];
-} {
-  const path = normalizeCloudPath(String(data.path || data.current_path || fallbackPath || "/"));
-  const folders: CloudFolder[] = [];
-  const media: CloudMediaItem[] = [];
-  const seenFolders = new Set<string>();
-  const seenMedia = new Set<string>();
-
-  const pushFolder = (raw: Record<string, unknown>) => {
-    const name = String(raw.name || raw.title || "").trim();
-    const fPath = normalizeCloudPath(String(raw.path || (path === "/" ? `/${name}` : `${path}/${name}`)));
-    if (!fPath || fPath === "/" || seenFolders.has(fPath)) return;
-    seenFolders.add(fPath);
-    folders.push({ name: name || cloudBaseName(fPath), path: fPath });
-  };
-
-  const pushMedia = (raw: Record<string, unknown>) => {
-    const name = String(raw.name || raw.title || "").trim() || "未命名文件";
-    const mPath = normalizeCloudPath(String(raw.path || (path === "/" ? `/${name}` : `${path}/${name}`)));
-    const refId = String(raw.ref_id || raw.id || mPath);
-    if (seenMedia.has(refId)) return;
-    seenMedia.add(refId);
-    const rawKind = String(raw.kind || raw.media_type || raw.type || "").toLowerCase();
-    const isVideo =
-      rawKind === "video" ||
-      rawKind === "2" ||
-      /\.(mp4|mkv|mov|webm|avi|m4v|flv|wmv|ts|m2ts)$/i.test(name);
-    const sizeRaw = Number(raw.size_bytes ?? raw.size ?? 0);
-    const durRaw = Number(raw.duration_seconds ?? raw.duration ?? 0);
-    const thumbRaw = raw.thumb_data_url ?? raw.thumb_url ?? raw.thumb ?? raw.cover_url ?? null;
-    const modRaw = raw.modified ?? raw.modified_at ?? raw.mtime ?? raw.updated_at ?? raw.date ?? null;
-    const modifiedStr =
-      typeof modRaw === "string" || typeof modRaw === "number" ? String(modRaw).trim() || null : null;
-    media.push({
-      ref_id: refId,
-      name,
-      path: mPath,
-      kind: isVideo ? "video" : "image",
-      size_bytes: Number.isFinite(sizeRaw) && sizeRaw > 0 ? sizeRaw : null,
-      duration_seconds: Number.isFinite(durRaw) && durRaw > 0 ? durRaw : null,
-      thumb_url: typeof thumbRaw === "string" && thumbRaw.trim() ? thumbRaw.trim() : null,
-      thumb_is_proxy: Boolean(raw.thumb_is_proxy),
-      modified: modifiedStr,
-      already_imported: Boolean(raw.already_imported ?? raw.imported),
-    });
-  };
-
-  const rawFolders = data.folders ?? data.dirs ?? data.directories;
-  if (Array.isArray(rawFolders)) {
-    for (const f of rawFolders) {
-      if (f && typeof f === "object") pushFolder(f as Record<string, unknown>);
-    }
-  }
-
-  const rawFiles = data.files ?? data.candidates ?? data.media;
-  if (Array.isArray(rawFiles)) {
-    for (const item of rawFiles) {
-      if (item && typeof item === "object") {
-        const obj = item as Record<string, unknown>;
-        if (obj.is_dir === true || obj.type === "folder" || obj.type === "dir") pushFolder(obj);
-        else pushMedia(obj);
-      }
-    }
-  }
-
-  const rawMixed = data.items ?? data.entries;
-  if (Array.isArray(rawMixed)) {
-    for (const item of rawMixed) {
-      if (item && typeof item === "object") {
-        const obj = item as Record<string, unknown>;
-        if (obj.is_dir === true || obj.type === "folder" || obj.type === "dir") pushFolder(obj);
-        else pushMedia(obj);
-      }
-    }
-  }
-
-  const favorites = Array.isArray(data.favorites) ? normalizeCloudFavorites(data.favorites) : undefined;
-  return { path, folders, media, favorites };
-}
+const MAX_CLOUD_THUMB_CACHE = 240;
+const MAX_CHAT_CACHE = 12;
 
 export default function PluginWorkspacePage() {
   const { pluginId = "" } = useParams();
@@ -725,13 +331,23 @@ export default function PluginWorkspacePage() {
   // Poll active background run
   useEffect(() => {
     if (!activeRun || activeRun.status !== "running") return;
+    let alive = true;
+    let inFlight = false;
     const timer = window.setInterval(() => {
+      if (!alive || inFlight) return;
+      inFlight = true;
       void api
         .pluginRun(activeRun.id)
         .then((r) => {
+          if (!alive) return;
           setActiveRun(r);
           if (r.status !== "running") {
-            void api.pluginRuns(pluginId, 10).then((res) => setRuns(res.items || [])).catch(() => undefined);
+            void api
+              .pluginRuns(pluginId, 10)
+              .then((res) => {
+                if (alive) setRuns(res.items || []);
+              })
+              .catch(() => undefined);
             if (plugin?.workspace === "clouddrive") {
               if (r.status === "completed") {
                 setNotice(r.step || t("Import completed.", "导入任务已完成。"));
@@ -742,9 +358,15 @@ export default function PluginWorkspacePage() {
             }
           }
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false;
+        });
     }, 750);
-    return () => window.clearInterval(timer);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
   }, [activeRun, pluginId, plugin?.workspace, cloudPath, loadCloudDir, t, lang]);
 
   const filteredChats = useMemo(() => {
@@ -768,10 +390,15 @@ export default function PluginWorkspacePage() {
   // Poll live QR login background run (keeps MTProto connection alive + handles DC migration automatically)
   useEffect(() => {
     if (!qrRunId) return;
+    let alive = true;
+    let inFlight = false;
     const timer = window.setInterval(() => {
+      if (!alive || inFlight) return;
+      inFlight = true;
       void api
         .pluginRun(qrRunId)
         .then((r) => {
+          if (!alive) return;
           if (r.result) {
             const data = r.result as unknown as AuthState;
             setAuth(data);
@@ -797,9 +424,15 @@ export default function PluginWorkspacePage() {
             setAuthBusy(false);
           }
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false;
+        });
     }, 1000);
-    return () => window.clearInterval(timer);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
   }, [qrRunId, loadPlugin, t]);
 
   async function handleStartQrLogin() {
@@ -878,10 +511,15 @@ export default function PluginWorkspacePage() {
   useEffect(() => {
     if (!browseRun) return;
     const { id: runId, chatId: targetKey, append } = browseRun;
+    let alive = true;
+    let inFlight = false;
     const timer = window.setInterval(() => {
+      if (!alive || inFlight) return;
+      inFlight = true;
       void api
         .pluginRun(runId)
         .then((r) => {
+          if (!alive) return;
           if (r.result) {
             const data = r.result as unknown as {
               candidates?: PluginCandidate[];
@@ -898,7 +536,10 @@ export default function PluginWorkspacePage() {
                 for (const item of list) byRef.set(item.ref_id, item);
                 merged = Array.from(byRef.values());
               }
-              return { ...prev, [targetKey]: { candidates: merged, nextOffsetId: nextOff } };
+              const next = { ...prev };
+              delete next[targetKey];
+              next[targetKey] = { candidates: merged, nextOffsetId: nextOff };
+              return capRecord(next, MAX_CHAT_CACHE);
             });
           }
           if (r.status === "completed" || r.status === "failed") {
@@ -915,9 +556,15 @@ export default function PluginWorkspacePage() {
             }
           }
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(() => {
+          inFlight = false;
+        });
     }, 350);
-    return () => window.clearInterval(timer);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
   }, [browseRun, t]);
 
   async function handleRefreshChats() {
@@ -1074,7 +721,12 @@ export default function PluginWorkspacePage() {
     setError(null);
     if (!append) {
       setPickedRefs([]);
-      setChatCache((prev) => ({ ...prev, [targetKey]: { candidates: [], nextOffsetId: 0 } }));
+      setChatCache((prev) => {
+        const next = { ...prev };
+        delete next[targetKey];
+        next[targetKey] = { candidates: [], nextOffsetId: 0 };
+        return capRecord(next, MAX_CHAT_CACHE);
+      });
     }
     try {
       const run = (await api.runPluginAction(
@@ -1122,7 +774,12 @@ export default function PluginWorkspacePage() {
     setError(null);
     if (!append) {
       setPickedRefs([]);
-      setChatCache((prev) => ({ ...prev, [targetKey]: { candidates: [], nextOffsetId: 0 } }));
+      setChatCache((prev) => {
+        const next = { ...prev };
+        delete next[targetKey];
+        next[targetKey] = { candidates: [], nextOffsetId: 0 };
+        return capRecord(next, MAX_CHAT_CACHE);
+      });
     }
     try {
       const run = (await api.runPluginAction(
@@ -1668,7 +1325,7 @@ export default function PluginWorkspacePage() {
           else nextBroken[item.ref_id] = true;
         }
         if (Object.keys(nextLoaded).length > 0) {
-          setCloudThumbCache((prev) => ({ ...prev, ...nextLoaded }));
+          setCloudThumbCache((prev) => capRecord({ ...prev, ...nextLoaded }, MAX_CLOUD_THUMB_CACHE));
         }
         if (Object.keys(nextBroken).length > 0) {
           setCloudBrokenThumbs((prev) => ({ ...prev, ...nextBroken }));
@@ -1685,6 +1342,14 @@ export default function PluginWorkspacePage() {
         setCloudBrokenThumbs((prev) => ({ ...prev, ...nextBroken }));
       });
   }, [plugin, cloudConnected, displayedCloudMedia, cloudThumbCache, cloudBrokenThumbs]);
+
+  useEffect(() => {
+    return () => {
+      cloudThumbGenRef.current += 1;
+      cloudThumbInflightRef.current.clear();
+      cloudThumbBusyRef.current = false;
+    };
+  }, []);
 
   const handleCloudTileToggle = useCallback((refId: string, idx: number, shiftKey: boolean) => {
     const lastIdx = cloudLastPickedIdxRef.current;

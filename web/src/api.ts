@@ -24,6 +24,7 @@ import type {
   Source,
   SystemStatus,
   TagSummaryItem,
+  VerifySourcesResult,
   WatchedFolderItem,
 } from "./types";
 
@@ -97,6 +98,16 @@ function privacyHeader(): Record<string, string> {
   return privacyUnlockToken ? { "X-CineVec-Unlock": privacyUnlockToken } : {};
 }
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function parseJsonSafe(text: string): any {
+  if (!text) return {};
+  try {
+    return JSON.parse(text);
+  } catch {
+    return {};
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -106,7 +117,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   };
   const response = await fetch(resolveApiUrl(path), { ...init, headers });
   const text = await response.text();
-  const data = text ? JSON.parse(text) : {};
+  const data = parseJsonSafe(text);
   if (!response.ok) {
     if (response.status === 401) {
       clearToken();
@@ -122,7 +133,7 @@ async function postFormData<T>(path: string, body: FormData): Promise<T> {
   const headers = { ...authorizationHeader(readToken()), ...privacyHeader() };
   const response = await fetch(resolveApiUrl(path), { method: "POST", headers, body });
   const text = await response.text();
-  const data = text ? JSON.parse(text) : {};
+  const data = parseJsonSafe(text);
   if (!response.ok) {
     if (response.status === 401) {
       clearToken();
@@ -132,6 +143,20 @@ async function postFormData<T>(path: string, body: FormData): Promise<T> {
   }
   return data as T;
 }
+
+type AssetUpdateBody = {
+  description?: string;
+  display_name?: string;
+  source_url?: string;
+  tags?: string[];
+  is_favorite?: boolean;
+  is_private?: boolean;
+  series?: string | null;
+  attributes?: Record<string, unknown> | null;
+  rating?: number;
+  stack_id?: string | null;
+  stack_primary?: boolean;
+};
 
 export const api = {
   health: () => request<{ status: string }>("/api/health"),
@@ -176,17 +201,17 @@ export const api = {
     if (cover) {
       body.append("cover", cover, cover.name || "cover.jpg");
     }
-    const headers = { ...authorizationHeader(readToken()) };
+    const headers = { ...authorizationHeader(readToken()), ...privacyHeader() };
     const data = await new Promise<{ assets: Asset[]; jobs: Job[]; prefix: string; batch_id: string; message: string; origin: string }>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open("POST", "/api/uploads");
+      xhr.open("POST", resolveApiUrl("/api/uploads"));
       Object.entries(headers).forEach(([key, value]) => xhr.setRequestHeader(key, value));
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable) onProgress?.(event.loaded, event.total);
       };
       xhr.onerror = () => reject(new ApiError("上传失败"));
       xhr.onload = () => {
-        const parsed = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+        const parsed = parseJsonSafe(xhr.responseText);
         if (xhr.status < 200 || xhr.status >= 300) {
           if (xhr.status === 401) {
             clearToken();
@@ -212,38 +237,9 @@ export const api = {
     request<{ items: string[] }>(`/api/assets/${assetId}/tags`, { method: "POST", body: JSON.stringify({ tag }) }),
   removeTag: (assetId: string, tag: string) =>
     request<{ items: string[] }>(`/api/assets/${assetId}/tags/${encodeURIComponent(tag)}`, { method: "DELETE" }),
-  updateAsset: (
-    assetId: string,
-    body: {
-      description?: string;
-      display_name?: string;
-      source_url?: string;
-      tags?: string[];
-      is_favorite?: boolean;
-      is_private?: boolean;
-      series?: string | null;
-      attributes?: Record<string, unknown> | null;
-      rating?: number;
-      stack_id?: string | null;
-      stack_primary?: boolean;
-    },
-  ) => request<Asset>(`/api/assets/${assetId}`, { method: "PATCH", body: JSON.stringify(body) }),
-  patchAsset: (
-    assetId: string,
-    body: {
-      description?: string;
-      display_name?: string;
-      source_url?: string;
-      tags?: string[];
-      is_favorite?: boolean;
-      is_private?: boolean;
-      series?: string | null;
-      attributes?: Record<string, unknown> | null;
-      rating?: number;
-      stack_id?: string | null;
-      stack_primary?: boolean;
-    },
-  ) => request<Asset>(`/api/assets/${assetId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  updateAsset: (assetId: string, body: AssetUpdateBody) =>
+    request<Asset>(`/api/assets/${assetId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  patchAsset: (assetId: string, body: AssetUpdateBody): Promise<Asset> => api.updateAsset(assetId, body),
   backfillMeta: () => request<{ indexed: number; skipped: number }>("/api/meta/backfill", { method: "POST" }),
   uploadCover: async (assetId: string, file: File) => {
     const body = new FormData();
@@ -357,6 +353,7 @@ export const api = {
       | "remove_tag"
       | "exclude"
       | "restore"
+      | "delete"
       | "vectorize"
       | "favorite"
       | "unfavorite"
@@ -491,6 +488,8 @@ export const api = {
     request<{ items: Record<string, unknown>[] }>(sourceId ? `/api/scans?source_id=${sourceId}` : "/api/scans"),
   excludeAsset: (id: string) => request<{ asset: Asset; job: Job; fully_deleted: boolean }>(`/api/assets/${id}/exclude`, { method: "POST" }),
   restoreAsset: (id: string) => request<{ asset: Asset }>(`/api/assets/${id}/restore`, { method: "POST" }),
+  deleteAsset: (id: string) => request<{ id: string; deleted: boolean }>(`/api/assets/${id}`, { method: "DELETE" }),
+  emptyRecycleBin: () => request<{ deleted_count: number }>("/api/assets/recycle-bin/empty", { method: "POST" }),
   catalog: (query: string) =>
     request<{ kind: string; note: string; items: Asset[] }>("/api/catalog", { method: "POST", body: JSON.stringify({ query }) }),
   setPolicy: (sourceId: string, prefix: string, vectorize: boolean) =>
@@ -642,6 +641,11 @@ export const api = {
     request<Record<string, unknown>>(`/api/tags/${encodeURIComponent(tag)}`, { method: "PATCH", body: JSON.stringify(body) }),
   cleanupOrphanTags: () => request<{ ok: boolean; removed: number }>("/api/tags/cleanup", { method: "POST" }),
   archiveHealth: () => request<ArchiveHealthSummary>("/api/health/archive"),
+  verifySources: (pluginIds?: string[]) =>
+    request<VerifySourcesResult>("/api/health/verify-sources", {
+      method: "POST",
+      body: JSON.stringify(pluginIds && pluginIds.length > 0 ? { plugin_ids: pluginIds } : {}),
+    }),
   exportMetadataSnapshot: () => request<Record<string, unknown>>("/api/export/metadata.json"),
   retryFailedJobs: () => request<{ ok: boolean; retried: number }>("/api/jobs/retry-failed", { method: "POST" }),
   resolvePlay: (assetId: string, startSeconds = 0) =>

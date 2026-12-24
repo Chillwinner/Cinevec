@@ -14,10 +14,22 @@ from app.domain.ports import FileStore, FrameCleaner, FrameSampler, MetadataRepo
 from app.domain.model_profile import PREPROCESS_FULL_FRAME
 from app.infra.encode_local import remember_encode_unit, safe_rmtree, safe_unlink
 from app.infra.pipeline_timing import end as timing_end
-from app.infra.pipeline_timing import image_bytes_info
 from app.infra.pipeline_timing import note as timing_note
 from app.infra.pipeline_timing import start as timing_start
 from app.infra.previews import render_model_input, render_preview
+
+
+def _encode_file_info(encode_path: Path, image) -> dict[str, Any]:
+    path = Path(encode_path)
+    info: dict[str, Any] = {
+        "bytes": path.stat().st_size if path.is_file() else 0,
+        "width": int(image.width),
+        "height": int(image.height),
+    }
+    fmt = getattr(image, "format", None) or path.suffix.lstrip(".").upper()
+    if fmt:
+        info["format"] = str(fmt)
+    return info
 
 
 def _suffix_for(key: str, kind: str) -> str:
@@ -47,13 +59,20 @@ class PipelineService:
         self._sampler = sampler
         self._preview_pool = ThreadPoolExecutor(max_workers=4)
         self._preview_futures: dict[str, list[Future]] = {}
-        self._storyboard_frames: dict[str, list[bytes]] = {}
         self._stream_frames: dict[str, dict[int, bytes]] = {}
         self._preview_lock = threading.Lock()
         self._cleaner = cleaner
         self._settings_getter = settings_getter
         self._work_root = work_root
         self._preprocess_getter = preprocess_getter
+
+    def cleanup_job_state(self, job_id: str) -> None:
+        with self._preview_lock:
+            self._stream_frames.pop(job_id, None)
+            self._preview_futures.pop(job_id, None)
+
+    def shutdown(self) -> None:
+        self._preview_pool.shutdown(wait=False)
 
     def _model_strategy(self) -> str | None:
         if callable(self._preprocess_getter):
@@ -67,6 +86,7 @@ class PipelineService:
         if current.status == "paused":
             return "paused"
         if current.status in {"blocked", "completed", "failed"}:
+            self.cleanup_job_state(current.id)
             return current.status
         asset_id = current.asset_id
         if not asset_id:
@@ -109,43 +129,46 @@ class PipelineService:
 
         timing_start(ck, "decode")
         try:
-            image = Image.open(path)
-            image.load()
-            image = image.convert("RGB")
+            with Image.open(path) as raw_image:
+                raw_image.load()
+                image = raw_image.convert("RGB")
         except Exception as exc:
             raise AppError("decode_failed", f"图片无法解码：{exc}") from exc
         finally:
             timing_end(ck, "decode")
-        if not self._store.available():
-            raise NotConfiguredError(self._store.status_message(), code="filestore_unconfigured")
-        settings = self._sample_settings()
-        preview_key = f"previews/{asset.id}/source.jpg"
-        existing = self._metadata.get_frame(asset.id, 0) if hasattr(self._metadata, "get_frame") else None
-        encode_path = self._stage_image_encode(job, ck, path, image, settings)
-        remember_encode_unit(ck, 0, encode_path)
-        timing_note(ck, "model_input_file", **image_bytes_info(Path(encode_path).read_bytes()), source_width=image.width, source_height=image.height, strategy=self._model_strategy(), stored="local")
-        if not existing:
-            timing_start(ck, "preview")
-            self._store.put_bytes(preview_key, render_preview(image, settings), "image/jpeg")
-            timing_end(ck, "preview")
-            extra = self._frame_extra(image, model_key=None, kind="image")
-            extra["full_frame_source"] = "original_object_bytes" if self._is_passthrough() else "local_preprocessed"
-            extra["encode_local"] = True
-            timing_start(ck, "frame_meta")
-            self._metadata.upsert_frame(
-                asset.id,
-                job.id,
-                PreparedFrame(
-                    index=0,
-                    time_seconds=0.0,
-                    kept=True,
-                    drop_reason=None,
-                    preview_key=preview_key,
-                    model_input_key=None,
-                    extra=extra,
-                ),
-            )
-            timing_end(ck, "frame_meta")
+        try:
+            if not self._store.available():
+                raise NotConfiguredError(self._store.status_message(), code="filestore_unconfigured")
+            settings = self._sample_settings()
+            preview_key = f"previews/{asset.id}/source.jpg"
+            existing = self._metadata.get_frame(asset.id, 0) if hasattr(self._metadata, "get_frame") else None
+            encode_path = self._stage_image_encode(job, ck, path, image, settings)
+            remember_encode_unit(ck, 0, encode_path)
+            timing_note(ck, "model_input_file", **_encode_file_info(encode_path, image), source_width=image.width, source_height=image.height, strategy=self._model_strategy(), stored="local")
+            if not existing:
+                timing_start(ck, "preview")
+                self._store.put_bytes(preview_key, render_preview(image, settings), "image/jpeg")
+                timing_end(ck, "preview")
+                extra = self._frame_extra(image, model_key=None, kind="image")
+                extra["full_frame_source"] = "original_object_bytes" if self._is_passthrough() else "local_preprocessed"
+                extra["encode_local"] = True
+                timing_start(ck, "frame_meta")
+                self._metadata.upsert_frame(
+                    asset.id,
+                    job.id,
+                    PreparedFrame(
+                        index=0,
+                        time_seconds=0.0,
+                        kept=True,
+                        drop_reason=None,
+                        preview_key=preview_key,
+                        model_input_key=None,
+                        extra=extra,
+                    ),
+                )
+                timing_end(ck, "frame_meta")
+        finally:
+            image.close()
         ck["media_done"] = True
         ck["auto_cover_key"] = preview_key
         ck["kept_count"] = 1
@@ -155,6 +178,13 @@ class PipelineService:
         return "paused" if marked == "paused" else "blocked"
 
     def _process_video(self, job: Job, asset, ck: dict[str, Any]) -> str:
+        try:
+            return self._process_video_step(job, asset, ck)
+        except BaseException:
+            self.cleanup_job_state(job.id)
+            raise
+
+    def _process_video_step(self, job: Job, asset, ck: dict[str, Any]) -> str:
         ck.setdefault("kind", "video")
         path = self._ensure_local(job, asset, ck)
         if path == "paused" or path == "continue":
@@ -232,7 +262,8 @@ class PipelineService:
         if saved == "paused":
             return "paused"
         try:
-            stream_map = self._stream_frames.get(job.id)
+            with self._preview_lock:
+                stream_map = self._stream_frames.get(job.id)
             if stream_map is None and len(plan) >= 3 and work.is_file():
                 try:
                     from app.infra.ffmpeg_tools import extract_frames_streaming
@@ -241,10 +272,14 @@ class PipelineService:
                     stream_map = extract_frames_streaming(work, ts)
                 except Exception:
                     stream_map = {}
-                self._stream_frames[job.id] = stream_map
-            if stream_map and point.index in stream_map:
-                png = stream_map.pop(point.index)
-            else:
+                with self._preview_lock:
+                    self._stream_frames[job.id] = stream_map
+            png = None
+            with self._preview_lock:
+                cur_map = self._stream_frames.get(job.id)
+                if cur_map and point.index in cur_map:
+                    png = cur_map.pop(point.index)
+            if png is None:
                 png = self._sampler.extract_one(work, point)
         except AppError as exc:
             frame = PreparedFrame(
@@ -281,20 +316,22 @@ class PipelineService:
             )
             return "paused" if saved == "paused" else "continue"
         if not self._store.available():
+            img_obj = inspected.get("image")
+            if img_obj is not None:
+                img_obj.close()
             raise NotConfiguredError(self._store.status_message(), code="filestore_unconfigured")
         image = inspected["image"]
-        settings = self._sample_settings()
-        preview_key = f"previews/{asset.id}/frame_{point.index:06d}.jpg"
-        preview_bytes = render_preview(image, settings)
-        self._submit_preview_upload(job.id, preview_key, preview_bytes)
-        with self._preview_lock:
-            sb_list = self._storyboard_frames.setdefault(job.id, [])
-            if len(sb_list) < 24:
-                sb_list.append(preview_bytes)
-        if not ck.get("auto_cover_key"):
-            ck["auto_cover_key"] = preview_key
-        encode_path = self._stage_video_encode(job, ck, point.index, png, image, settings)
-        extra = self._frame_extra(image, model_key=None, extra={"signature": inspected.get("signature") or []})
+        try:
+            settings = self._sample_settings()
+            preview_key = f"previews/{asset.id}/frame_{point.index:06d}.jpg"
+            preview_bytes = render_preview(image, settings)
+            self._submit_preview_upload(job.id, preview_key, preview_bytes)
+            if not ck.get("auto_cover_key"):
+                ck["auto_cover_key"] = preview_key
+            encode_path = self._stage_video_encode(job, ck, point.index, png, image, settings)
+            extra = self._frame_extra(image, model_key=None, extra={"signature": inspected.get("signature") or []})
+        finally:
+            image.close()
         extra["full_frame_source"] = "sampled_frame"
         extra["encode_local"] = True
         self._metadata.upsert_frame(
@@ -351,8 +388,14 @@ class PipelineService:
             ck["local_watch_readonly"] = True
             path = local_path
         elif (source.endpoint or "").startswith("local://") and self._store is not None and self._store.available():
-            dest.write_bytes(self._store.get_bytes(asset.object_key))
-            path = dest
+            local_fn = getattr(self._store, "local_path", None)
+            direct_path = local_fn(asset.object_key) if callable(local_fn) else None
+            if direct_path is not None and direct_path.is_file():
+                ck["local_watch_readonly"] = True
+                path = direct_path
+            else:
+                dest.write_bytes(self._store.get_bytes(asset.object_key))
+                path = dest
         else:
             path = self._reader.download_readonly(source, access, secret, asset.object_key, dest)
         timing_end(ck, "download")
@@ -439,10 +482,10 @@ class PipelineService:
             future.result()
 
     def _finish_media(self, job_id: str, asset_id: str, ck: dict[str, Any], note: str) -> Job | str:
-        self._flush_preview_uploads(job_id)
-        with self._preview_lock:
-            self._storyboard_frames.pop(job_id, None)
-            self._stream_frames.pop(job_id, None)
+        try:
+            self._flush_preview_uploads(job_id)
+        finally:
+            self.cleanup_job_state(job_id)
         ck["media_done"] = True
         if hasattr(self._metadata, "update_asset"):
             asset = self._metadata.get_asset(asset_id)

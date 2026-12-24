@@ -7,12 +7,12 @@ export const SEARCH_EXAMPLES: Record<
   en: {
     text: ["sunset by the sea", "elephant", "lit street in the rain", "oranges on kitchen table"],
     plot: ["childhood friends reunite years later", "unexpected secret after returning home early", "mystery at a remote hot spring inn"],
-    lexical: ["IMG_2043", "birthday", "mp4"],
+    lexical: ["IMG_2043", "Series name", "SSIS-001", "birthday"],
   },
   zh: {
     text: ["海边的黄昏", "大象", "雨里亮着灯的街", "厨房桌上的橘子"],
     plot: ["出差提前回家意外发现秘密", "青梅竹马多年后重逢", "偏远温泉旅馆发生的悬疑故事"],
-    lexical: ["IMG_2043", "生日", "mp4"],
+    lexical: ["标题或文件名", "系列名", "编号 / 标签", "演员或人物名"],
   },
   ja: {
     text: ["海辺の夕暮れ", "象", "雨に濡れた夜の街灯", "キッチンのオレンジ"],

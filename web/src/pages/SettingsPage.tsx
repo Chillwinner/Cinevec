@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   CheckCircle,
@@ -18,129 +18,23 @@ import {
 import { api } from "../api";
 import { useAuth } from "../AuthContext";
 import { useI18n } from "../i18n";
+import AddFlow from "../components/AddFlow";
 import ConnectDrive, { probeLabel } from "../components/ConnectDrive";
 import { ArchiveHealthSummaryPanel, WatchedFoldersPanel } from "../components/LibraryPanels";
 import PluginCenterPanel from "../components/PluginCenterPanel";
 import { Banner, Empty, PageHead, Pill, Segmented } from "../components/ui";
 import { EASE, softSpring } from "../motion";
-import type { AppSettings, FaceSettings, SampleSettings, Source, SystemStatus } from "../types";
-
-type SettingsTab = "general" | "watch" | "plugins" | "storage" | "security" | "maintenance";
-const SETTINGS_TABS: SettingsTab[] = ["general", "watch", "plugins", "storage", "security", "maintenance"];
-
-const emptyFace: FaceSettings = {
-  enabled: false,
-  cluster_threshold: 0.40,
-  det_threshold: 0.55,
-  min_face_px: 24,
-  sync_person_tags: true,
-};
-
-const samplingPresets = [
-  {
-    key: "compact",
-    interval: 8,
-    labelEn: "Space Saver (8s)",
-    labelZh: "省空间（每 8 秒 1 帧）",
-    hintEn: "Fewer frames & fastest indexing for huge video libraries.",
-    hintZh: "抽帧更少、入库最快，适合超大视频库。",
-  },
-  {
-    key: "balanced",
-    interval: 5,
-    labelEn: "Balanced (5s · Recommended)",
-    labelZh: "标准推荐（每 5 秒 1 帧）",
-    hintEn: "Best balance of recall accuracy and storage footprint.",
-    hintZh: "找画面精度与空间占用的默认黄金平衡。",
-  },
-  {
-    key: "detailed",
-    interval: 2,
-    labelEn: "High Precision (2s)",
-    labelZh: "精细定位（每 2 秒 1 帧）",
-    hintEn: "Captures short cuts & fast scenes with higher frame count.",
-    hintZh: "不错过短镜头与快速画面，占用稍高。",
-  },
-] as const;
-
-const searchStrictnessPresets = [
-  {
-    key: "relaxed",
-    threshold: null as number | null,
-    labelEn: "Relaxed (All Top N)",
-    labelZh: "宽松（不过滤）",
-    hintEn: "Returns all top ranked matches without score cutoff.",
-    hintZh: "按相似度排序返回全部 Top N，适合模糊回忆搜片。",
-  },
-  {
-    key: "balanced",
-    threshold: 0.25,
-    labelEn: "Standard (0.25)",
-    labelZh: "标准（推荐）",
-    hintEn: "Filters obvious noise while keeping broad visual matches.",
-    hintZh: "过滤明显不相关画面，日常搜索更干净。",
-  },
-  {
-    key: "strict",
-    threshold: 0.35,
-    labelEn: "Strict (0.35)",
-    labelZh: "严格（高精度）",
-    hintEn: "Only returns high-confidence visual matches.",
-    hintZh: "只保留高置信度画面，精确找特定镜头。",
-  },
-] as const;
-
-const modeDefs: { value: SampleSettings["mode"]; labelEn: string; labelZh: string; hintEn: string; hintZh: string; icon: ReactNode }[] = [
-  { value: "interval_seconds", labelEn: "Interval (sec)", labelZh: "按时间间隔", hintEn: "Default: 1 frame every 5s.", hintZh: "默认每 5 秒取 1 帧。", icon: <Clock size={17} /> },
-  { value: "adaptive", labelEn: "Adaptive (Recommended)", labelZh: "长片自适应（推荐）", hintEn: "≤15m: 5s/f · 15–45m: 10s/f · >45m: 15s/f (max 360f).", hintZh: "≤15分每5秒 · 15-45分每10秒 · 长电影每15秒(上限360帧)。", icon: <Timer size={17} /> },
-  { value: "uniform_total", labelEn: "Uniform Total", labelZh: "按总帧数均匀", hintEn: "Fixed frame count evenly across the video.", hintZh: "整段视频均匀取固定数量。", icon: <Rows size={17} /> },
-  { value: "frames_per_minute", labelEn: "Frames / Min", labelZh: "每分钟帧数", hintEn: "e.g. 12 frames per minute.", hintZh: "例如每分钟 12 帧。", icon: <Timer size={17} /> },
-];
-
-const emptySearch = {
-  top_n: 20,
-  max_previews_per_video: 5,
-  counting_mode: "asset" as const,
-  fusion: "visual_first" as const,
-  subtitle_agg: "max" as const,
-  rrf_k: 60,
-  score_threshold: null as number | null,
-  oversample_factor: 4,
-  max_scan: 400,
-  metric: "cosine",
-};
-
-function Panel({
-  icon,
-  title,
-  hint,
-  children,
-  delay = 0,
-}: {
-  icon: ReactNode;
-  title: string;
-  hint?: string;
-  children: ReactNode;
-  delay?: number;
-}) {
-  return (
-    <motion.section
-      className="panel"
-      initial={{ opacity: 0, y: 14 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.55, ease: EASE, delay }}
-    >
-      <header className="panel-head">
-        <span className="panel-icon">{icon}</span>
-        <div>
-          <h3>{title}</h3>
-          {hint ? <p className="hint">{hint}</p> : null}
-        </div>
-      </header>
-      <div className="panel-body">{children}</div>
-    </motion.section>
-  );
-}
+import type { AppSettings, SampleSettings, Source, SystemStatus } from "../types";
+import {
+  emptyFace,
+  emptySearch,
+  modeDefs,
+  Panel,
+  samplingPresets,
+  searchStrictnessPresets,
+  SETTINGS_TABS,
+  type SettingsTab,
+} from "./settings/settingsPresets";
 
 export default function SettingsPage() {
   const { lang, t } = useI18n();
@@ -162,6 +56,7 @@ export default function SettingsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [s3BrowseSourceId, setS3BrowseSourceId] = useState<string | null>(null);
   const [authUser, setAuthUser] = useState("");
   const [authPass, setAuthPass] = useState("");
   const [authPass2, setAuthPass2] = useState("");
@@ -477,69 +372,169 @@ export default function SettingsPage() {
         </Panel>
       ) : null}
 
-      {activeTab === "storage" ? (
-      <Panel
-        icon={<CloudArrowUp size={17} />}
-        title={t("Object Storage & Default Bucket", "网盘与默认存放位置")}
-        hint={t("Manage S3/MinIO connections, test connectivity, and choose the default upload bucket.", "添加文件时也可以连接。这里管已有位置、试连接，以及哪一个桶用来放电脑上传的原文件。")}
-        delay={0.1}
-      >
-        {sources.length === 0 ? (
-          <Empty title={t("No storage connected yet", "还没有网盘")} action={<button type="button" className="btn primary" onClick={() => setConnectOpen(true)}>{t("Connect Storage", "连接网盘")}</button>}>
-            {t("Saving does not test connectivity — click Test Connection next.", "保存不等于连上，需要再点「试连接」。")}
-          </Empty>
-        ) : (
-          <div className="source-list">
-            {sources.map((source, index) => (
-              <motion.article
-                className="source-row"
-                key={source.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.45, ease: EASE, delay: index * 0.05 }}
-              >
-                <span className={`source-status${source.last_probe_status === "ok" ? " on" : ""}`} aria-hidden="true" />
-                <div className="grow">
-                  <div className="source-title">
-                    <strong>{source.name}</strong>
-                    <Pill status={source.last_probe_status === "ok" ? "ok" : "unconfigured"}>{probeLabel(source, lang)}</Pill>
-                    {source.is_platform_storage ? <span className="soft-tag">{t("Default Storage", "默认存放")}</span> : null}
-                    {source.role === "input" ? <span className="soft-tag">{t("Read-only Input", "只读挑选")}</span> : null}
-                  </div>
-                  <p className="hint source-meta">
-                    {source.endpoint || t("No endpoint", "没填地址")} · {source.bucket || t("No bucket", "没填桶")}
-                  </p>
-                  <p className="hint">
-                    {source.last_probe_message || (source.secret_configured ? t("Secret saved (not echoed)", "密钥已保存，界面不显示") : t("Secret not set", "还没填密钥"))}
-                  </p>
+      {activeTab === "storage" ? (() => {
+        const localSources = sources.filter((s) => (s.endpoint || "").startsWith("local://"));
+        const s3Sources = sources.filter((s) => !(s.endpoint || "").startsWith("local://"));
+        return (
+          <>
+            <Panel
+              icon={<FolderOpen size={17} />}
+              title={t("Local Disk Storage", "默认本地存储")}
+              hint={t(
+                "Uploaded media and local copies are stored directly on disk by default (no MinIO required). In Docker, configure via CINEVEC_STORAGE_LOCAL_DIR and /app/data volume mount.",
+                "默认采用纯本地磁盘存储（免 MinIO，低内存占用）。Docker 部署可通过 CINEVEC_STORAGE_LOCAL_DIR 与挂载 /app/data 卷指定宿主机目录。",
+              )}
+              delay={0.08}
+            >
+              {localSources.length === 0 ? (
+                <p className="hint">{t("Using configured storage backend.", "当前使用自定义外部存储作为默认存放。")}</p>
+              ) : (
+                <div className="source-list">
+                  {localSources.map((source) => (
+                    <article className="source-row" key={source.id}>
+                      <span className={`source-status${source.last_probe_status === "ok" ? " on" : ""}`} aria-hidden="true" />
+                      <div className="grow">
+                        <div className="source-title">
+                          <strong>{source.name}</strong>
+                          <Pill status={source.last_probe_status === "ok" ? "ok" : "unconfigured"}>{probeLabel(source, lang)}</Pill>
+                          {source.is_platform_storage ? <span className="soft-tag">{t("Default Storage", "默认存放")}</span> : null}
+                        </div>
+                        <p className="hint source-meta">
+                          {(source.endpoint || "").replace(/^local:\/\//, "")}
+                        </p>
+                        <p className="hint">
+                          {source.last_probe_message || t("Local disk directory ready", "本地目录就绪")}
+                        </p>
+                      </div>
+                      <div className="source-actions">
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={busy}
+                          onClick={() => void api.probeSource(source.id).then(load).catch((err: Error) => setError(err.message))}
+                        >
+                          {t("Verify Writable", "检测可写")}
+                        </button>
+                      </div>
+                    </article>
+                  ))}
                 </div>
-                <div className="source-actions">
-                  <button type="button" className="btn" disabled={busy} onClick={() => void api.probeSource(source.id).then(load).catch((err: Error) => setError(err.message))}>{t("Test", "测试连接")}</button>
-                  {!source.is_platform_storage ? (
-                    <button type="button" className="btn ghost" disabled={busy} onClick={() => void api.updateSource(source.id, { is_platform_storage: true }).then(() => load())}>{t("Set Default", "设为默认存放")}</button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="btn danger ghost"
-                    onClick={() => {
-                      if (!window.confirm(t("Removes this connection only; files in your bucket are untouched.", "只删这条连接，不删网盘里的原文件。"))) return;
-                      void api.deleteSource(source.id).then(() => load());
-                    }}
-                  >
-                    {t("Remove", "去掉")}
+              )}
+            </Panel>
+
+            <Panel
+              icon={<CloudArrowUp size={17} />}
+              title={t("S3 Protocol Data Import", "S3 协议数据源导入")}
+              hint={t(
+                "Connect external S3-compatible buckets (MinIO, R2, OSS, B2, AWS S3) to browse and import media. Strictly read-only: never modifies bucket files, and never auto-deletes assets if the bucket goes offline.",
+                "接入外部 S3 协议对象存储（MinIO / Cloudflare R2 / 阿里云 OSS / B2 / AWS S3）直接浏览并导入。严格只读，绝不改动源桶文件；远端断网或对象消失时不会误删已存本地副本。",
+              )}
+              delay={0.12}
+            >
+              {s3Sources.length === 0 ? (
+                <Empty
+                  title={t("No S3 sources connected", "还没有接入 S3 数据源")}
+                  action={
+                    <button type="button" className="btn primary" onClick={() => setConnectOpen(true)}>
+                      {t("Add S3 Source", "添加 S3 存储源")}
+                    </button>
+                  }
+                >
+                  {t(
+                    "Add an S3 bucket to browse folders, pick videos/photos to index, or run incremental scans.",
+                    "添加 S3 存储桶后，可直接浏览目录挑选音视频导入，或执行只读增量变更扫描。",
+                  )}
+                </Empty>
+              ) : (
+                <div className="source-list">
+                  {s3Sources.map((source, index) => (
+                    <motion.article
+                      className="source-row"
+                      key={source.id}
+                      initial={{ opacity: 0, y: 10 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.45, ease: EASE, delay: index * 0.05 }}
+                    >
+                      <span className={`source-status${source.last_probe_status === "ok" ? " on" : ""}`} aria-hidden="true" />
+                      <div className="grow">
+                        <div className="source-title">
+                          <strong>{source.name}</strong>
+                          <Pill status={source.last_probe_status === "ok" ? "ok" : "unconfigured"}>{probeLabel(source, lang)}</Pill>
+                          {source.is_platform_storage ? <span className="soft-tag">{t("Default Storage", "默认存放")}</span> : null}
+                          {source.role === "input" ? <span className="soft-tag">{t("Read-only Import", "只读导入")}</span> : null}
+                        </div>
+                        <p className="hint source-meta">
+                          {source.endpoint || t("No endpoint", "没填地址")} · {source.bucket || t("No bucket", "没填桶")}
+                        </p>
+                        <p className="hint">
+                          {source.last_probe_message || (source.secret_configured ? t("Secret saved (not echoed)", "密钥已保存，界面不回显") : t("Secret not set", "还没填密钥"))}
+                        </p>
+                      </div>
+                      <div className="source-actions">
+                        <button
+                          type="button"
+                          className="btn primary"
+                          disabled={busy}
+                          onClick={() => setS3BrowseSourceId(source.id)}
+                        >
+                          {t("Browse & Import", "浏览并导入")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={busy}
+                          onClick={() => {
+                            void api.refresh(source.id, "")
+                              .then(() => setNotice(t("Incremental S3 scan queued (read-only, requires complete listing before flagging missing).", "已提交 S3 只读增量扫描任务（完整列举通过后才标记缺失）。")))
+                              .catch((err: Error) => setError(err.message));
+                          }}
+                        >
+                          {t("Scan Changes", "扫描变更")}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          disabled={busy}
+                          onClick={() => void api.probeSource(source.id).then(load).catch((err: Error) => setError(err.message))}
+                        >
+                          {t("Test", "测试连接")}
+                        </button>
+                        {!source.is_platform_storage && source.role !== "input" ? (
+                          <button
+                            type="button"
+                            className="btn ghost"
+                            disabled={busy}
+                            onClick={() => void api.updateSource(source.id, { is_platform_storage: true }).then(() => load())}
+                          >
+                            {t("Set Default", "设为默认存放")}
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          className="btn danger ghost"
+                          onClick={() => {
+                            if (!window.confirm(t("Removes this connection only; files in your S3 bucket are untouched.", "只移除连接配置，绝不删改 S3 桶里的任何原文件。"))) return;
+                            void api.deleteSource(source.id).then(() => load());
+                          }}
+                        >
+                          {t("Remove", "移除")}
+                        </button>
+                      </div>
+                    </motion.article>
+                  ))}
+                </div>
+              )}
+              {s3Sources.length > 0 ? (
+                <div className="panel-actions">
+                  <button type="button" className="btn" onClick={() => setConnectOpen(true)}>
+                    {t("Add Another S3 Source", "再添加一个 S3 存储源")}
                   </button>
                 </div>
-              </motion.article>
-            ))}
-          </div>
-        )}
-        {sources.length > 0 ? (
-          <div className="panel-actions">
-            <button type="button" className="btn" onClick={() => setConnectOpen(true)}>{t("Connect Another", "再连一个")}</button>
-          </div>
-        ) : null}
-      </Panel>
-      ) : null}
+              ) : null}
+            </Panel>
+          </>
+        );
+      })() : null}
 
       {activeTab === "security" ? (
       <Panel
@@ -1019,10 +1014,20 @@ export default function SettingsPage() {
           <ConnectDrive
             key="connect"
             onClose={() => setConnectOpen(false)}
-            onSaved={() => { void load(); setNotice(t("Saved. Click Test to verify connection.", "已保存。请点击「测试连接」。")); }}
+            onSaved={() => { void load(); setNotice(t("Saved. Click Test to verify connection, then Browse & Import.", "已保存。请先点「测试连接」，通过后即可「浏览并导入」。")); }}
           />
         ) : null}
       </AnimatePresence>
+
+      <AddFlow
+        open={Boolean(s3BrowseSourceId)}
+        initialStep="drive"
+        initialSourceId={s3BrowseSourceId || undefined}
+        onClose={() => {
+          setS3BrowseSourceId(null);
+          void load();
+        }}
+      />
     </div>
   );
 }

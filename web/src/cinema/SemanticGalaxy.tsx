@@ -253,6 +253,7 @@ export default function SemanticGalaxy({
     const planeGeo = new THREE.PlaneGeometry(NODE_W, NODE_H);
     const meshes: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>[] = [];
     const textures: THREE.Texture[] = [];
+    const activeImages: HTMLImageElement[] = [];
     const worldPositions: THREE.Vector3[] = [];
     const currentOpacity = new Float32Array(nodes.length);
     const currentScale = new Float32Array(nodes.length);
@@ -300,6 +301,7 @@ export default function SemanticGalaxy({
         const img = new Image();
         img.crossOrigin = "anonymous";
         img.decoding = "async";
+        activeImages.push(img);
         img.onload = () => {
           if (disposed) return;
           try {
@@ -490,6 +492,7 @@ export default function SemanticGalaxy({
     const onDoubleClick = () => resetView();
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (pausedRef.current) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.key === "r" || e.key === "R") {
@@ -643,6 +646,11 @@ export default function SemanticGalaxy({
 
     return () => {
       disposed = true;
+      for (const img of activeImages) {
+        img.onload = null;
+        img.onerror = null;
+        img.src = "";
+      }
       cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       dom.removeEventListener("pointerdown", onPointerDown);

@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowsClockwise, Sparkle } from "@phosphor-icons/react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
@@ -11,9 +11,15 @@ export default function RebuildFab() {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function load() {
+  const aliveRef = useRef(true);
+  const inFlightRef = useRef(false);
+
+  const load = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
       const [plan, jobs] = await Promise.all([api.rebuildPlan(), api.jobs()]);
+      if (!aliveRef.current) return;
       const active = jobs.items.filter(
         (job) => job.job_type === "reindex_profile" && ["waiting", "running", "paused"].includes(job.status),
       );
@@ -21,16 +27,26 @@ export default function RebuildFab() {
       setMismatch(plan.model_mismatch_count || 0);
       setError(null);
     } catch {
+      if (!aliveRef.current) return;
       setMismatch(0);
       setRunning(false);
+    } finally {
+      inFlightRef.current = false;
     }
-  }
+  }, []);
 
   useEffect(() => {
+    aliveRef.current = true;
     void load();
-    const timer = window.setInterval(() => void load(), 4000);
-    return () => window.clearInterval(timer);
-  }, []);
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      void load();
+    }, 4000);
+    return () => {
+      aliveRef.current = false;
+      window.clearInterval(timer);
+    };
+  }, [load]);
 
   if (!running && mismatch <= 0) return null;
 

@@ -100,8 +100,8 @@ class Settings(BaseSettings):
     lease_seconds: int = 30
     ffmpeg_path: str | None = None
 
-    # 统一存储驱动：默认 s3（MinIO / AWS S3 / R2 / OSS），可切换 local（纯本地磁盘，免 MinIO）
-    storage_backend: str = "s3"
+    # 统一存储驱动：默认 local（纯本地磁盘，免 MinIO）；可切换 s3（MinIO / AWS S3 / R2 / OSS）
+    storage_backend: str = "local"
     storage_local_dir: Path = Field(default=Path("data/store"))
     s3_endpoint: str | None = None
     s3_access_key: str | None = None

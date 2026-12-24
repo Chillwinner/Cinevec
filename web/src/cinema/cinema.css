@@ -6697,6 +6697,112 @@ select.input option,
   max-height: 160px;
 }
 
+/* Dark-Gold Cinema floating bulk action bar in /library */
+.batch-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 24px;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: fit-content;
+  max-width: calc(100vw - 32px);
+  margin: 0 auto;
+  padding: 10px 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(212, 168, 83, 0.34);
+  background: rgba(14, 14, 19, 0.92);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  box-shadow: 0 24px 60px -16px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  color: #f7f7f7;
+}
+
+.batch-bar-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.batch-bar-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.batch-bar .batch-count {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #e5c17b;
+  padding: 0 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-bar .btn.danger {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.48);
+  color: #fca5a5;
+}
+
+.batch-bar .btn.danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: rgba(248, 113, 113, 0.72);
+  color: #fee2e2;
+}
+
+.batch-bar .btn.ghost.active {
+  border-color: rgba(212, 168, 83, 0.48);
+  color: #e5c17b;
+  background: rgba(212, 168, 83, 0.12);
+}
+
+.screening-action-btn.danger {
+  border-color: rgba(239, 68, 68, 0.34);
+  color: #fca5a5;
+}
+
+.screening-action-btn.danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(248, 113, 113, 0.68);
+  color: #fee2e2;
+}
+
+.recycle-bin-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(239, 68, 68, 0.26);
+  background: rgba(239, 68, 68, 0.08);
+  color: rgba(247, 247, 247, 0.86);
+  font-size: 12.5px;
+}
+
+.recycle-bin-bar .btn.danger {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #fca5a5;
+}
+
+.recycle-bin-bar .btn.danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.3);
+  border-color: rgba(248, 113, 113, 0.75);
+  color: #fee2e2;
+}
+
 .screening-fallback-actions .btn,
 .screening-fallback-actions .screening-action-btn {
   height: 36px;

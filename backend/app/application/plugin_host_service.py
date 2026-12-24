@@ -14,6 +14,7 @@ import threading
 import urllib.request
 import uuid
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,45 @@ from app.infra.clock import iso
 
 PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
 MASK_SENTINEL = "••••••••"
+
+OFFICIAL_GITHUB_PLUGINS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "cinegram",
+        "name": "CineGram",
+        "version": "1.2.0",
+        "description": "Telegram 群组/频道媒体采集、预览与 Bot 搜片插件（支持保留外链或保存本地原片）。",
+        "runtime": "binary",
+        "capabilities": ["ingest", "resolver", "daemon"],
+        "repo_url": "https://github.com/Chillwinner/CineGram",
+        "registry_url": "https://raw.githubusercontent.com/Chillwinner/CineGram/main/registry.json",
+        "download_url": "https://github.com/Chillwinner/CineGram/releases/latest/download/cinegram-universal.zip",
+        "sha256": "",
+    },
+    {
+        "id": "cinechat",
+        "name": "CineChat",
+        "version": "1.0.2",
+        "description": "微信 / QQ 本地聊天记录与缓存图片视频导入插件，按时间线浏览并保留聊天上下文。",
+        "runtime": "binary",
+        "capabilities": ["ingest"],
+        "repo_url": "https://github.com/Chillwinner/CineChat",
+        "registry_url": "https://raw.githubusercontent.com/Chillwinner/CineChat/main/registry.json",
+        "download_url": "https://github.com/Chillwinner/CineChat/releases/latest/download/cinechat-universal.zip",
+        "sha256": "",
+    },
+    {
+        "id": "cinealist",
+        "name": "CineAlist",
+        "version": "1.0.0",
+        "description": "OpenList / Alist V3 网盘媒体浏览、递归扫描导入与在线预览播放插件。",
+        "runtime": "binary",
+        "capabilities": ["ingest", "resolver"],
+        "repo_url": "https://github.com/Chillwinner/CineAlist",
+        "registry_url": "https://raw.githubusercontent.com/Chillwinner/CineAlist/main/registry.json",
+        "download_url": "https://github.com/Chillwinner/CineAlist/releases/latest/download/cinealist-universal.zip",
+        "sha256": "",
+    },
+)
 
 
 def _platform_key() -> str:
@@ -135,12 +175,70 @@ class PluginHostService:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.read()
 
+    def _resolve_official_plugin(self, spec: dict[str, Any], installed_map: dict[str, Any]) -> dict[str, Any]:
+        pid = spec["id"]
+        merged = dict(spec)
+        reg_url = spec.get("registry_url") or ""
+        if reg_url:
+            try:
+                raw = self._read_url_bytes(reg_url, timeout=4)
+                data = json.loads(raw.decode("utf-8"))
+                plugins = data.get("plugins") if isinstance(data, dict) else []
+                if isinstance(plugins, list):
+                    for entry in plugins:
+                        if isinstance(entry, dict) and str(entry.get("id") or "").strip() == pid:
+                            if entry.get("version"):
+                                merged["version"] = str(entry["version"])
+                            if entry.get("download_url"):
+                                merged["download_url"] = str(entry["download_url"])
+                            if entry.get("downloads"):
+                                merged["downloads"] = entry["downloads"]
+                            if entry.get("sha256"):
+                                merged["sha256"] = str(entry["sha256"])
+                            if entry.get("capabilities"):
+                                merged["capabilities"] = list(entry["capabilities"])
+                            break
+            except Exception:
+                # GitHub 慢或离线时平滑回退到内置 latest Release 地址，保证默认 3 个官方插件始终秒开可点
+                pass
+        inst = installed_map.get(pid)
+        return {
+            "id": pid,
+            "name": merged.get("name") or pid,
+            "version": str(merged.get("version") or "1.0.0"),
+            "description": merged.get("description") or "",
+            "capabilities": merged.get("capabilities") or [],
+            "runtime": merged.get("runtime") or "binary",
+            "download_url": merged.get("download_url") or "",
+            "downloads": merged.get("downloads") or {},
+            "sha256": merged.get("sha256") or "",
+            "repo_url": merged.get("repo_url") or "",
+            "official": True,
+            "registry_id": "official-github",
+            "registry_name": "GitHub 官方",
+            "installed": inst is not None,
+            "installed_version": inst["version"] if inst else None,
+            "enabled": bool(inst["enabled"]) if inst else False,
+        }
+
     def fetch_marketplace(self) -> dict[str, Any]:
         registries = self.list_registries()
         installed_map = {p["id"]: p for p in self.list_installed()}
         items: list[dict[str, Any]] = []
         errors: list[dict[str, str]] = []
+
+        # 1. 默认并行拉取 3 个官方 GitHub 开源插件（带短超时回退）
+        with ThreadPoolExecutor(max_workers=len(OFFICIAL_GITHUB_PLUGINS)) as pool:
+            official_items = list(
+                pool.map(lambda spec: self._resolve_official_plugin(spec, installed_map), OFFICIAL_GITHUB_PLUGINS)
+            )
+        items.extend(official_items)
+        official_reg_urls = {spec["registry_url"].strip().lower() for spec in OFFICIAL_GITHUB_PLUGINS if spec.get("registry_url")}
+
+        # 2. 用户额外粘贴的第三方仓库源
         for reg in registries:
+            if (reg.get("url") or "").strip().lower() in official_reg_urls:
+                continue
             try:
                 raw = self._read_url_bytes(reg["url"], timeout=12)
                 data = json.loads(raw.decode("utf-8"))
@@ -163,6 +261,8 @@ class PluginHostService:
                             "download_url": entry.get("download_url") or "",
                             "downloads": entry.get("downloads") or {},
                             "sha256": entry.get("sha256") or "",
+                            "repo_url": entry.get("repo_url") or "",
+                            "official": False,
                             "registry_id": reg["id"],
                             "registry_name": reg["name"],
                             "installed": inst is not None,
@@ -565,6 +665,8 @@ class PluginHostService:
         logs: list[str] = []
         result_data: Any = None
         last_err: str | None = None
+        last_err_code: str | None = None
+        last_err_permanent: bool = False
         for raw_line in proc.stdout.decode("utf-8", errors="replace").splitlines():
             line = raw_line.strip()
             if not line:
@@ -576,6 +678,9 @@ class PluginHostService:
                     result_data = msg.get("data")
                 elif mtype == "error":
                     last_err = str(msg.get("message") or "插件返回错误")
+                    if msg.get("code"):
+                        last_err_code = str(msg.get("code"))
+                    last_err_permanent = bool(msg.get("permanent", False))
                 elif mtype == "log":
                     logs.append(str(msg.get("message") or ""))
                 else:
@@ -587,10 +692,14 @@ class PluginHostService:
 
         if proc.returncode != 0:
             stderr_text = proc.stderr.decode("utf-8", errors="replace").strip()
-            raise AppError("plugin_error", last_err or stderr_text or f"插件退出码 {proc.returncode}")
+            err_code = last_err_code or "plugin_error"
+            status_code = 404 if (last_err_permanent and err_code == "not_found") else 400
+            raise AppError(err_code, last_err or stderr_text or f"插件退出码 {proc.returncode}", status_code)
 
         if last_err:
-            raise AppError("plugin_error", last_err)
+            err_code = last_err_code or "plugin_error"
+            status_code = 404 if (last_err_permanent and err_code == "not_found") else 400
+            raise AppError(err_code, last_err, status_code)
 
         result_data = self._annotate_candidates(result_data)
         return {"ok": True, "plugin_id": plugin_id, "action_id": action_id, "data": result_data, "logs": logs[-100:]}
@@ -747,6 +856,11 @@ class PluginHostService:
                 step = str(exc)
                 logs.append(f"[ERROR] {exc}")
             finally:
+                if proc is not None and proc.stdout is not None:
+                    try:
+                        proc.stdout.close()
+                    except Exception:
+                        pass
                 if proc is not None and proc.poll() is None:
                     try:
                         proc.terminate()

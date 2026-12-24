@@ -54,9 +54,9 @@ class DefaultFrameCleaner:
         last_kept_signature: list[float] | None,
     ) -> dict:
         try:
-            image = Image.open(BytesIO(image_bytes))
-            image.load()
-            image = image.convert("RGB")
+            with Image.open(BytesIO(image_bytes)) as raw_image:
+                raw_image.load()
+                image = raw_image.convert("RGB")
         except Exception as exc:
             return {
                 "kept": False,
@@ -64,22 +64,28 @@ class DefaultFrameCleaner:
                 "detail": str(exc)[:200],
                 "signature": None,
             }
-        mean = luminance_mean(image)
-        if mean <= settings.black_max_mean:
-            return {"kept": False, "drop_reason": "all_black", "detail": f"mean={mean:.1f}", "signature": None}
-        if mean >= settings.white_min_mean:
-            return {"kept": False, "drop_reason": "all_white", "detail": f"mean={mean:.1f}", "signature": None}
-        blur = laplacian_variance(image)
-        if blur <= settings.blur_max_laplacian_var:
-            return {"kept": False, "drop_reason": "severe_blur", "detail": f"lap_var={blur:.1f}", "signature": None}
-        sig = signature(image)
-        if last_kept_signature is not None:
-            mad = mean_abs_diff(sig, last_kept_signature)
-            if mad <= settings.similar_max_mad:
-                return {
-                    "kept": False,
-                    "drop_reason": "consecutive_similar",
-                    "detail": f"mad={mad:.2f}",
-                    "signature": None,
-                }
-        return {"kept": True, "drop_reason": None, "detail": "", "signature": sig, "image": image}
+        kept = False
+        try:
+            mean = luminance_mean(image)
+            if mean <= settings.black_max_mean:
+                return {"kept": False, "drop_reason": "all_black", "detail": f"mean={mean:.1f}", "signature": None}
+            if mean >= settings.white_min_mean:
+                return {"kept": False, "drop_reason": "all_white", "detail": f"mean={mean:.1f}", "signature": None}
+            blur = laplacian_variance(image)
+            if blur <= settings.blur_max_laplacian_var:
+                return {"kept": False, "drop_reason": "severe_blur", "detail": f"lap_var={blur:.1f}", "signature": None}
+            sig = signature(image)
+            if last_kept_signature is not None:
+                mad = mean_abs_diff(sig, last_kept_signature)
+                if mad <= settings.similar_max_mad:
+                    return {
+                        "kept": False,
+                        "drop_reason": "consecutive_similar",
+                        "detail": f"mad={mad:.2f}",
+                        "signature": None,
+                    }
+            kept = True
+            return {"kept": True, "drop_reason": None, "detail": "", "signature": sig, "image": image}
+        finally:
+            if not kept:
+                image.close()

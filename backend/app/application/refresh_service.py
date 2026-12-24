@@ -74,6 +74,8 @@ class RefreshService:
             return []
         jobs = []
         for source in self._metadata.list_sources():
+            if (source.endpoint or "").startswith("local://"):
+                continue
             jobs.append(self.request(source.id, prefix="", reason="schedule"))
         self._stamp_enqueued(settings)
         return jobs
@@ -101,6 +103,19 @@ class RefreshService:
         source = self._metadata.get_source(source_id)
         if source is None or source.deleted:
             raise AppError("source_invalid", "存储源不存在或已停用")
+        if (source.endpoint or "").startswith("local://"):
+            msg = "本地磁盘默认存储无需执行 S3 远端扫描，已跳过。"
+            self._tasks.update_job(
+                job.id,
+                status="completed",
+                stage="refresh_done",
+                step=msg,
+                error_code=None,
+                error_message=None,
+                progress=1,
+                lease_until=None,
+            )
+            return "completed"
         prefix = (job.payload or {}).get("prefix") or (job.checkpoint or {}).get("prefix") or ""
         scan_id = str(uuid.uuid4())
         started = iso()
@@ -262,6 +277,9 @@ class RefreshService:
             if asset.object_key in found:
                 continue
             if asset.excluded:
+                continue
+            # 核心保护：已保存本地原片的托管资产（origin == "hosted"）绝不因远端桶扫描被标为缺失
+            if getattr(asset, "origin", "external") == "hosted":
                 continue
             if asset.lifecycle != "missing":
                 self._metadata.update_asset(asset.id, lifecycle="missing", status="missing")  # 保留 ready_version/index_state：旧有效向量仍可查并标失效

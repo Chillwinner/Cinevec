@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowsClockwise, CaretDown, CaretUp, Cpu, GraphicsCard, Memory, X } from "@phosphor-icons/react";
 import { api } from "../api";
@@ -330,20 +330,37 @@ export default function ActivityPage() {
   const [selectedStageId, setSelectedStageId] = useState<StageId | null>(null);
   const [expandAll, setExpandAll] = useState(false);
 
-  async function load() {
+  const aliveRef = useRef(true);
+  const inFlightRef = useRef(false);
+
+  const load = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
-      setDash(await api.dashboard());
+      const nextDash = await api.dashboard();
+      if (!aliveRef.current) return;
+      setDash(nextDash);
       setError(null);
     } catch (err) {
+      if (!aliveRef.current) return;
       setError(err instanceof Error ? err.message : t("Failed to load dashboard", "加载失败"));
+    } finally {
+      inFlightRef.current = false;
     }
-  }
+  }, [t]);
 
   useEffect(() => {
+    aliveRef.current = true;
     void load();
-    const timer = window.setInterval(() => void load(), 2000);
-    return () => window.clearInterval(timer);
-  }, []);
+    const timer = window.setInterval(() => {
+      if (document.hidden) return;
+      void load();
+    }, 2000);
+    return () => {
+      aliveRef.current = false;
+      window.clearInterval(timer);
+    };
+  }, [load]);
 
   async function retry(id: string) {
     try {

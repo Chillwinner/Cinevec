@@ -13,11 +13,9 @@ import { Link } from "react-router-dom";
 import {
   ArrowCounterClockwise,
   ArrowRight,
-  ArrowUpRight,
   ClockCounterClockwise,
   Crop,
   Cube,
-  FilmStrip,
   ImageSquare,
   MagnifyingGlass,
   Plus,
@@ -25,13 +23,12 @@ import {
   Sparkle,
   SpinnerGap,
   SquaresFour,
-  Star,
   User,
   X,
 } from "@phosphor-icons/react";
 import { api, authorizedMediaUrl } from "../api";
 import { usePrivacy } from "../PrivacyContext";
-import { translate, useI18n, type Lang } from "../i18n";
+import { useI18n } from "../i18n";
 import { SEARCH_EXAMPLES } from "../i18nDict";
 import CinemaSelect from "../components/CinemaSelect";
 import ImageCropModal from "../components/ImageCropModal";
@@ -41,132 +38,21 @@ import SemanticGalaxy from "../cinema/SemanticGalaxy";
 import ScreeningRoom, { type ScreeningTarget } from "../cinema/ScreeningRoom";
 import AddFlow from "../components/AddFlow";
 import { AnimatedNumber, Banner, Empty, Segmented } from "../components/ui";
-import { formatScrubTime, useVideoScrub } from "../components/useVideoScrub";
-import { EASE, spring } from "../motion";
-import { formatDuration } from "../utils/formatDuration";
-import type { Asset, DetectedFaceChoice, GalaxyNode, GalaxyResponse, LexicalHit, PersonSummary, PopularTag, SearchHit, SearchResponse, SystemStatus } from "../types";
-
-type Mode = "semantic" | "face" | "lexical";
-type SearchScope = "all" | "visual" | "plot";
-type HitFilter = "all" | "image" | "video";
-type ViewMode = "cinema" | "galaxy" | "grid";
-
-function getSourceLabel(lang: Lang, key: string) {
-  const map: Record<string, [string, string]> = {
-    visual: ["Visual Match", "画面命中"],
-    plot: ["Plot Match", "剧情命中"],
-    subtitle: ["Subtitle", "字幕"],
-    face: ["Face Match", "人脸匹配"],
-    mixed: ["Visual + Plot", "画面 + 剧情"],
-    visual_only: ["Visual only", "仅画面"],
-    plot_only: ["Plot only", "仅剧情"],
-    visual_and_plot: ["Visual + Plot", "画面 + 剧情"],
-    exact_code: ["Exact Code", "编号精确命中"],
-    subtitle_only: ["Subtitle only", "仅字幕"],
-    visual_and_subtitle: ["Visual + Subtitle", "画面 + 字幕"],
-  };
-  const pair = map[key];
-  return pair ? translate(lang, pair[0], pair[1]) : key;
-}
-
-function fileName(item: { display_name?: string; object_key: string }) {
-  return item.display_name || item.object_key.split("/").pop() || item.object_key;
-}
-
-function hitToTarget(hit: SearchHit): ScreeningTarget {
-  const cover = hit.previews[0]?.locator || `/api/previews/${hit.asset_id}/frames/0`;
-  const rawSource = hit.hit_source || hit.hit_method;
-  return {
-    assetId: hit.asset_id,
-    kind: hit.kind,
-    title: fileName(hit),
-    coverLocator: cover,
-    videoCoverLocator: hit.video_cover_locator ?? cover,
-    description: hit.description ?? "",
-    sourceUrl: hit.source_url ?? null,
-    storeOriginal: hit.store_original ?? (hit.origin ? hit.origin === "hosted" : undefined),
-    startSeconds: rawSource === "plot" ? null : hit.time_seconds,
-    sourceMissing: hit.source_available === false,
-    score: hit.score,
-    hitSource: rawSource,
-    subtitleExcerpt: hit.subtitle_excerpt,
-    plotExcerpt: hit.plot_excerpt ?? null,
-    plotScore: hit.plot_score ?? null,
-    visualScore: hit.visual_score ?? null,
-    series: hit.series ?? null,
-    attributes: hit.attributes ?? null,
-    objectKey: hit.object_key,
-    collection: hit.collection,
-    dim: hit.dim,
-    modelId: hit.model_id,
-    tags: hit.tags ?? [],
-    isFavorite: hit.is_favorite,
-    isPrivate: hit.is_private,
-    durationSeconds: hit.duration_seconds ?? null,
-    lastPositionSeconds: hit.last_position_seconds ?? null,
-    previews: hit.previews,
-  };
-}
-
-function assetToTarget(item: LexicalHit | Asset): ScreeningTarget {
-  const cover = item.cover_locator || `/api/previews/${item.id}/frames/0`;
-  return {
-    assetId: item.id,
-    kind: item.kind,
-    title: fileName(item),
-    coverLocator: cover,
-    videoCoverLocator: item.video_cover_locator || item.cover_locator || cover,
-    description: item.description ?? "",
-    sourceUrl: item.source_url ?? null,
-    storeOriginal: item.store_original ?? (item.origin ? item.origin === "hosted" : undefined),
-    sourceMissing: item.source_deleted === true,
-    objectKey: item.object_key,
-    tags: item.tags ?? [],
-    isFavorite: item.is_favorite,
-    isPrivate: item.is_private,
-    excluded: item.excluded,
-    durationSeconds: item.duration_seconds ?? null,
-    lastPositionSeconds: item.last_position_seconds ?? null,
-    series: item.series ?? null,
-    attributes: item.attributes ?? null,
-  };
-}
-
-function scoreFill(score: number) {
-  return Math.max(0, Math.min(1, score));
-}
-
-function RotatingPlaceholder({ examples }: { examples: string[] }) {
-  const { t } = useI18n();
-  const [index, setIndex] = useState(0);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setIndex((current) => (current + 1) % examples.length);
-    }, 3200);
-    return () => window.clearInterval(timer);
-  }, [examples.length]);
-
-  return (
-    <span className="ghost-placeholder" aria-hidden="true">
-      <AnimatePresence mode="wait">
-        <motion.span
-          key={examples[index]}
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -8 }}
-          transition={{ duration: 0.32, ease: EASE }}
-        >
-          {t(`e.g. ${examples[index]}`, `例如：${examples[index]}`)}
-        </motion.span>
-      </AnimatePresence>
-    </span>
-  );
-}
-
-const VIEW_MODE_STORAGE_KEY = "cinevec_view_mode";
-const DENSE_GRID_STORAGE_KEY = "cinevec_grid_dense";
-const HISTORY_STORAGE_KEY = "cinevec_search_history";
+import { EASE } from "../motion";
+import type { Asset, DetectedFaceChoice, GalaxyNode, GalaxyResponse, LexicalHit, PersonSummary, PopularTag, SearchResponse, SystemStatus } from "../types";
+import {
+  assetToTarget,
+  DENSE_GRID_STORAGE_KEY,
+  getSourceLabel,
+  HISTORY_STORAGE_KEY,
+  hitToTarget,
+  type HitFilter,
+  type Mode,
+  type SearchScope,
+  VIEW_MODE_STORAGE_KEY,
+  type ViewMode,
+} from "./search/searchMappers";
+import { LexicalHitCard, RotatingPlaceholder, SearchHitCard, SearchSkeleton } from "./search/SearchCards";
 
 export default function SearchPage() {
   const { lang, t } = useI18n();
@@ -221,6 +107,7 @@ export default function SearchPage() {
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [lexicalItems, setLexicalItems] = useState<LexicalHit[] | null>(null);
   const [lexicalNote, setLexicalNote] = useState<string | null>(null);
+  const [lexicalTagsOpen, setLexicalTagsOpen] = useState(false);
 
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -361,15 +248,23 @@ export default function SearchPage() {
     setScrollFloat(0);
   }
 
+  useEffect(() => {
+    if (!imageFile) {
+      setImagePreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(imageFile);
+    setImagePreview(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [imageFile]);
+
   function setPickedImage(file: File | null) {
     setImageFile(file);
     setDetectedFaces([]);
     setSelectedFaceIndex(null);
     setFaceMessage(null);
-    setImagePreview((current) => {
-      if (current) URL.revokeObjectURL(current);
-      return file ? URL.createObjectURL(file) : null;
-    });
   }
 
   function onPickImage(event: ChangeEvent<HTMLInputElement>) {
@@ -743,18 +638,40 @@ export default function SearchPage() {
         event.preventDefault();
         const current = slides[((activeIndex % slides.length) + slides.length) % slides.length];
         if (current) {
-          const target = screeningMap.get(current.assetId);
-          if (target) {
-            const nextFav = !target.isFavorite;
-            target.isFavorite = nextFav;
-            void api.updateAsset(current.assetId, { is_favorite: nextFav }).catch(() => undefined);
+          const currentTarget = screeningMap.get(current.assetId);
+          if (currentTarget) {
+            const nextFav = !currentTarget.isFavorite;
+            const applyFav = (fav: boolean) => {
+              setResult((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      items: prev.items.map((h) =>
+                        h.asset_id === current.assetId ? { ...h, is_favorite: fav } : h,
+                      ),
+                    }
+                  : prev,
+              );
+              setLexicalItems((prev) =>
+                prev
+                  ? prev.map((it) => (it.id === current.assetId ? { ...it, is_favorite: fav } : it))
+                  : prev,
+              );
+              setShowcaseAssets((prev) =>
+                prev.map((it) => (it.id === current.assetId ? { ...it, is_favorite: fav } : it)),
+              );
+            };
+            applyFav(nextFav);
+            void api.updateAsset(current.assetId, { is_favorite: nextFav }).catch(() => {
+              applyFav(!nextFav);
+            });
           }
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [viewMode, screening, addOpen, slides.length, openActiveSlide]);
+  }, [viewMode, screening, addOpen, slides, activeIndex, screeningMap, openActiveSlide]);
 
   let idleEmpty: { title: string; body: string; action?: { to: string; label: string } } | null = null;
   if (!searched && !error && !busy && slides.length === 0) {
@@ -1523,6 +1440,47 @@ export default function SearchPage() {
         ) : null}
 
         <form className="director-dock" onSubmit={onSubmit} onPointerMove={spotlight}>
+          {mode === "lexical" && lexicalTagsOpen && !historyOpen && popularTags.length > 0 ? (() => {
+            const needle = query.trim().toLowerCase();
+            const matchedTags = (needle
+              ? popularTags.filter((pt) => pt.tag.toLowerCase().includes(needle))
+              : popularTags
+            ).slice(0, 12);
+            if (matchedTags.length === 0) return null;
+            return (
+              <div
+                className="search-history-popover"
+                onMouseDown={(e) => e.preventDefault()}
+              >
+                <span className="search-history-label">{t("Tags", "热门标签")}</span>
+                <div className="search-history-chips">
+                  {matchedTags.map((pt) => (
+                    <button
+                      type="button"
+                      key={pt.tag}
+                      className="search-history-chip"
+                      onClick={() => {
+                        setQuery(pt.tag);
+                        setLexicalTagsOpen(false);
+                      }}
+                    >
+                      #{pt.tag}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="search-history-clear"
+                  onClick={() => setLexicalTagsOpen(false)}
+                  title={t("Hide", "收起")}
+                  aria-label={t("Hide", "收起")}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            );
+          })() : null}
+
           {historyOpen && !incognito && !vaultUnlocked && searchHistory.length > 0 ? (
             <div className="search-history-popover">
               <span className="search-history-label">{t("Recent", "最近")}</span>
@@ -1725,16 +1683,16 @@ export default function SearchPage() {
                 <MagnifyingGlass size={17} />
               </span>
               <input
-                list="cinevec-search-tags"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                aria-label={t("Filename or tags", "文件名或标签")}
+                autoComplete="off"
+                onFocus={() => setLexicalTagsOpen(true)}
+                onBlur={() => setLexicalTagsOpen(false)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setLexicalTagsOpen(true);
+                }}
+                aria-label={t("Title, series, code, tags, people, or description", "标题、系列、编号、标签、人物或简介")}
               />
-              <datalist id="cinevec-search-tags">
-                {popularTags.map((pt) => (
-                  <option key={pt.tag} value={pt.tag} />
-                ))}
-              </datalist>
               {!query ? (
                 <RotatingPlaceholder examples={SEARCH_EXAMPLES[lang].lexical} />
               ) : (
@@ -1877,325 +1835,5 @@ export default function SearchPage() {
         />
       ) : null}
     </div>
-  );
-}
-
-function LexicalHitCard({
-  item,
-  index,
-  onOpen,
-}: {
-  item: LexicalHit;
-  index: number;
-  onOpen: (target: ScreeningTarget) => void;
-}) {
-  const { t } = useI18n();
-  const [coverFailed, setCoverFailed] = useState(false);
-  const cover = item.cover_locator || `/api/previews/${item.id}/frames/0`;
-  const tags = item.tags ?? [];
-  const durLabel = item.kind === "video" ? formatDuration(item.duration_seconds) : null;
-  const scrub = useVideoScrub(item.id, item.kind === "video", item.duration_seconds);
-
-  return (
-    <motion.article
-      layout
-      className="hit-card"
-      initial={{ opacity: 0, y: 18 }}
-      animate={{
-        opacity: 1,
-        y: 0,
-        transition: { delay: Math.min(index * 0.035, 0.35), duration: 0.48, ease: EASE },
-      }}
-      exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.16 } }}
-      transition={{ layout: spring }}
-    >
-      <button
-        type="button"
-        className="hit-media"
-        onClick={() => onOpen(assetToTarget(item))}
-        onMouseEnter={scrub.onMouseEnter}
-        onMouseMove={scrub.onMouseMove}
-        onMouseLeave={scrub.onMouseLeave}
-        onPointerDown={scrub.onPointerDown}
-        onPointerMove={scrub.onPointerMove}
-        onPointerUp={scrub.onPointerUp}
-      >
-        {scrub.storyboardStyle ? (
-          <div className="scrub-storyboard" style={scrub.storyboardStyle} />
-        ) : coverFailed ? (
-          <span className="hit-fallback">
-            {item.kind === "video" ? <FilmStrip size={22} /> : <ImageSquare size={22} />}
-            {item.cover_status === "pending" ? t("Processing", "还在处理") : t("No preview", "无预览")}
-          </span>
-        ) : (
-          <img src={scrub.activeSrc || authorizedMediaUrl(cover)} alt="" loading="lazy" onError={() => setCoverFailed(true)} />
-        )}
-        {scrub.scrubbing && scrub.activeTime !== null ? (
-          <>
-            <span className="scrub-time-pill">{formatScrubTime(scrub.activeTime)}</span>
-            <span className="scrub-progress">
-              <span className="scrub-progress-fill" style={{ width: `${scrub.progressPct}%` }} />
-            </span>
-          </>
-        ) : null}
-        <span className="hit-kind">
-          {item.kind === "video" ? <FilmStrip size={13} /> : <ImageSquare size={13} />}
-          {item.kind === "video" ? t("Video", "视频") : t("Image", "图片")}
-        </span>
-        {durLabel ? <span className="duration-badge">{durLabel}</span> : null}
-        <span className="hit-open">
-          <ArrowUpRight size={15} />
-        </span>
-      </button>
-
-      <div className="hit-body">
-        <strong className="hit-name">{fileName(item)}</strong>
-        <p className="hit-meta">
-          <span>{item.lifecycle_label || item.status}</span>
-          <span className="meta-dot" />
-          <span>{item.vectorize ? t("Indexed", "已建索引") : t("Catalog only", "未建索引")}</span>
-        </p>
-
-        <div className="hit-tags">
-          {tags.length ? (
-            tags.map((tag) => (
-              <span className="tag-chip" key={tag}>{tag}</span>
-            ))
-          ) : (
-            <span className="tag-chip muted">{t("No tags yet", "还没有标签")}</span>
-          )}
-        </div>
-      </div>
-    </motion.article>
-  );
-}
-
-function SearchHitCard({
-  item,
-  index,
-  onOpen,
-}: {
-  item: SearchHit;
-  index: number;
-  onOpen: (target: ScreeningTarget) => void;
-}) {
-  const { lang, t } = useI18n();
-  const rawSource = item.hit_source || item.hit_method || "visual";
-  const isPlotOnly = rawSource === "plot";
-  const isMixed = rawSource === "mixed";
-  const method = getSourceLabel(lang, rawSource);
-  const cover = item.previews[0]?.locator;
-  const fill = scoreFill(item.score);
-  const durLabel = item.kind === "video" ? formatDuration(item.duration_seconds) : null;
-  const [starred, setStarred] = useState(Boolean(item.is_favorite));
-  const [hoveredTick, setHoveredTick] = useState<{ locator: string; timeSeconds: number } | null>(null);
-  const scrub = useVideoScrub(item.asset_id, item.kind === "video", item.duration_seconds);
-  const excerptText = item.plot_excerpt || item.subtitle_excerpt;
-  const maxPreviewSec = useMemo(
-    () => Math.max(...item.previews.map((p) => Number(p.time_seconds ?? 0)), 1),
-    [item.previews],
-  );
-  const railDenom = Math.max(Number(item.duration_seconds || 0), maxPreviewSec, 1);
-  const topTimePills = useMemo(() => {
-    if (isPlotOnly || item.kind !== "video") return [];
-    const seen = new Set<number>();
-    const out: number[] = [];
-    for (const p of item.previews) {
-      if (p.time_seconds == null) continue;
-      const sec = Math.max(0, Math.round(Number(p.time_seconds)));
-      if (!seen.has(sec)) {
-        seen.add(sec);
-        out.push(Number(p.time_seconds));
-      }
-      if (out.length >= 3) break;
-    }
-    return out;
-  }, [item.previews, item.kind, isPlotOnly]);
-
-  return (
-    <motion.article
-      layout
-      className="hit-card"
-      initial={{ opacity: 0, y: 18 }}
-      animate={{
-        opacity: 1,
-        y: 0,
-        transition: { delay: Math.min(index * 0.035, 0.35), duration: 0.48, ease: EASE },
-      }}
-      exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.16 } }}
-      transition={{ layout: spring }}
-    >
-      <button
-        type="button"
-        className="hit-media"
-        onClick={() => onOpen(hitToTarget(item))}
-        onMouseEnter={scrub.onMouseEnter}
-        onMouseMove={scrub.onMouseMove}
-        onMouseLeave={scrub.onMouseLeave}
-        onPointerDown={scrub.onPointerDown}
-        onPointerMove={scrub.onPointerMove}
-        onPointerUp={scrub.onPointerUp}
-      >
-        {scrub.storyboardStyle && !hoveredTick ? (
-          <div className="scrub-storyboard" style={scrub.storyboardStyle} />
-        ) : hoveredTick?.locator ? (
-          <img src={authorizedMediaUrl(hoveredTick.locator)} alt="" />
-        ) : cover ? (
-          <img src={scrub.activeSrc || authorizedMediaUrl(cover)} alt="" loading="lazy" />
-        ) : (
-          <span className="hit-fallback">
-            <ImageSquare size={22} />
-            {t("No preview", "无预览")}
-          </span>
-        )}
-        {!isPlotOnly && item.kind === "video" && item.previews.length > 0 ? (
-          <span
-            className="aurora-hit-rail"
-            onClick={(e) => e.stopPropagation()}
-            onMouseMove={(e) => e.stopPropagation()}
-            onMouseLeave={() => setHoveredTick(null)}
-          >
-            {item.previews.map((fr, fi) => {
-              const tSec = Number(fr.time_seconds ?? 0);
-              const pct = Math.min(97, Math.max(3, (tSec / railDenom) * 100));
-              return (
-                <span
-                  key={`${item.asset_id}-tk-${fi}`}
-                  role="button"
-                  tabIndex={0}
-                  className="aurora-hit-tick"
-                  style={{ left: `${pct}%` }}
-                  title={formatScrubTime(tSec)}
-                  onMouseEnter={() => {
-                    if (fr.locator) setHoveredTick({ locator: fr.locator, timeSeconds: tSec });
-                  }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpen({ ...hitToTarget(item), startSeconds: tSec });
-                  }}
-                />
-              );
-            })}
-          </span>
-        ) : null}
-        {hoveredTick ? (
-          <span className="scrub-time-pill">{formatScrubTime(hoveredTick.timeSeconds)}</span>
-        ) : null}
-        {scrub.scrubbing && scrub.activeTime !== null ? (
-          <>
-            <span className="scrub-time-pill">{formatScrubTime(scrub.activeTime)}</span>
-            <span className="scrub-progress">
-              <span className="scrub-progress-fill" style={{ width: `${scrub.progressPct}%` }} />
-            </span>
-          </>
-        ) : null}
-        <span className="hit-kind">
-          {item.kind === "video" ? <FilmStrip size={13} /> : <ImageSquare size={13} />}
-          {item.kind === "video" ? t("Video", "视频") : t("Image", "图片")}
-        </span>
-        {durLabel ? <span className="duration-badge">{durLabel}</span> : null}
-        {!isPlotOnly && item.kind === "video" && item.time_seconds != null ? (
-          <span className="hit-time">{item.time_seconds.toFixed(1)}s</span>
-        ) : null}
-        <span
-          role="button"
-          tabIndex={0}
-          className={`hit-fav-btn${starred ? " on" : ""}`}
-          title={t("Favorite", "收藏")}
-          onClick={(e) => {
-            e.stopPropagation();
-            const next = !starred;
-            setStarred(next);
-            void api.updateAsset(item.asset_id, { is_favorite: next }).catch(() => setStarred(!next));
-          }}
-        >
-          <Star size={13} weight={starred ? "fill" : "regular"} />
-        </span>
-        <span className="hit-open">
-          <ArrowUpRight size={15} />
-        </span>
-      </button>
-
-      <div className="hit-body">
-        {item.person_name || item.matched_face_crop_locator ? (
-          item.person_id ? (
-            <Link className="hit-person-badge" to={`/people?id=${item.person_id}`}>
-              {item.matched_face_crop_locator ? (
-                <img src={authorizedMediaUrl(item.matched_face_crop_locator)} alt="" />
-              ) : null}
-              <span>{item.person_name || t("Unnamed person", "未命名人物")}</span>
-            </Link>
-          ) : (
-            <span className="hit-person-badge">
-              {item.matched_face_crop_locator ? (
-                <img src={authorizedMediaUrl(item.matched_face_crop_locator)} alt="" />
-              ) : null}
-              <span>{item.person_name || t("Unnamed person", "未命名人物")}</span>
-            </span>
-          )
-        ) : null}
-        {item.series ? <span className="hit-series-chip">{item.series}</span> : null}
-        <strong className="hit-name">{fileName(item)}</strong>
-        <p className="hit-meta">
-          <span className={`hit-source-pill${isPlotOnly ? " is-plot" : isMixed ? " is-mixed" : ""}`}>{method}</span>
-          {item.match_reason === "exact_code" ? (
-            <span className="hit-source-pill" style={{ borderColor: "rgba(229,193,123,0.6)", color: "#e5c17b" }}>
-              {t("Exact Code", "编号精准匹配")}
-            </span>
-          ) : null}
-          <span className="meta-dot" />
-          <span>{item.source_available ? t("Source available", "源文件可用") : t("Source unavailable", "源文件不可用")}</span>
-        </p>
-
-        {topTimePills.length > 0 ? (
-          <div className="hit-time-pills">
-            {topTimePills.map((sec, idx) => (
-              <button
-                key={`${item.asset_id}-tp-${idx}`}
-                type="button"
-                className="hit-time-pill"
-                onClick={() => onOpen({ ...hitToTarget(item), startSeconds: sec })}
-              >
-                ▶ {formatScrubTime(sec)}
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        <div className="score-line" title={t("Relevance score is for ranking only, not accuracy", "匹配度仅用于结果排序，不代表绝对准确率")}>
-          <span className="score-value">{item.score.toFixed(4)}</span>
-          <span className="score-track">
-            <motion.span
-              className="score-fill"
-              initial={{ scaleX: 0 }}
-              animate={{ scaleX: fill }}
-              transition={{ duration: 0.9, ease: EASE, delay: 0.2 }}
-            />
-          </span>
-        </div>
-
-        {excerptText ? (
-          <p className={`hit-excerpt${isPlotOnly || isMixed || item.plot_excerpt ? " is-plot" : ""}`}>{excerptText}</p>
-        ) : null}
-      </div>
-    </motion.article>
-  );
-}
-
-function SearchSkeleton() {
-  return (
-    <motion.section className="results" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-      <div className="hit-grid">
-        {Array.from({ length: 6 }).map((_, index) => (
-          <div className="hit-card skeleton-card" key={index}>
-            <div className="skeleton skeleton-media" />
-            <div className="hit-body">
-              <div className="skeleton skeleton-line" style={{ width: "72%" }} />
-              <div className="skeleton skeleton-line" style={{ width: "44%" }} />
-            </div>
-          </div>
-        ))}
-      </div>
-    </motion.section>
   );
 }

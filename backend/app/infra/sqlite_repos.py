@@ -733,6 +733,56 @@ class SqliteMetadataRepository:
         row = self._conn.execute("SELECT * FROM assets WHERE id = ?", (asset_id,)).fetchone()
         return _asset_from_row(row) if row else None
 
+    def delete_asset_record(self, asset_id: str) -> bool:
+        """Hard-delete an asset and all referencing metadata rows in SQLite."""
+        with self._lock:
+            def _exec(sql: str, params: tuple[Any, ...]) -> None:
+                try:
+                    self._conn.execute(sql, params)
+                except sqlite3.OperationalError:
+                    pass
+
+            # Clean subtitle cues/groups linked via subtitle_associations first (FK order)
+            try:
+                assoc_rows = self._conn.execute(
+                    "SELECT id FROM subtitle_associations WHERE video_asset_id = ? OR subtitle_asset_id = ?",
+                    (asset_id, asset_id),
+                ).fetchall()
+                for ar in assoc_rows:
+                    aid = ar["id"]
+                    _exec("DELETE FROM subtitle_cues WHERE association_id = ?", (aid,))
+                    _exec("DELETE FROM subtitle_groups WHERE association_id = ?", (aid,))
+                _exec(
+                    "DELETE FROM subtitle_associations WHERE video_asset_id = ? OR subtitle_asset_id = ?",
+                    (asset_id, asset_id),
+                )
+            except sqlite3.OperationalError:
+                pass
+
+            for tbl in (
+                "frames",
+                "vector_units",
+                "asset_tags",
+                "asset_index_profiles",
+                "rebuild_queue",
+                "faces",
+                "asset_people",
+                "asset_bookmarks",
+                "collection_items",
+                "asset_text_chunks",
+                "jobs",
+                "assets_fts",
+            ):
+                _exec(f"DELETE FROM {tbl} WHERE asset_id = ?", (asset_id,))
+
+            _exec(
+                "DELETE FROM duplicate_ignores WHERE asset_a = ? OR asset_b = ?",
+                (asset_id, asset_id),
+            )
+            cur = self._conn.execute("DELETE FROM assets WHERE id = ?", (asset_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
     def update_asset_status(self, asset_id: str, status: str) -> Asset:
         if self.get_asset(asset_id) is None:
             raise NotFoundError("资源不存在")
@@ -958,8 +1008,12 @@ class SqliteMetadataRepository:
         self._conn.commit()
 
     def search_lexical(self, query: str, source_id: str | None = None) -> list[dict[str, Any]]:
-        like = self._like_contains(query.strip())
-        params: list[Any] = [like, like, like, like, like, like]
+        cleaned = query.strip()
+        like = self._like_contains(cleaned)
+        # 标准化编号模糊匹配（去掉横杠/下划线/空格，方便用 ssis001 搜到 SSIS-001）
+        compact = "".join(ch for ch in cleaned.lower() if ch.isalnum())
+        like_code = self._like_contains(compact) if compact else like
+        params: list[Any] = [like, like, like, like, like_code, like, like, like, like]
         source_sql = ""
         if source_id:
             source_sql = "AND a.source_id = ?"
@@ -975,6 +1029,9 @@ class SqliteMetadataRepository:
                 a.object_key LIKE ? ESCAPE char(92)
                 OR IFNULL(a.display_name, '') LIKE ? ESCAPE char(92)
                 OR IFNULL(a.description, '') LIKE ? ESCAPE char(92)
+                OR IFNULL(a.series, '') LIKE ? ESCAPE char(92)
+                OR IFNULL(a.norm_code, '') LIKE ? ESCAPE char(92)
+                OR IFNULL(a.attributes, '') LIKE ? ESCAPE char(92)
                 OR EXISTS (
                     SELECT 1 FROM asset_tags x
                     WHERE x.asset_id = a.id AND x.tag LIKE ? ESCAPE char(92)
@@ -1020,7 +1077,7 @@ class SqliteMetadataRepository:
             ).fetchall()
             for prow in person_rows:
                 people_by_asset.setdefault(prow["asset_id"], []).append(prow["name"])
-        needle = query.strip().lower()
+        needle = cleaned.lower()
         items: list[dict[str, Any]] = []
         for row in rows:
             asset = _asset_from_row(row)
@@ -1030,14 +1087,23 @@ class SqliteMetadataRepository:
             key = (asset.object_key or "").lower()
             name = (asset.display_name or display_name_from_key(asset.object_key)).lower()
             desc = (getattr(asset, "description", "") or "").lower()
+            series = (getattr(asset, "series", "") or "").lower()
+            norm_code = (getattr(asset, "norm_code", "") or "").lower()
+            attrs_raw = str(_row_val(row, "attributes", "") or "").lower()
             if needle in key or needle in name:
                 matched.append("filename")
+            if series and needle in series:
+                matched.append("series")
+            if norm_code and compact and compact in norm_code:
+                matched.append("code")
             if any(needle in tag.lower() for tag in tags):
                 matched.append("tag")
             if needle in desc:
                 matched.append("description")
             if any(needle in person_name.lower() for person_name in people):
                 matched.append("person")
+            if attrs_raw and needle in attrs_raw:
+                matched.append("attributes")
             items.append({"asset": asset, "tags": tags, "people": people, "matched_on": matched})
         items.sort(
             key=lambda item: (

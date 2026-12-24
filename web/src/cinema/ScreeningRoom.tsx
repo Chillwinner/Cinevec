@@ -849,11 +849,32 @@ export default function ScreeningRoom({
       if (isExcluded) {
         await api.restoreAsset(target.assetId);
         setIsExcluded(false);
+        showToast(t("Restored from Recycle Bin", "已从回收站还原"));
       } else {
         await api.excludeAsset(target.assetId);
         setIsExcluded(true);
+        showToast(t("Moved to Recycle Bin", "已移入回收站"));
       }
       onAssetChanged?.();
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  async function handlePermanentDelete() {
+    if (actionBusy) return;
+    const ok = window.confirm(
+      t(
+        "Permanently delete this item from CineVec (metadata, vectors, and previews)? External source files are untouched.",
+        "确定要彻底删除该条目吗？（将清除索引、向量与平台预览；外部网盘/本地原文件不会被删。）",
+      ),
+    );
+    if (!ok) return;
+    setActionBusy(true);
+    try {
+      await api.deleteAsset(target.assetId);
+      onAssetChanged?.();
+      onClose();
     } finally {
       setActionBusy(false);
     }
@@ -1472,7 +1493,43 @@ export default function ScreeningRoom({
                 <SidebarSimple size={14} weight={inspectorOpen ? "fill" : "regular"} />
                 <span>{t("Details", "详情")}</span>
               </button>
-              <div className="screening-more-wrap" ref={moreMenuRef}>
+              {isExcluded ? (
+                <>
+                  <button
+                    type="button"
+                    className="screening-action-btn"
+                    disabled={actionBusy}
+                    onClick={() => void handleExcludeOrRestore()}
+                    title={t("Restore from Recycle Bin", "从回收站还原")}
+                  >
+                    <ArrowCounterClockwise size={14} />
+                    <span>{t("Restore", "还原")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="screening-action-btn danger"
+                    disabled={actionBusy}
+                    onClick={() => void handlePermanentDelete()}
+                    title={t("Permanently Delete", "彻底删除")}
+                  >
+                    <Trash size={14} />
+                    <span>{t("Delete Forever", "彻底删除")}</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="screening-action-btn danger"
+                  disabled={actionBusy}
+                  onClick={() => void handleExcludeOrRestore()}
+                  title={t("Move to Recycle Bin", "移入回收站")}
+                >
+                  <Trash size={14} />
+                  <span>{t("Delete", "删除")}</span>
+                </button>
+              )}
+              {showVideo || timelineItems.length > 1 || vaultUnlocked ? (
+                <div className="screening-more-wrap" ref={moreMenuRef}>
                 <button
                   type="button"
                   className={`screening-action-btn${moreMenuOpen ? " active" : ""}`}
@@ -1557,22 +1614,10 @@ export default function ScreeningRoom({
                         <span>{isPrivate ? t("Remove Protection", "移出私密空间") : t("Move to Protected", "移入私密空间")}</span>
                       </button>
                     ) : null}
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="screening-more-item danger"
-                      disabled={actionBusy}
-                      onClick={() => {
-                        setMoreMenuOpen(false);
-                        void handleExcludeOrRestore();
-                      }}
-                    >
-                      {isExcluded ? <ArrowCounterClockwise size={14} /> : <Trash size={14} />}
-                      <span>{isExcluded ? t("Restore Asset", "从回收站还原") : t("Exclude Asset", "移入回收站")}</span>
-                    </button>
                   </div>
                 ) : null}
               </div>
+              ) : null}
               <button type="button" className="screening-close-btn" onClick={onClose} aria-label={t("Close Screening Room", "关闭")}>
                 <X size={16} weight="bold" />
               </button>

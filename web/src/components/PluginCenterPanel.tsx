@@ -21,6 +21,7 @@ export default function PluginCenterPanel() {
   const [registries, setRegistries] = useState<PluginRegistry[]>([]);
   const [regUrl, setRegUrl] = useState("");
   const [busy, setBusy] = useState(false);
+  const [installingId, setInstallingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -79,12 +80,21 @@ export default function PluginCenterPanel() {
     setError(null);
     setNotice(null);
     try {
-      await api.addPluginRegistry(cleaned);
-      setRegUrl("");
-      setNotice(t("Plugin registry added.", "已添加插件仓库源。"));
-      await refresh();
+      // 如果直接粘贴的是 .zip 插件包地址，直接下载安装；否则作为 registry.json 仓库源添加
+      if (/\.zip(\?.*)?$/i.test(cleaned)) {
+        const p = await api.installPluginUrl(cleaned);
+        setRegUrl("");
+        setNotice(t(`Plugin "${p.name}" downloaded and activated.`, `已从链接下载并启用插件「${p.name}」。`));
+        await refresh();
+        notifyNav();
+      } else {
+        await api.addPluginRegistry(cleaned);
+        setRegUrl("");
+        setNotice(t("Plugin registry added.", "已添加插件仓库源。"));
+        await refresh();
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Failed to add registry", "添加仓库源失败"));
+      setError(err instanceof Error ? err.message : t("Failed to add registry or install", "添加仓库源或下载插件失败"));
     } finally {
       setBusy(false);
     }
@@ -93,17 +103,19 @@ export default function PluginCenterPanel() {
   async function handleInstallFromMarket(item: MarketplacePlugin) {
     if (busy) return;
     setBusy(true);
+    setInstallingId(item.id);
     setError(null);
     setNotice(null);
     try {
-      const p = await api.installPluginUrl(item.download_url, item.sha256);
-      setNotice(t(`Plugin "${p.name}" installed and activated.`, `插件「${p.name}」已安装并立即生效。`));
+      const p = await api.installPluginUrl(item.download_url, item.sha256 || undefined);
+      setNotice(t(`Plugin "${p.name}" installed and activated.`, `插件「${p.name}」已从 GitHub 下载安装并立即生效。`));
       await refresh();
       notifyNav();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Install failed", "插件安装失败"));
+      setError(err instanceof Error ? err.message : t("Install failed", "插件下载安装失败（请检查网络是否可访问 GitHub）"));
     } finally {
       setBusy(false);
+      setInstallingId(null);
     }
   }
 
@@ -156,8 +168,8 @@ export default function PluginCenterPanel() {
           <h3 className="panel-title">{t("Plugin Center & Marketplace", "插件中心与动态扩展")}</h3>
           <p className="hint panel-hint">
             {t(
-              "Install plugins from any GitHub registry.json URL or local .zip package. Enabled plugins mount directly into CineVec's navigation bar and disappear immediately when uninstalled.",
-              "支持添加任意 GitHub 插件仓库源（registry.json）或上传本地 .zip 插件包。安装后自动签发隔离 Token 并立即生效；带工作台的插件会直接出现在顶栏，卸载即消失。",
+              "One-click download official open-source plugins from GitHub, paste any registry.json / .zip URL, or upload a local .zip package.",
+              "支持直接从 GitHub 一键下载官方开源插件，也可粘贴仓库源（registry.json）/ .zip 直链，或上传本地 .zip 插件包。",
             )}
           </p>
         </div>
@@ -165,25 +177,25 @@ export default function PluginCenterPanel() {
       {error ? <Banner kind="danger" title={t("Error", "出错了")}>{error}</Banner> : null}
       {notice ? <Banner kind="info" title={t("Done", "完成")}>{notice}</Banner> : null}
 
-      {/* Top Bar: Add Registry URL + Upload Local ZIP */}
+      {/* Top Bar: Paste Registry/ZIP URL + Upload Local ZIP */}
       <div className="plugin-center-toolbar">
         <form className="plugin-registry-form" onSubmit={(e) => void handleAddRegistry(e)}>
           <input
             className="input"
             value={regUrl}
             onChange={(e) => setRegUrl(e.target.value)}
-            placeholder={t("Add plugin registry URL (https://.../registry.json)...", "粘贴插件仓库源地址 (https://.../registry.json)...")}
+            placeholder={t("Paste registry.json or direct .zip URL...", "粘贴插件仓库源 (registry.json) 或 .zip 下载地址...")}
             disabled={busy}
           />
           <button type="submit" className="btn" disabled={busy || !regUrl.trim()}>
             <Plus size={14} />
-            <span>{t("Add Source", "添加仓库源")}</span>
+            <span>{/\.zip(\?.*)?$/i.test(regUrl.trim()) ? t("Download URL", "直链下载") : t("Add Source", "添加仓库源")}</span>
           </button>
         </form>
 
-        <label className="btn primary" style={{ cursor: "pointer" }}>
+        <label className="btn" style={{ cursor: "pointer" }}>
           <UploadSimple size={14} />
-          <span>{busy ? t("Installing...", "安装中...") : t("Install Local .zip", "导入本地 .zip 插件")}</span>
+          <span>{busy && !installingId ? t("Installing...", "安装中...") : t("Upload Local .zip", "上传本地 .zip")}</span>
           <input type="file" accept=".zip" hidden disabled={busy} onChange={(e) => void handleUploadZip(e)} />
         </label>
       </div>
@@ -262,45 +274,115 @@ export default function PluginCenterPanel() {
         )}
       </div>
 
-      {/* Marketplace Catalog */}
-      {market.length > 0 ? (
-        <div style={{ marginTop: 20 }}>
-          <div className="eyebrow" style={{ marginBottom: 10 }}>
-            {t(`MARKETPLACE (${market.length})`, `仓库可安装插件 (${market.length})`)}
-          </div>
-          <div className="plugin-cards-grid">
-            {market.map((m) => (
-              <article key={`${m.registry_id}-${m.id}`} className="plugin-card">
-                <div className="plugin-card-head">
-                  <div>
-                    <strong>{m.name}</strong>
-                    <span className="plugin-ver">v{m.version}</span>
-                  </div>
-                  <span className="plugin-cap-pill">{m.registry_name}</span>
+      {/* Official GitHub Plugins (One-click Download) + Custom Registries */}
+      {(() => {
+        const officialMarket = market.filter((m) => m.official || m.registry_id === "official-github");
+        const customMarket = market.filter((m) => !m.official && m.registry_id !== "official-github");
+        return (
+          <>
+            {officialMarket.length > 0 ? (
+              <div style={{ marginTop: 20 }}>
+                <div className="eyebrow" style={{ marginBottom: 10 }}>
+                  {t(`OFFICIAL GITHUB PLUGINS (${officialMarket.length})`, `GitHub 官方插件 · 一键下载 (${officialMarket.length})`)}
                 </div>
-                <p className="hint" style={{ margin: "6px 0 12px" }}>{m.description}</p>
-                <div className="plugin-card-actions">
-                  <button
-                    type="button"
-                    className="btn primary"
-                    disabled={busy || !m.download_url}
-                    onClick={() => void handleInstallFromMarket(m)}
-                  >
-                    <CloudArrowDown size={14} />
-                    <span>
-                      {m.installed
-                        ? m.installed_version !== m.version
-                          ? t("Update", "更新")
-                          : t("Reinstall", "重新安装")
-                        : t("Install", "一键安装")}
-                    </span>
-                  </button>
+                <div className="plugin-cards-grid">
+                  {officialMarket.map((m) => {
+                    const isDownloading = installingId === m.id;
+                    return (
+                      <article key={`${m.registry_id}-${m.id}`} className="plugin-card">
+                        <div className="plugin-card-head">
+                          <div>
+                            <strong>{m.name}</strong>
+                            <span className="plugin-ver">v{m.version}</span>
+                          </div>
+                          <span className="plugin-cap-pill">
+                            {m.installed ? t("Installed", "已安装") : "GitHub"}
+                          </span>
+                        </div>
+                        <p className="hint" style={{ margin: "6px 0 12px" }}>{m.description}</p>
+                        <div className="plugin-card-actions">
+                          <button
+                            type="button"
+                            className={`btn${m.installed ? "" : " primary"}`}
+                            disabled={busy || !m.download_url}
+                            onClick={() => void handleInstallFromMarket(m)}
+                          >
+                            {isDownloading ? <SpinnerGap size={14} className="spin" /> : <CloudArrowDown size={14} />}
+                            <span>
+                              {isDownloading
+                                ? t("Downloading...", "下载安装中...")
+                                : m.installed
+                                  ? m.installed_version !== m.version
+                                    ? t(`Update to v${m.version}`, `更新到 v${m.version}`)
+                                    : t("Reinstall", "重新下载安装")
+                                  : t("Download & Install", "一键下载安装")}
+                            </span>
+                          </button>
+                          {m.repo_url ? (
+                            <a
+                              className="btn ghost"
+                              href={m.repo_url}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <ArrowSquareOut size={13} />
+                              <span>GitHub</span>
+                            </a>
+                          ) : null}
+                        </div>
+                      </article>
+                    );
+                  })}
                 </div>
-              </article>
-            ))}
-          </div>
-        </div>
-      ) : null}
+              </div>
+            ) : null}
+
+            {customMarket.length > 0 ? (
+              <div style={{ marginTop: 20 }}>
+                <div className="eyebrow" style={{ marginBottom: 10 }}>
+                  {t(`CUSTOM REGISTRY PLUGINS (${customMarket.length})`, `自定义仓库可安装插件 (${customMarket.length})`)}
+                </div>
+                <div className="plugin-cards-grid">
+                  {customMarket.map((m) => {
+                    const isDownloading = installingId === m.id;
+                    return (
+                      <article key={`${m.registry_id}-${m.id}`} className="plugin-card">
+                        <div className="plugin-card-head">
+                          <div>
+                            <strong>{m.name}</strong>
+                            <span className="plugin-ver">v{m.version}</span>
+                          </div>
+                          <span className="plugin-cap-pill">{m.registry_name}</span>
+                        </div>
+                        <p className="hint" style={{ margin: "6px 0 12px" }}>{m.description}</p>
+                        <div className="plugin-card-actions">
+                          <button
+                            type="button"
+                            className="btn primary"
+                            disabled={busy || !m.download_url}
+                            onClick={() => void handleInstallFromMarket(m)}
+                          >
+                            {isDownloading ? <SpinnerGap size={14} className="spin" /> : <CloudArrowDown size={14} />}
+                            <span>
+                              {isDownloading
+                                ? t("Downloading...", "下载安装中...")
+                                : m.installed
+                                  ? m.installed_version !== m.version
+                                    ? t("Update", "更新")
+                                    : t("Reinstall", "重新安装")
+                                  : t("Install", "一键安装")}
+                            </span>
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </>
+        );
+      })()}
 
       {/* Uninstall 2-option confirm */}
       {uninstallTarget ? (

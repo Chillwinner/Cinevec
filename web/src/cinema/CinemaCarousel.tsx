@@ -369,6 +369,7 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
       }
     };
 
+    let suppressClickTimer: number | null = null;
     const onPointerUp = (e: PointerEvent) => {
       if (!isDragging) return;
       isDragging = false;
@@ -386,8 +387,10 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
       target = snapped;
       if (dragDistance > 6) {
         suppressClick = true;
-        window.setTimeout(() => {
+        if (suppressClickTimer !== null) window.clearTimeout(suppressClickTimer);
+        suppressClickTimer = window.setTimeout(() => {
           suppressClick = false;
+          suppressClickTimer = null;
         }, 40);
       }
     };
@@ -581,6 +584,7 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
       });
       cancelAnimationFrame(raf);
       if (snapTimer !== null) window.clearTimeout(snapTimer);
+      if (suppressClickTimer !== null) window.clearTimeout(suppressClickTimer);
       ro.disconnect();
       host.removeEventListener("pointerdown", onPointerDown);
       host.removeEventListener("pointermove", onPointerMove);
@@ -590,6 +594,7 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
       host.removeEventListener("click", onClick);
 
       meshes.forEach((m) => {
+        gsap.killTweensOf(m.material.uniforms.uContentAlpha);
         scene.remove(m);
         m.material.dispose();
       });

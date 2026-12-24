@@ -91,8 +91,8 @@ export default function ConnectDrive({
                 <CloudArrowUp size={18} />
               </span>
               <div>
-                <p className="eyebrow">CONNECT</p>
-                <h3>{t("Connect Object Storage", "连接网盘")}</h3>
+                <p className="eyebrow">S3 PROTOCOL</p>
+                <h3>{t("Connect S3 Storage Source", "添加 S3 协议存储源")}</h3>
               </div>
             </div>
             <button type="button" className="icon-btn" onClick={onClose} aria-label={t("Close", "关闭")}>
@@ -100,7 +100,7 @@ export default function ConnectDrive({
             </button>
           </header>
 
-          <p className="hint">{t("Enter your S3 / MinIO storage endpoint. Saving does not test connectivity — click Test Connection next.", "填写家里的对象存储地址。保存不等于已经连上，下一步再点「试连接」。")}</p>
+          <p className="hint">{t("Supports any S3-compatible service (MinIO, Cloudflare R2, Aliyun OSS, Backblaze B2, AWS S3). Import mode is strictly read-only and never modifies or deletes your bucket files.", "支持任意 S3 协议对象存储（MinIO、Cloudflare R2、阿里云 OSS、Backblaze B2、AWS S3 等）。导入模式严格只读，绝不删改源桶文件；保存后请点「测试连接」。")}</p>
           {error ? <p className="form-error">{error}</p> : null}
 
           <form className="form" onSubmit={onSubmit}>

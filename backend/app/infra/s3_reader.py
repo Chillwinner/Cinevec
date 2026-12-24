@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
 from app.domain.errors import DependencyError, NotConfiguredError
@@ -111,6 +112,30 @@ class S3SourceReader:
             "content_type": obj.get("ContentType") or "application/octet-stream",
         }
 
+    def check_object_exists(
+        self,
+        source: Source,
+        access_key: str | None,
+        secret_key: str | None,
+        object_key: str,
+    ) -> tuple[str, str]:
+        """Strictly distinguish confirmed 404/NoSuchKey from network/auth/5xx errors."""
+        try:
+            client, bucket = self._client(source, access_key, secret_key)
+        except Exception as exc:
+            return "uncertain", redact(str(exc))
+        try:
+            client.head_object(Bucket=bucket, Key=object_key)
+            return "alive", ""
+        except Exception as exc:
+            resp = getattr(exc, "response", None)
+            if isinstance(resp, dict):
+                status = (resp.get("ResponseMetadata") or {}).get("HTTPStatusCode")
+                code = str((resp.get("Error") or {}).get("Code") or "")
+                if status == 404 or code in {"404", "NoSuchKey", "NotFound"}:
+                    return "missing", "S3 源桶中该对象已不存在 (404)"
+            return "uncertain", redact(f"S3 暂不可达或鉴权失败：{exc}")
+
     def get_range(
         self,
         source: Source,
@@ -127,7 +152,8 @@ class S3SourceReader:
                 Key=object_key,
                 Range=f"bytes={int(start)}-{int(end)}",
             )
-            return obj["Body"].read()
+            with contextlib.closing(obj["Body"]) as body:
+                return body.read()
         except Exception as exc:
             raise DependencyError(redact(f"分段读取源对象失败：{exc}")) from exc
 

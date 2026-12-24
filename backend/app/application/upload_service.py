@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import shutil
 import uuid
 from pathlib import Path
@@ -10,6 +11,7 @@ from app.domain.errors import AppError, NotConfiguredError
 from app.domain.ports import FileStore, MetadataRepository
 from app.infra.object_keys import display_name_from_key, hosted_original_key, plugin_object_key, sanitize_relative_path, suffix_for
 
+logger = logging.getLogger(__name__)
 CHUNK = 1024 * 1024
 
 
@@ -83,12 +85,15 @@ class UploadService:
         from app.infra.previews import render_preview
 
         try:
-            image = Image.open(BytesIO(cover_bytes))
-            image.load()
-            image = image.convert("RGB")
+            with Image.open(BytesIO(cover_bytes)) as raw_image:
+                raw_image.load()
+                image = raw_image.convert("RGB")
         except Exception as exc:
             raise AppError("decode_failed", f"封面图片无法解码：{exc}") from exc
-        jpeg = render_preview(image, SampleSettings())
+        try:
+            jpeg = render_preview(image, SampleSettings())
+        finally:
+            image.close()
         old_key = getattr(asset, "cover_key", None)
         key = f"covers/{asset.id}/cover_{uuid.uuid4().hex[:8]}.jpg"
         self._store.put_bytes(key, jpeg, "image/jpeg")
@@ -349,8 +354,8 @@ class UploadService:
                         info = probe_video(Path(sp["path"]))
                         if info.duration_seconds and info.duration_seconds > 0:
                             self._imports._metadata.update_asset(target.id, duration_seconds=float(info.duration_seconds))
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning("probe_video failed for %s: %s", sp.get("path"), exc)
         if pending_tags and self._tags is not None:
             by_key = {a.object_key: a for a in assets}
             for obj_key, tag_list in pending_tags:
@@ -439,9 +444,11 @@ class UploadService:
             dest_dir = self._work_root / (job.id if job else asset.id)
             dest_dir.mkdir(parents=True, exist_ok=True)
             dest = dest_dir / f"original{suffix_for(spool['filename'] or spool['relative'], spool['kind'])}"
+            old_parent = Path(spool["path"]).parent
             shutil.move(str(spool["path"]), dest)
+            spool["path"] = dest
             try:
-                spool["path"].parent.rmdir()
+                old_parent.rmdir()
             except OSError:
                 pass
             try:

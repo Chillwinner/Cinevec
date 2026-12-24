@@ -180,7 +180,8 @@ class WatchFolderService:
                 )
                 return {"status": "unavailable", "added": 0, "removed": 0, "updated": 0, "total_scanned": 0}
             try:
-                list(os.scandir(root))
+                with os.scandir(root) as it:
+                    next(it, None)
             except OSError as exc:
                 self._metadata.update_watched_folder_status(
                     folder_id,

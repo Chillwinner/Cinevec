@@ -323,6 +323,8 @@ class SerialConnection:
             rconn.row_factory = sqlite3.Row
             rconn.execute("PRAGMA query_only = ON")
             rconn.execute("PRAGMA busy_timeout = 30000")
+            rconn.execute("PRAGMA cache_size = -4000")
+            rconn.execute("PRAGMA temp_store = MEMORY")
             holder = _ReadConnHolder(rconn)
             self._local.holder = holder
             self._read_holders.add(holder)
@@ -335,8 +337,9 @@ class SerialConnection:
         upper = stripped[:12].upper()
         if not upper.startswith("SELECT"):
             return False
-        if self._write_depth > 0 or self._conn.in_transaction:
-            return False
+        with self._lock:
+            if self._closed or self._write_depth > 0 or self._conn.in_transaction:
+                return False
         return True
 
     def execute(self, *args, **kwargs):
@@ -398,6 +401,9 @@ def connect(path: Path) -> SerialConnection:
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA busy_timeout = 30000")
     conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute("PRAGMA cache_size = -16000")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    conn.execute("PRAGMA wal_autocheckpoint = 1000")
     return SerialConnection(conn, db_path=path)
 
 

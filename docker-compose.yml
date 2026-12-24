@@ -16,8 +16,9 @@
 # =============================================================================
 
 services:
-  # ---------- 积木 1：对象存储（自备 S3/R2/OSS 时可注释本段及 minio-init） ----------
+  # ---------- 积木 1：可选对象存储 MinIO（默认使用纯本地目录，需 MinIO 时加 --profile minio） ----------
   minio:
+    profiles: ["minio"]
     image: minio/minio:latest
     command: server /data --console-address ":9001"
     environment:
@@ -36,6 +37,7 @@ services:
     restart: unless-stopped
 
   minio-init:
+    profiles: ["minio"]
     image: minio/mc:latest
     depends_on:
       minio:
@@ -87,9 +89,6 @@ services:
       dockerfile: Dockerfile
       args:
         INSTALL_FACE: ${PICA_FACE_INSTALL:-true}
-    depends_on:
-      minio-init:
-        condition: service_completed_successfully
     environment:
       CINEVEC_HOST: 0.0.0.0
       CINEVEC_PORT: 8008
@@ -101,11 +100,11 @@ services:
       CINEVEC_MILVUS_LITE_PATH: ${CINEVEC_MILVUS_LITE_PATH:-${PICA_MILVUS_LITE_PATH:-data/milvus_lite.db}}
       CINEVEC_VECTOR_URI: ${CINEVEC_VECTOR_URI:-${PICA_MILVUS_URI:-}}
       CINEVEC_VECTOR_TOKEN: ${CINEVEC_VECTOR_TOKEN:-${PICA_MILVUS_TOKEN:-}}
-      # 2. 对象存储：默认 s3（自动接内置 MinIO）；改 local 可免 MinIO 直接存本地卷
-      CINEVEC_STORAGE_BACKEND: ${CINEVEC_STORAGE_BACKEND:-s3}
+      # 2. 存储驱动：默认 local（纯本地目录 data/store，免 MinIO）；如需 MinIO 改 s3 并加 --profile minio
+      CINEVEC_STORAGE_BACKEND: ${CINEVEC_STORAGE_BACKEND:-local}
       CINEVEC_STORAGE_LOCAL_DIR: ${CINEVEC_STORAGE_LOCAL_DIR:-data/store}
-      CINEVEC_AUTO_INIT_PLATFORM_STORAGE: ${CINEVEC_AUTO_INIT_PLATFORM_STORAGE:-${PICA_AUTO_INIT_PLATFORM_STORAGE:-true}}
-      CINEVEC_S3_ENDPOINT: ${CINEVEC_S3_ENDPOINT:-${PICA_S3_ENDPOINT:-http://minio:9000}}
+      CINEVEC_AUTO_INIT_PLATFORM_STORAGE: ${CINEVEC_AUTO_INIT_PLATFORM_STORAGE:-${PICA_AUTO_INIT_PLATFORM_STORAGE:-false}}
+      CINEVEC_S3_ENDPOINT: ${CINEVEC_S3_ENDPOINT:-${PICA_S3_ENDPOINT:-}}
       CINEVEC_S3_REGION: ${CINEVEC_S3_REGION:-${PICA_S3_REGION:-us-east-1}}
       CINEVEC_S3_BUCKET: ${CINEVEC_S3_BUCKET:-${PICA_S3_BUCKET:-cinevec-media}}
       CINEVEC_S3_ACCESS_KEY: ${CINEVEC_S3_ACCESS_KEY:-${PICA_S3_ACCESS_KEY:-${MINIO_ROOT_USER:-minioadmin}}}

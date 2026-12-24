@@ -98,7 +98,7 @@ Describe a scene in plain English (or 100+ languages), paste a screenshot with `
 
 ## 🚀 Quick Deployment (30 Seconds)
 
-**Zero required environment variables.** Everything runs out of the box with embedded **SQLite**, **Milvus Lite**, **MinIO**, **EmbeddingGemma 2**, and the **3D Cinema UI**.
+**Zero required environment variables.** Everything runs out of the box with embedded **SQLite**, **Milvus Lite**, **Pure Local Disk Storage (no MinIO required)**, **EmbeddingGemma 2**, and the **3D Cinema UI** (MinIO remains optional via `--profile minio`).
 
 ### ⚡ Option A: Pre-Built Images via GHCR (Fastest — No Local Build!)
 
@@ -206,14 +206,25 @@ CineVec Core remains **100% clean, neutral, and self-contained** — external co
 
 ---
 
-## ⚙️ Hardware Specs & Why `EmbeddingGemma 2`
+## ⚙️ Realistic Memory Usage & Intel N100 Estimates
 
-CineVec is engineered for **lightweight home self-hosting** — the core and embedding model scale independently (see verified metrics in [docs/BENCHMARKS.md](docs/BENCHMARKS.md)):
+CineVec is built for **lightweight home self-hosting**. By default it stores files directly on local disk (**no MinIO**) and loads only the **text + vision** towers (`EMBED_DISABLE_AUDIO=true`), fitting comfortably on a 4 GB RAM soft-router or home NAS:
 
-| Component | CPU / RAM | Disk | Notes |
+### 1. Normal Memory Footprint
+
+| Component | Typical RAM | Disk | Notes |
 | :--- | :--- | :--- | :--- |
-| **CineVec Core** (API + Milvus Lite + Web UI) | **1–2 vCPU · < 0.5 GB RAM** (~0.8 GB w/ MinIO) | 5 GB+ | Runs 24/7 smoothly on an N100 mini PC, home NAS, or entry VPS. |
-| **Embedding Model** (`google/embeddinggemma-2`) | **2+ cores · ~2.5 GB RAM** (or 4 GB+ VRAM GPU) | ~2 GB cache | ~440M active params (`EMBED_DISABLE_AUDIO=true`); offloadable to another PC. |
+| **CineVec Core** (API + Milvus Lite + Local Disk + Web) | **~180–300 MB** | 5 GB+ | No MinIO overhead; runs 24/7 effortlessly on an N100 mini PC or NAS. |
+| **Encoder** (`google/embeddinggemma-2`, text + image only) | **~1.2–1.6 GB** (or 2–3 GB VRAM) | ~2 GB cache | Whole stack uses **~1.5–1.9 GB RAM** together, or offload the encoder to a desktop GPU so the NAS only uses ~250 MB. |
+
+### 2. Estimated Speed on Common Hardware (Intel N100 vs Entry GPU)
+
+| Task | Intel N100 (4-core CPU) | Entry GPU (e.g. RTX 3060 / 4060) | Notes |
+| :--- | :--- | :--- | :--- |
+| **Import 100 photos** | **~15–25s** | **~2–4s** | Background async queue |
+| **Import 10-min video** (adaptive ~100 frames) | **~20–40s** | **~5–10s** | Parallel FFmpeg sampling + batched inference |
+| **Import 1–2h movie** (adaptive cap 360 frames) | **~1.5–2.5 min** | **~15–30s** | Adaptive interval capped at 360 frames to stay lean |
+| **Semantic / Plot / Keyword search** | **0.1–0.3s** | **< 0.1s** | Instant across thousands of media items |
 
 **Why `google/embeddinggemma-2`?**
 1. **100+ Languages in One 768-d Space** — Search in English, Chinese, Japanese, Korean, or Spanish seamlessly.
@@ -241,6 +252,13 @@ cd web && npm install && npm run dev
 ---
 
 ## 📝 Changelog
+
+### 2026/12/24 (`v1.7`)
+- **Pure Local Disk Storage by Default (No MinIO)**: Stores media and covers directly in `data/store` by default (MinIO moved to optional `--profile minio`); switched media streaming to chunked reads to minimize RSS and prevent OOM.
+- **Source-Health Verification & Full Recycle Bin**: Added on-demand dead-source verification for CineAlist, CineGram, and external S3 sources while strictly protecting local originals (`origin="hosted"`); added Library batch delete bar, permanent delete, and empty recycle bin.
+- **GitHub One-Click Plugin Center**: Built-in official catalog for CineGram, CineChat, and CineAlist with one-click GitHub download/update alongside registry URL / `.zip` link paste and local `.zip` upload.
+- **Read-Only S3 Protocol Import & Expanded Keyword Search**: Added dedicated S3 protocol data import in Settings; expanded keyword search to match series, fuzzy codes, and custom attributes, and replaced the native `<datalist>` with a styled Dark-Gold tag bar.
+- **Layered Refactoring & Memory Leak Fixes**: Split backend `api.py` into 9 domain routers, modularized large frontend pages, fixed backend/frontend memory and handle leaks, and added `CONTRIBUTING.md`, `.editorconfig`, PR template, and CI workflow.
 
 ### 2026/12/24 (`v1.6`)
 - **OpenList / Alist Cloud-Drive Workspace (`CineAlist`)**: Full `clouddrive` plugin workspace supporting both OpenList and Alist V3 — 1-box URL connect, sidebar mounts & shortcuts, recursive subfolder scan, By-Folder / By-Month grouping, dual storage mode (`Index Only` vs `Save Originals`), cached thumbnail downscaling, and live `/p/` playback resolution.

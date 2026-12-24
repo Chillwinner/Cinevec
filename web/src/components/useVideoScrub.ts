@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { api, authorizedMediaUrl } from "../api";
 
 type ScrubFrame = {
@@ -16,10 +16,60 @@ type StoryboardMeta = {
 };
 
 const MAX_SCRUB_FRAMES = 12;
+const MAX_SB_CACHE = 48;
+const MAX_FRAME_CACHE = 96;
 const frameCache = new Map<string, ScrubFrame[]>();
 const sbCache = new Map<string, StoryboardMeta | null>();
 const inflight = new Map<string, Promise<ScrubFrame[]>>();
 const sbInflight = new Map<string, Promise<StoryboardMeta | null>>();
+
+function sbCacheGet(key: string): StoryboardMeta | null | undefined {
+  if (!sbCache.has(key)) return undefined;
+  const val = sbCache.get(key) ?? null;
+  sbCache.delete(key);
+  sbCache.set(key, val);
+  return val;
+}
+
+function sbCacheSet(key: string, val: StoryboardMeta | null) {
+  if (sbCache.has(key)) {
+    const prev = sbCache.get(key);
+    if (prev && prev !== val && prev.url !== val?.url) {
+      URL.revokeObjectURL(prev.url);
+    }
+    sbCache.delete(key);
+  }
+  sbCache.set(key, val);
+  while (sbCache.size > MAX_SB_CACHE) {
+    const oldestKey = sbCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const evicted = sbCache.get(oldestKey);
+    sbCache.delete(oldestKey);
+    if (evicted) {
+      URL.revokeObjectURL(evicted.url);
+    }
+  }
+}
+
+function frameCacheGet(key: string): ScrubFrame[] | undefined {
+  if (!frameCache.has(key)) return undefined;
+  const val = frameCache.get(key)!;
+  frameCache.delete(key);
+  frameCache.set(key, val);
+  return val;
+}
+
+function frameCacheSet(key: string, val: ScrubFrame[]) {
+  if (frameCache.has(key)) {
+    frameCache.delete(key);
+  }
+  frameCache.set(key, val);
+  while (frameCache.size > MAX_FRAME_CACHE) {
+    const oldestKey = frameCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    frameCache.delete(oldestKey);
+  }
+}
 
 function sampleUniform<T>(items: T[], limit: number): T[] {
   if (items.length <= limit) return items;
@@ -32,7 +82,7 @@ function sampleUniform<T>(items: T[], limit: number): T[] {
 }
 
 async function loadStoryboard(assetId: string, durationSeconds?: number | null): Promise<StoryboardMeta | null> {
-  if (sbCache.has(assetId)) return sbCache.get(assetId) ?? null;
+  if (sbCache.has(assetId)) return sbCacheGet(assetId) ?? null;
   const existing = sbInflight.get(assetId);
   if (existing) return existing;
 
@@ -40,7 +90,7 @@ async function loadStoryboard(assetId: string, durationSeconds?: number | null):
   const task = fetch(url)
     .then(async (resp) => {
       if (!resp.ok) {
-        sbCache.set(assetId, null);
+        sbCacheSet(assetId, null);
         return null;
       }
       const cols = Math.max(1, Number(resp.headers.get("X-Storyboard-Cols") || 4));
@@ -51,11 +101,11 @@ async function loadStoryboard(assetId: string, durationSeconds?: number | null):
       const dur = durationSeconds && durationSeconds > 0 ? durationSeconds : frames * 5;
       const times = Array.from({ length: frames }, (_, i) => (frames > 1 ? (i * dur) / (frames - 1) : 0));
       const meta: StoryboardMeta = { url: objUrl, cols, rows, frames, times };
-      sbCache.set(assetId, meta);
+      sbCacheSet(assetId, meta);
       return meta;
     })
     .catch(() => {
-      sbCache.set(assetId, null);
+      sbCacheSet(assetId, null);
       return null;
     })
     .finally(() => {
@@ -67,7 +117,7 @@ async function loadStoryboard(assetId: string, durationSeconds?: number | null):
 }
 
 async function loadScrubFrames(assetId: string): Promise<ScrubFrame[]> {
-  const cached = frameCache.get(assetId);
+  const cached = frameCacheGet(assetId);
   if (cached) return cached;
   const existing = inflight.get(assetId);
   if (existing) return existing;
@@ -81,7 +131,7 @@ async function loadScrubFrames(assetId: string): Promise<ScrubFrame[]> {
         timeSeconds: Number(f.time_seconds || 0),
         url: authorizedMediaUrl(`/api/previews/${assetId}/frames/${f.index}`),
       }));
-      frameCache.set(assetId, picked);
+      frameCacheSet(assetId, picked);
       return picked;
     })
     .catch(() => [])
@@ -101,26 +151,48 @@ export function formatScrubTime(sec: number): string {
 }
 
 export function useVideoScrub(assetId: string, isVideo: boolean, durationSeconds?: number | null) {
-  const [sb, setSb] = useState<StoryboardMeta | null>(() => (isVideo ? sbCache.get(assetId) ?? null : null));
-  const [frames, setFrames] = useState<ScrubFrame[]>(() => (isVideo ? frameCache.get(assetId) ?? [] : []));
+  const [sb, setSb] = useState<StoryboardMeta | null>(() => (isVideo ? sbCacheGet(assetId) ?? null : null));
+  const [frames, setFrames] = useState<ScrubFrame[]>(() => (isVideo ? frameCacheGet(assetId) ?? [] : []));
   const [activeIdx, setActiveIdx] = useState<number | null>(null);
   const [ratio, setRatio] = useState<number>(0);
   const hoveringRef = useRef(false);
   const touchStartRef = useRef<{ x: number; y: number; active: boolean } | null>(null);
+  const mountedRef = useRef(true);
+  const activeAssetIdRef = useRef(assetId);
+  activeAssetIdRef.current = assetId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    hoveringRef.current = false;
+    touchStartRef.current = null;
+    setActiveIdx(null);
+    setRatio(0);
+    setSb(isVideo ? sbCacheGet(assetId) ?? null : null);
+    setFrames(isVideo ? frameCacheGet(assetId) ?? [] : []);
+  }, [assetId, isVideo]);
 
   const ensureLoaded = useCallback(() => {
     if (!isVideo) return;
-    if (sbCache.has(assetId)) {
-      const cached = sbCache.get(assetId) ?? null;
+    const reqAssetId = assetId;
+    if (sbCache.has(reqAssetId)) {
+      const cached = sbCacheGet(reqAssetId) ?? null;
       setSb(cached);
       if (cached) return;
     }
-    void loadStoryboard(assetId, durationSeconds).then((loaded) => {
+    void loadStoryboard(reqAssetId, durationSeconds).then((loaded) => {
+      if (!mountedRef.current || activeAssetIdRef.current !== reqAssetId) return;
       if (loaded) {
         if (hoveringRef.current) setSb(loaded);
         return;
       }
-      void loadScrubFrames(assetId).then((flist) => {
+      void loadScrubFrames(reqAssetId).then((flist) => {
+        if (!mountedRef.current || activeAssetIdRef.current !== reqAssetId) return;
         if (hoveringRef.current && flist.length > 1) {
           setFrames(flist);
         }
