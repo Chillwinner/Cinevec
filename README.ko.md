@@ -131,7 +131,13 @@ docker compose up -d
 
 ## 🧩 확장형 플러그인 마켓플레이스
 
-CineVec 코어는 깔끔하고 가볍게 유지되며, 외부 수집기나 자동화 도구는 독립 플러그인으로 확장할 수 있습니다. **Settings → Plugin Center & Marketplace**에서 `registry.json` 또는 `.zip`으로 설치 가능하며, `/api/v1/*` REST API([docs/plugin-api.md](docs/plugin-api.md))를 통해 직접 확장도 개발할 수 있습니다.
+CineVec 코어는 깔끔하고 가볍게 유지되며, 외부 수집기나 자동화 도구는 독립 플러그인으로 확장할 수 있습니다. **Settings → Plugin Center**에서 아래 공식 플러그인을 GitHub에서 원클릭으로 다운로드하거나 `registry.json` / `.zip` URL 및 로컬 `.zip` 업로드, `/api/v1/*` REST API([docs/plugin-api.md](docs/plugin-api.md))를 이용할 수 있습니다.
+
+| 공식 플러그인 | 저장소 | 설명 |
+| :--- | :--- | :--- |
+| **CineGram** | [Chillwinner/CineGram](https://github.com/Chillwinner/CineGram) | Telegram 그룹/채널 미디어 수집, 미리보기 및 Bot 검색 |
+| **CineChat** | [Chillwinner/CineChat](https://github.com/Chillwinner/CineChat) | WeChat / QQ 로컬 채팅 기록 및 캐시 오프라인 가져오기 |
+| **CineAlist** | [Chillwinner/CineAlist](https://github.com/Chillwinner/CineAlist) | OpenList / Alist V3 클라우드 드라이브 탐색, 가져오기 및 실시간 재생 |
 
 ---
 

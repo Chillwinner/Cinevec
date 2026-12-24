@@ -131,7 +131,13 @@ Abre **`http://localhost:5174`** y haz clic en **`+ Import`** para arrastrar tus
 
 ## 🧩 Marketplace de Plugins Extensible
 
-El núcleo de CineVec se mantiene limpio y autónomo: los conectores externos y automatizaciones se instalan como plugins independientes desde **Settings → Plugin Center & Marketplace** (`registry.json` o `.zip`), o mediante la API abierta `/api/v1/*` ([docs/plugin-api.md](docs/plugin-api.md)).
+El núcleo de CineVec se mantiene limpio y autónomo: los conectores externos se instalan con un clic desde **Settings → Plugin Center** (descarga directa desde GitHub, enlace `registry.json` / `.zip` o archivo `.zip` local), o mediante la API abierta `/api/v1/*` ([docs/plugin-api.md](docs/plugin-api.md)).
+
+| Plugin Oficial | Repositorio | Descripción |
+| :--- | :--- | :--- |
+| **CineGram** | [Chillwinner/CineGram](https://github.com/Chillwinner/CineGram) | Recolección de medios de grupos/canales de Telegram, previsualización y búsqueda por Bot |
+| **CineChat** | [Chillwinner/CineChat](https://github.com/Chillwinner/CineChat) | Importación offline de historiales y caché local de WeChat y QQ |
+| **CineAlist** | [Chillwinner/CineAlist](https://github.com/Chillwinner/CineAlist) | Explorador, importador y reproducción en vivo para OpenList / Alist V3 |
 
 ---
 

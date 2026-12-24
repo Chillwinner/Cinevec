@@ -158,10 +158,16 @@ cp .env.docker.example .env
 
 CineVec 本体保持 **100% 纯净、轻量化、无绑定外部源** —— 所有第三方采集工具、云盘同步器、机器人与自定义解析器均作为**独立插件**按需扩展：
 
-- **📥 一键安装**：进入 **设置 → 插件中心（Plugin Center & Marketplace）**，添加 GitHub `registry.json` 订阅源或直接上传本地 `.zip` 包。
+- **📥 一键安装**：进入 **设置 → 插件中心**，可直接从 GitHub 一键下载以下官方开源插件，也支持粘贴 `registry.json` / `.zip` 链接或上传本地 `.zip` 包。
 - **🔌 零端口原生融合**：启用后的插件自动挂载到顶栏导航，自动获得隔离的 `/api/v1/*` 令牌，数据独立保存在 `data/plugins/_data/<plugin_id>/`。
 - **🧹 一键无痕卸载**：停用或卸载插件后导航入口立即消失，可自由选择保留或一并清理该插件导入的资产。
 - **📡 开放 REST API**：支持开发者基于 `/api/v1/*` 构建任意扩展，详见 [docs/plugin-api.md](docs/plugin-api.md)。
+
+| 官方开源插件 | 仓库地址 | 功能说明 |
+| :--- | :--- | :--- |
+| **CineGram** | [Chillwinner/CineGram](https://github.com/Chillwinner/CineGram) | Telegram 群组/频道媒体浏览采集、预览与 Bot 搜片（可选仅建索引或保存本地原片） |
+| **CineChat** | [Chillwinner/CineChat](https://github.com/Chillwinner/CineChat) | 微信 / QQ 本地聊天记录与缓存图片视频离线导入，按时间线浏览并保留聊天上下文 |
+| **CineAlist** | [Chillwinner/CineAlist](https://github.com/Chillwinner/CineAlist) | OpenList / Alist V3 网盘媒体浏览、递归扫描导入与在线预览播放 |
 
 ---
 

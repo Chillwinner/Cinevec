@@ -158,10 +158,16 @@ cp .env.docker.example .env
 
 CineVec Core remains **100% clean, neutral, and self-contained** — external collectors, cloud syncers, bots, and custom media resolvers are installed as **independent plugins**:
 
-- **📥 One-Click Install**: Open **Settings → Plugin Center & Marketplace**, paste any GitHub `registry.json` URL or upload a local `.zip` bundle.
+- **📥 One-Click Install**: Open **Settings → Plugin Center** to one-click download official open-source plugins directly from GitHub, paste any `registry.json` / `.zip` URL, or upload a local `.zip` bundle.
 - **🔌 Zero-Port Native Mounting**: Enabled plugins mount directly into CineVec's topbar, receive a scoped Bearer token for `/api/v1/*`, and store state under `data/plugins/_data/<plugin_id>/`.
 - **🧹 Clean Uninstall**: Disable or remove a plugin anytime to instantly unmount its UI — with your choice to keep or clean up imported assets.
 - **📡 Open REST API**: Build custom integrations against `/api/v1/*` — see [docs/plugin-api.md](docs/plugin-api.md).
+
+| Official Plugin | Repository | Description |
+| :--- | :--- | :--- |
+| **CineGram** | [Chillwinner/CineGram](https://github.com/Chillwinner/CineGram) | Telegram group/channel media collector, preview hub, and Bot search (index-only or save local originals) |
+| **CineChat** | [Chillwinner/CineChat](https://github.com/Chillwinner/CineChat) | Offline WeChat & QQ chat export and local cache media importer with timeline browsing & context |
+| **CineAlist** | [Chillwinner/CineAlist](https://github.com/Chillwinner/CineAlist) | OpenList & Alist V3 cloud-drive media browser, recursive importer, and live playback resolver |
 
 ---
 
