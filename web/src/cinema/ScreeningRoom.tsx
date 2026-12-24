@@ -9,6 +9,7 @@ import {
   Camera,
   CaretLeft,
   CaretRight,
+  Copy,
   CornersOut,
   DotsThree,
   FilmStrip,
@@ -29,6 +30,7 @@ import {
   Sparkle,
   SpeakerHigh,
   SpeakerSlash,
+  SpinnerGap,
   Star,
   Subtitles,
   Tag,
@@ -234,6 +236,7 @@ export default function ScreeningRoom({
   const [loopB, setLoopB] = useState<number | null>(null);
   const [resolvedPlayUrl, setResolvedPlayUrl] = useState<string | null>(null);
   const [resolveBusy, setResolveBusy] = useState(false);
+  const [resolveFailed, setResolveFailed] = useState(false);
 
   // Video playback rate & resume prompt
   const [playbackRate, setPlaybackRate] = useState<number>(() => {
@@ -355,6 +358,7 @@ export default function ScreeningRoom({
     setLoopA(null);
     setLoopB(null);
     setResolvedPlayUrl(null);
+    setResolveFailed(false);
     setIsFavorite(Boolean(target.isFavorite));
     setIsPrivate(Boolean(target.isPrivate));
     setIsExcluded(Boolean(target.excluded));
@@ -889,11 +893,41 @@ export default function ScreeningRoom({
       if (res.play_url) {
         setResolvedPlayUrl(res.play_url);
         setMediaError(false);
+        setResolveFailed(false);
       } else if (res.external_url) {
+        setResolveFailed(true);
         window.open(res.external_url, "_blank", "noopener,noreferrer");
+      } else {
+        setResolveFailed(true);
+        showToast(t("Unable to resolve direct play URL", "未能获取直连播放地址"));
       }
+    } catch {
+      setResolveFailed(true);
+      showToast(t("Direct play unavailable — try Open Source", "直连播放失败，可尝试「打开源位置」"));
     } finally {
       setResolveBusy(false);
+    }
+  }
+
+  async function handleCopyPlayLink() {
+    const link = resolvedPlayUrl || target.sourceUrl || "";
+    if (!link) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(link);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = link;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      showToast(t("Link copied", "已复制链接"));
+    } catch {
+      showToast(t("Copy failed", "复制失败"));
     }
   }
 
@@ -1257,6 +1291,13 @@ export default function ScreeningRoom({
   const noOriginalStored = target.storeOriginal === false;
   const showVideo = target.kind === "video" && (!noOriginalStored || Boolean(resolvedPlayUrl)) && !target.sourceMissing && !mediaError;
   const showFullImage = target.kind === "image" && !noOriginalStored && !target.sourceMissing && !mediaError;
+  const canTryDirectResolve = target.kind === "video" && Boolean(target.sourceUrl) && !resolveFailed;
+  const fallbackReason =
+    noOriginalStored && !resolvedPlayUrl
+      ? t("Space-saver mode: original file stays in your external cloud drive.", "省空间模式：原文件保存在外部网盘中")
+      : mediaError
+        ? t("Browser cannot play this format directly, or access is restricted (original file is safe).", "浏览器无法直接播放该格式，或网盘限制了直接访问（原文件完好）")
+        : t("Original file is not stored locally — showing cover preview.", "原文件不在本地，正在显示封面预览");
   const durLabel = formatDuration(target.durationSeconds);
 
   function onImageWheel(e: ReactWheelEvent<HTMLDivElement>) {
@@ -1369,6 +1410,18 @@ export default function ScreeningRoom({
             </div>
 
             <div className="screening-actions">
+              {target.sourceUrl ? (
+                <a
+                  className="screening-action-btn screening-source-shortcut"
+                  href={target.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={t("Open original source location", "打开原始来源位置")}
+                >
+                  <span>{t("Open Source", "打开源位置")}</span>
+                  <ArrowUpRight size={13} />
+                </a>
+              ) : null}
               <button
                 type="button"
                 className={`screening-action-btn${isFavorite ? " active" : ""}`}
@@ -1634,7 +1687,10 @@ export default function ScreeningRoom({
                         navigateQueue(activeIndex + 1);
                       }
                     }}
-                    onError={() => setMediaError(true)}
+                    onError={() => {
+                      setMediaError(true);
+                      if (resolvedPlayUrl) setResolveFailed(true);
+                    }}
                   />
                 ) : showFullImage ? (
                   <>
@@ -1655,55 +1711,124 @@ export default function ScreeningRoom({
                       src={mediaUrl}
                       alt={target.title}
                       onLoad={() => setHdReady(true)}
-                      onError={() => setMediaError(true)}
+                      onError={() => {
+                      setMediaError(true);
+                      if (resolvedPlayUrl) setResolveFailed(true);
+                    }}
                     />
                   </>
                 ) : coverUrl ? (
                   <div className="screening-fallback-wrap">
                     <img
-                      className="screening-media screening-zoom-img"
+                      className="screening-media screening-fallback-bg screening-zoom-img"
                       style={target.kind === "image" ? { transform: imgTransform } : undefined}
                       src={coverUrl}
                       alt={target.title}
                     />
-                    <span className="screening-source-note">
-                      {noOriginalStored
-                        ? t("No original stored (external-link mode) · Showing preview frame", "未保存原文件（外链检索模式）· 正在展示预览帧")
-                        : target.sourceMissing
-                          ? t("Original file not stored locally · Showing preview frame", "源文件未保存在本地 · 正在放映预览帧")
-                          : t("Original cannot be played directly · Switched to preview frame", "原文件无法直接播放 · 已切换预览帧")}
-                    </span>
-                    {target.sourceUrl ? (
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
-                        {target.kind === "video" ? (
-                          <button
-                            type="button"
-                            className="screening-action-btn primary"
-                            disabled={resolveBusy}
-                            onClick={() => void handleResolvePlay()}
-                          >
-                            <Play size={14} weight="fill" />
-                            <span>
-                              {resolveBusy
-                                ? t("Resolving...", "解析中...")
-                                : t(
-                                    `Play / Resolve${activeTime ? ` @ ${fmtTime(activeTime)}` : ""}`,
-                                    `唤醒插件播放 / 跳转${activeTime ? ` @ ${fmtTime(activeTime)}` : ""}`,
-                                  )}
-                            </span>
-                          </button>
-                        ) : null}
-                        <a className="screening-action-btn" href={target.sourceUrl} target="_blank" rel="noreferrer">
-                          <span>{t("Open source URL", "打开原网页")}</span>
-                          <ArrowUpRight size={14} />
-                        </a>
-                      </div>
-                    ) : null}
+                    <div
+                      className={`screening-fallback-card${target.kind === "image" ? " is-image" : ""}`}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <p className="screening-fallback-reason">{fallbackReason}</p>
+                      {target.sourceUrl || resolvedPlayUrl ? (
+                        <div className="screening-fallback-actions">
+                          {canTryDirectResolve ? (
+                            <button
+                              type="button"
+                              className="screening-action-btn screening-fallback-primary"
+                              disabled={resolveBusy}
+                              onClick={() => void handleResolvePlay()}
+                            >
+                              {resolveBusy ? <SpinnerGap size={14} className="spin" /> : <Play size={14} weight="fill" />}
+                              <span>{resolveBusy ? t("Resolving...", "解析中...") : t("Try Direct Play", "尝试直连播放")}</span>
+                            </button>
+                          ) : target.sourceUrl ? (
+                            <a
+                              className="screening-action-btn screening-fallback-primary"
+                              href={target.sourceUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <span>{t("Open Source", "打开源位置观看")}</span>
+                              <ArrowUpRight size={14} />
+                            </a>
+                          ) : null}
+                          {canTryDirectResolve && target.sourceUrl ? (
+                            <a
+                              className="screening-action-btn"
+                              href={target.sourceUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <span>{t("Open Source", "打开源位置")}</span>
+                              <ArrowUpRight size={14} />
+                            </a>
+                          ) : null}
+                          {resolvedPlayUrl || target.sourceUrl ? (
+                            <button
+                              type="button"
+                              className="screening-action-btn"
+                              onClick={() => void handleCopyPlayLink()}
+                            >
+                              <Copy size={14} />
+                              <span>{t("Copy Play Link", "复制播放链接")}</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 ) : (
                   <div className="screening-empty-media">
                     {target.kind === "video" ? <FilmStrip size={42} /> : <ImageSquare size={42} />}
                     <p>{t("No preview frame available", "暂无可用画面预览")}</p>
+                    {target.sourceUrl || resolvedPlayUrl ? (
+                      <div className="screening-fallback-card is-static" onClick={(e) => e.stopPropagation()}>
+                        <p className="screening-fallback-reason">{fallbackReason}</p>
+                        <div className="screening-fallback-actions">
+                          {canTryDirectResolve ? (
+                            <button
+                              type="button"
+                              className="screening-action-btn screening-fallback-primary"
+                              disabled={resolveBusy}
+                              onClick={() => void handleResolvePlay()}
+                            >
+                              {resolveBusy ? <SpinnerGap size={14} className="spin" /> : <Play size={14} weight="fill" />}
+                              <span>{resolveBusy ? t("Resolving...", "解析中...") : t("Try Direct Play", "尝试直连播放")}</span>
+                            </button>
+                          ) : target.sourceUrl ? (
+                            <a
+                              className="screening-action-btn screening-fallback-primary"
+                              href={target.sourceUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <span>{t("Open Source", "打开源位置观看")}</span>
+                              <ArrowUpRight size={14} />
+                            </a>
+                          ) : null}
+                          {canTryDirectResolve && target.sourceUrl ? (
+                            <a
+                              className="screening-action-btn"
+                              href={target.sourceUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <span>{t("Open Source", "打开源位置")}</span>
+                              <ArrowUpRight size={14} />
+                            </a>
+                          ) : null}
+                          <button
+                            type="button"
+                            className="screening-action-btn"
+                            onClick={() => void handleCopyPlayLink()}
+                          >
+                            <Copy size={14} />
+                            <span>{t("Copy Play Link", "复制播放链接")}</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
                   </div>
                 )}
 

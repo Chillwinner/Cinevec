@@ -242,6 +242,11 @@ cd web && npm install && npm run dev
 
 ## 📝 Changelog
 
+### 2026/12/24 (`v1.6`)
+- **OpenList / Alist Cloud-Drive Workspace (`CineAlist`)**: Full `clouddrive` plugin workspace supporting both OpenList and Alist V3 — 1-box URL connect, sidebar mounts & shortcuts, recursive subfolder scan, By-Folder / By-Month grouping, dual storage mode (`Index Only` vs `Save Originals`), cached thumbnail downscaling, and live `/p/` playback resolution.
+- **Live 4-Stage Plugin Transfer Console**: Added `PluginImportPipeline` (4-column interactive stage deck + per-file speed/progress inspector + collapsible logs) for both CineAlist and CineGram, backed by `pipeline` NDJSON streaming in `plugin_host_service.py`.
+- **Screening Room Space-Saver Bar**: Moved the space-saver preview overlay to a non-blocking bottom bar and removed background dimming so preview images and video covers remain clearly visible.
+
 ### 2026/12/23 (`v1.5`)
 - **3D Semantic Galaxy**: Added a new `Galaxy` view on the homepage powered by lightweight PCA projection of existing vectors. Hover any card to illuminate related items and golden constellation lines; highlights search hits automatically.
 - **Local Watched Folders**: Monitor local folders under **Settings → Watched Folders** to auto-sync added and deleted files with zero-copy playback (original files are never touched).

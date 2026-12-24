@@ -1,27 +1,39 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import {
+  ArrowLeft,
+  ArrowsClockwise,
+  CalendarBlank,
+  CaretRight,
   Check,
+  Cloud,
   CloudArrowDown,
   FilmStrip,
   FolderOpen,
+  Folders,
+  FolderSimple,
   GearSix,
   ImageSquare,
+  Info,
   LinkSimple,
+  Lock,
   MagnifyingGlass,
   Play,
   QrCode,
   Robot,
   SignOut,
   SpinnerGap,
+  Star,
   Stop,
+  WarningCircle,
   X,
 } from "@phosphor-icons/react";
 import { api } from "../api";
 import { useI18n } from "../i18n";
 import { usePrivacy } from "../PrivacyContext";
 import CinemaSelect from "../components/CinemaSelect";
+import PluginImportPipeline from "../components/PluginImportPipeline";
 import { Banner, Empty, PageHead, Portal } from "../components/ui";
 import { formatDuration } from "../utils/formatDuration";
 import type { InstalledPlugin, PluginCandidate, PluginConfigField, PluginRun } from "../types";
@@ -48,6 +60,124 @@ type AuthState = {
   message?: string;
 };
 
+type CloudFolder = {
+  name: string;
+  path: string;
+};
+
+type CloudMediaItem = {
+  ref_id: string;
+  name: string;
+  path: string;
+  kind: "video" | "image";
+  size_bytes?: number | null;
+  duration_seconds?: number | null;
+  thumb_url?: string | null;
+  thumb_is_proxy?: boolean;
+  modified?: string | null;
+  already_imported?: boolean;
+};
+
+const CLOUD_PAGE_SIZE = 24;
+
+type CloudMediaTileProps = {
+  item: CloudMediaItem;
+  idx: number;
+  picked: boolean;
+  resolvedThumb: string | null;
+  broken: boolean;
+  importedLabel: string;
+  onToggle: (refId: string, idx: number, shiftKey: boolean) => void;
+  onThumbError: (refId: string) => void;
+};
+
+const CloudMediaTile = memo(function CloudMediaTile({
+  item,
+  idx,
+  picked,
+  resolvedThumb,
+  broken,
+  importedLabel,
+  onToggle,
+  onThumbError,
+}: CloudMediaTileProps) {
+  const [loaded, setLoaded] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const dur = item.kind === "video" ? formatDuration(item.duration_seconds) : null;
+  const showImg = Boolean(resolvedThumb) && !broken;
+  const isWaitingProxy = Boolean(item.thumb_is_proxy && item.thumb_url && !resolvedThumb && !broken);
+  const sizeText = fmtBytes(item.size_bytes);
+
+  useEffect(() => {
+    const el = imgRef.current;
+    if (resolvedThumb && el && el.complete && el.naturalWidth > 0) {
+      setLoaded(true);
+    } else if (!resolvedThumb) {
+      setLoaded(false);
+    }
+  }, [resolvedThumb]);
+
+  return (
+    <article
+      role="checkbox"
+      aria-checked={picked}
+      aria-label={item.name}
+      tabIndex={0}
+      className={`lib-tile cloud-media-tile${picked ? " is-checked checked" : ""}${item.already_imported ? " is-imported" : ""}`}
+      onKeyDown={(e) => {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          onToggle(item.ref_id, idx, e.shiftKey);
+        }
+      }}
+      onClick={(e) => onToggle(item.ref_id, idx, e.shiftKey)}
+    >
+      <div className="lib-thumb-wrap">
+        {showImg ? (
+          <>
+            {!loaded ? <div className="lib-thumb cloud-thumb-skeleton" aria-hidden="true" /> : null}
+            <img
+              ref={imgRef}
+              className={`lib-thumb cloud-thumb-img${loaded ? " is-loaded" : ""}`}
+              src={resolvedThumb!}
+              alt={item.name}
+              loading="lazy"
+              decoding="async"
+              fetchPriority="low"
+              onLoad={() => setLoaded(true)}
+              onError={() => onThumbError(item.ref_id)}
+            />
+          </>
+        ) : isWaitingProxy ? (
+          <div className="lib-thumb cloud-thumb-skeleton" aria-hidden="true" />
+        ) : (
+          <div className="lib-thumb lib-thumb-empty">
+            {item.kind === "video" ? <FilmStrip size={26} /> : <ImageSquare size={26} />}
+          </div>
+        )}
+        <span className={`lib-check${picked ? " on" : ""}`} aria-hidden="true">
+          {picked ? <Check size={12} weight="bold" /> : null}
+        </span>
+        {dur ? <span className="duration-badge">{dur}</span> : null}
+        {item.already_imported ? (
+          <span className="plugin-imported-tag">{importedLabel}</span>
+        ) : null}
+        <div className="lib-cap cloud-media-cap">
+          <span className="cloud-media-name" title={item.name}>
+            {item.name}
+          </span>
+          {sizeText ? <span className="cloud-media-size">{sizeText}</span> : null}
+        </div>
+      </div>
+    </article>
+  );
+});
+
+type CloudFavorite = {
+  path: string;
+  label: string;
+};
+
 function fmtBytes(n?: number | null) {
   if (!n || n <= 0) return "";
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
@@ -55,9 +185,276 @@ function fmtBytes(n?: number | null) {
   return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+function normalizeCloudPath(raw?: string | null): string {
+  const s = String(raw || "/").trim().replace(/\\/g, "/");
+  if (!s || s === "/") return "/";
+  const withLead = s.startsWith("/") ? s : `/${s}`;
+  return withLead.replace(/\/+/g, "/").replace(/\/$/, "") || "/";
+}
+
+function parentCloudPath(raw: string): string {
+  const norm = normalizeCloudPath(raw);
+  if (norm === "/") return "/";
+  const idx = norm.lastIndexOf("/");
+  if (idx <= 0) return "/";
+  return norm.slice(0, idx) || "/";
+}
+
+function extractCloudMonthKey(raw?: string | number | null): string {
+  if (raw == null || raw === "") return "";
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    const ms = raw > 1e12 ? raw : raw * 1000;
+    const d = new Date(ms);
+    if (!Number.isNaN(d.getTime())) {
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    }
+    return "";
+  }
+  const s = String(raw).trim();
+  if (!s) return "";
+  const match = s.match(/^(\d{4})[-/](\d{1,2})/);
+  if (match) {
+    const yr = Number(match[1]);
+    const mo = Number(match[2]);
+    if (yr >= 1970 && yr <= 2100 && mo >= 1 && mo <= 12) {
+      return `${yr}-${String(mo).padStart(2, "0")}`;
+    }
+  }
+  const num = Number(s);
+  if (Number.isFinite(num) && num > 1e8) {
+    return extractCloudMonthKey(num);
+  }
+  const d = new Date(s);
+  if (!Number.isNaN(d.getTime())) {
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+  }
+  return "";
+}
+
+function formatCloudFolderLabel(folderPath: string, rootLabel: string): string {
+  const norm = normalizeCloudPath(folderPath);
+  if (norm === "/") return rootLabel;
+  return norm.replace(/^\/+/, "").split("/").filter(Boolean).join(" / ");
+}
+
+function cloudBaseName(path: string): string {
+  const norm = normalizeCloudPath(path);
+  if (norm === "/") return "/";
+  const parts = norm.split("/").filter(Boolean);
+  return parts[parts.length - 1] || norm;
+}
+
+function splitCloudBreadcrumbs(raw: string): { label: string; path: string }[] {
+  const norm = normalizeCloudPath(raw);
+  const crumbs: { label: string; path: string }[] = [{ label: "", path: "/" }];
+  if (norm === "/") return crumbs;
+  const parts = norm.split("/").filter(Boolean);
+  let acc = "";
+  for (const part of parts) {
+    acc += `/${part}`;
+    crumbs.push({ label: part, path: acc });
+  }
+  return crumbs;
+}
+
+function normalizeCloudFavorites(raw: unknown): CloudFavorite[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: CloudFavorite[] = [];
+  for (const entry of raw) {
+    let path = "";
+    let label = "";
+    if (typeof entry === "string") {
+      path = normalizeCloudPath(entry);
+      label = cloudBaseName(path);
+    } else if (entry && typeof entry === "object") {
+      const obj = entry as Record<string, unknown>;
+      path = normalizeCloudPath(String(obj.path || obj.dir || ""));
+      label = String(obj.label || obj.name || obj.title || cloudBaseName(path));
+    }
+    if (!path || path === "/" || seen.has(path)) continue;
+    seen.add(path);
+    out.push({ path, label: label || cloudBaseName(path) });
+  }
+  return out;
+}
+
+const CLOUD_SCHEMA_I18N: Record<
+  string,
+  {
+    label: [string, string];
+    help?: [string, string];
+    placeholder?: [string, string];
+  }
+> = {
+  prefer_proxy: {
+    label: ["Prefer Alist proxy (/p/)", "优先使用代理链接（/p/）"],
+    help: [
+      "Route playback and downloads through OpenList/Alist proxy to avoid cloud hotlink 403 errors.",
+      "优先走 OpenList / Alist 的 /p/ 代理地址，避免网盘防盗链导致 403 无法播放。",
+    ],
+  },
+  concurrency: {
+    label: ["Concurrency (1–3)", "并发数（1–3）"],
+  },
+  fast_thumb_only: {
+    label: ["Fast thumbnail mode", "仅拉取快速缩略图"],
+    help: [
+      "Prefer provider thumbnails for faster indexing on slow cloud drives.",
+      "导入时优先使用网盘自带缩略图，加快慢速网盘的索引速度。",
+    ],
+  },
+  default_tags: {
+    label: ["Default tags", "默认标签"],
+    help: [
+      "Comma-separated tags automatically applied to imported items.",
+      "用逗号分隔，导入时自动为素材打上这些标签。",
+    ],
+    placeholder: ["e.g. cloud, movie", "例如：网盘, 电影"],
+  },
+  default_private: {
+    label: ["Import as private", "默认设为私密"],
+    help: [
+      "Newly imported items will be placed in the protected vault.",
+      "导入后默认放入私密空间，解锁后才可见。",
+    ],
+  },
+};
+
+function formatCloudError(err: unknown, fallback: string, lang?: string): string {
+  const isEn = lang === "en";
+  let msg = "";
+  if (err instanceof Error) {
+    msg = err.message || "";
+  } else if (typeof err === "string") {
+    msg = err;
+  } else if (err && typeof err === "object") {
+    const obj = err as Record<string, unknown>;
+    msg = String(obj.message || obj.error || obj.detail || "");
+  }
+  msg = msg.trim();
+  if (!msg) return fallback;
+  if (msg.startsWith("{") || msg.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(msg) as Record<string, unknown>;
+      const inner = String(parsed.detail || parsed.message || parsed.error || "").trim();
+      if (inner && !inner.startsWith("{")) msg = inner;
+      else return fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  if (/failed to fetch|networkerror/i.test(msg)) {
+    return isEn
+      ? "Network error. Make sure the URL is reachable and the CineVec backend is running."
+      : "网络连接失败，请确认地址可访问且 CineVec 后端正在运行。";
+  }
+  if (isEn) {
+    if (/连不上|无法连接|连接失败/.test(msg)) {
+      return "Could not reach the OpenList / Alist server. Check the URL and network.";
+    }
+    if (/账号或密码|密码错误|认证失败|令牌/.test(msg)) {
+      return "Invalid username, password, or access token.";
+    }
+    if (/没有查看|无权限|权限不足/.test(msg)) {
+      return "You do not have permission to view this directory.";
+    }
+  }
+  if (/401|unauthorized|token|password|登录/i.test(msg) && msg.length > 120) {
+    return isEn
+      ? "Authentication required. Please check your username, password, or access token."
+      : "该目录需要账号密码或访问令牌验证，请检查后重试。";
+  }
+  return msg.length > 180 ? `${msg.slice(0, 177)}...` : msg;
+}
+
+function normalizeCloudDirResponse(data: Record<string, unknown>, fallbackPath: string): {
+  path: string;
+  folders: CloudFolder[];
+  media: CloudMediaItem[];
+  favorites?: CloudFavorite[];
+} {
+  const path = normalizeCloudPath(String(data.path || data.current_path || fallbackPath || "/"));
+  const folders: CloudFolder[] = [];
+  const media: CloudMediaItem[] = [];
+  const seenFolders = new Set<string>();
+  const seenMedia = new Set<string>();
+
+  const pushFolder = (raw: Record<string, unknown>) => {
+    const name = String(raw.name || raw.title || "").trim();
+    const fPath = normalizeCloudPath(String(raw.path || (path === "/" ? `/${name}` : `${path}/${name}`)));
+    if (!fPath || fPath === "/" || seenFolders.has(fPath)) return;
+    seenFolders.add(fPath);
+    folders.push({ name: name || cloudBaseName(fPath), path: fPath });
+  };
+
+  const pushMedia = (raw: Record<string, unknown>) => {
+    const name = String(raw.name || raw.title || "").trim() || "未命名文件";
+    const mPath = normalizeCloudPath(String(raw.path || (path === "/" ? `/${name}` : `${path}/${name}`)));
+    const refId = String(raw.ref_id || raw.id || mPath);
+    if (seenMedia.has(refId)) return;
+    seenMedia.add(refId);
+    const rawKind = String(raw.kind || raw.media_type || raw.type || "").toLowerCase();
+    const isVideo =
+      rawKind === "video" ||
+      rawKind === "2" ||
+      /\.(mp4|mkv|mov|webm|avi|m4v|flv|wmv|ts|m2ts)$/i.test(name);
+    const sizeRaw = Number(raw.size_bytes ?? raw.size ?? 0);
+    const durRaw = Number(raw.duration_seconds ?? raw.duration ?? 0);
+    const thumbRaw = raw.thumb_data_url ?? raw.thumb_url ?? raw.thumb ?? raw.cover_url ?? null;
+    const modRaw = raw.modified ?? raw.modified_at ?? raw.mtime ?? raw.updated_at ?? raw.date ?? null;
+    const modifiedStr =
+      typeof modRaw === "string" || typeof modRaw === "number" ? String(modRaw).trim() || null : null;
+    media.push({
+      ref_id: refId,
+      name,
+      path: mPath,
+      kind: isVideo ? "video" : "image",
+      size_bytes: Number.isFinite(sizeRaw) && sizeRaw > 0 ? sizeRaw : null,
+      duration_seconds: Number.isFinite(durRaw) && durRaw > 0 ? durRaw : null,
+      thumb_url: typeof thumbRaw === "string" && thumbRaw.trim() ? thumbRaw.trim() : null,
+      thumb_is_proxy: Boolean(raw.thumb_is_proxy),
+      modified: modifiedStr,
+      already_imported: Boolean(raw.already_imported ?? raw.imported),
+    });
+  };
+
+  const rawFolders = data.folders ?? data.dirs ?? data.directories;
+  if (Array.isArray(rawFolders)) {
+    for (const f of rawFolders) {
+      if (f && typeof f === "object") pushFolder(f as Record<string, unknown>);
+    }
+  }
+
+  const rawFiles = data.files ?? data.candidates ?? data.media;
+  if (Array.isArray(rawFiles)) {
+    for (const item of rawFiles) {
+      if (item && typeof item === "object") {
+        const obj = item as Record<string, unknown>;
+        if (obj.is_dir === true || obj.type === "folder" || obj.type === "dir") pushFolder(obj);
+        else pushMedia(obj);
+      }
+    }
+  }
+
+  const rawMixed = data.items ?? data.entries;
+  if (Array.isArray(rawMixed)) {
+    for (const item of rawMixed) {
+      if (item && typeof item === "object") {
+        const obj = item as Record<string, unknown>;
+        if (obj.is_dir === true || obj.type === "folder" || obj.type === "dir") pushFolder(obj);
+        else pushMedia(obj);
+      }
+    }
+  }
+
+  const favorites = Array.isArray(data.favorites) ? normalizeCloudFavorites(data.favorites) : undefined;
+  return { path, folders, media, favorites };
+}
+
 export default function PluginWorkspacePage() {
   const { pluginId = "" } = useParams();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { vaultUnlocked } = usePrivacy();
 
   const [plugin, setPlugin] = useState<InstalledPlugin | null>(null);
@@ -103,6 +500,38 @@ export default function PluginWorkspacePage() {
   const [archiveDays, setArchiveDays] = useState<number>(0);
   const currentArchiveDir = archiveDirs[archivePlatform] || "";
 
+  // CloudDrive (CineAlist / OpenList) workspace state
+  const [cloudConnected, setCloudConnected] = useState(false);
+  const [cloudServerUrl, setCloudServerUrl] = useState("");
+  const [cloudUrlInput, setCloudUrlInput] = useState("");
+  const [cloudNeedAuth, setCloudNeedAuth] = useState(false);
+  const [cloudUseToken, setCloudUseToken] = useState(false);
+  const [cloudUsername, setCloudUsername] = useState("");
+  const [cloudPassword, setCloudPassword] = useState("");
+  const [cloudToken, setCloudToken] = useState("");
+  const [cloudConnectBusy, setCloudConnectBusy] = useState(false);
+  const [cloudConnectError, setCloudConnectError] = useState<string | null>(null);
+  const [cloudPath, setCloudPath] = useState("/");
+  const [cloudFolders, setCloudFolders] = useState<CloudFolder[]>([]);
+  const [cloudMounts, setCloudMounts] = useState<CloudFolder[]>([]);
+  const [cloudMedia, setCloudMedia] = useState<CloudMediaItem[]>([]);
+  const [cloudFavorites, setCloudFavorites] = useState<CloudFavorite[]>([]);
+  const [cloudDirLoading, setCloudDirLoading] = useState(false);
+  const [cloudRecursiveActive, setCloudRecursiveActive] = useState(false);
+  const [cloudGroupBy, setCloudGroupBy] = useState<"folder" | "month">("folder");
+  const [cloudPickedRefs, setCloudPickedRefs] = useState<string[]>([]);
+  const [cloudBrokenThumbs, setCloudBrokenThumbs] = useState<Record<string, boolean>>({});
+  const [cloudThumbCache, setCloudThumbCache] = useState<Record<string, string>>({});
+  const [cloudRenderLimit, setCloudRenderLimit] = useState(CLOUD_PAGE_SIZE);
+  const cloudThumbGenRef = useRef(0);
+  const cloudThumbInflightRef = useRef<Set<string>>(new Set());
+  const cloudThumbBusyRef = useRef(false);
+  const cloudLastPickedIdxRef = useRef<number | null>(null);
+  const visibleCloudMediaRef = useRef<CloudMediaItem[]>([]);
+  const [cloudStorageMode, setCloudStorageMode] = useState<"index_only" | "store_original">("index_only");
+  const [cloudImportDirOpen, setCloudImportDirOpen] = useState(false);
+  const [cloudIncludeSubdirs, setCloudIncludeSubdirs] = useState(true);
+
   // Pure in-memory per-chat preview cache (lives ONLY in React state; vanishes completely on page refresh!)
   const [chatCache, setChatCache] = useState<Record<string, { candidates: PluginCandidate[]; nextOffsetId: number }>>({});
   const [browseRun, setBrowseRun] = useState<{ id: string; chatId: string; append: boolean } | null>(null);
@@ -122,6 +551,75 @@ export default function PluginWorkspacePage() {
   const [cfgDraft, setCfgDraft] = useState<Record<string, unknown>>({});
   const [cfgBusy, setCfgBusy] = useState(false);
 
+  const loadCloudMounts = useCallback(async () => {
+    if (!pluginId) return;
+    try {
+      const res = await api.runPluginAction(
+        pluginId,
+        "list_dir",
+        { path: "/", recursive: false, media_type: "all" },
+        false,
+      );
+      const data = (res.data || {}) as Record<string, unknown>;
+      const parsed = normalizeCloudDirResponse(data, "/");
+      setCloudMounts(parsed.folders);
+    } catch {
+      // Mount listing is best-effort; keep existing sidebar usable
+    }
+  }, [pluginId]);
+
+  const loadCloudDir = useCallback(
+    async (targetPath: string, forceRefresh = false, recursive = false) => {
+      if (!pluginId) return;
+      const norm = normalizeCloudPath(targetPath);
+      setCloudDirLoading(true);
+      setError(null);
+      try {
+        const res = await api.runPluginAction(
+          pluginId,
+          "list_dir",
+          {
+            path: norm,
+            media_type: "all",
+            force_refresh: forceRefresh,
+            ...(recursive ? { recursive: true } : { recursive: false }),
+          },
+          false,
+        );
+        const data = (res.data || {}) as Record<string, unknown>;
+        if (data.need_auth) {
+          setCloudConnected(false);
+          setCloudNeedAuth(true);
+          setCloudConnectError(
+            formatCloudError(data.message || data.error, t("Session expired. Please sign in again.", "登录已过期，请重新输入账号密码或令牌。"), lang),
+          );
+          return;
+        }
+        const parsed = normalizeCloudDirResponse(data, norm);
+        setCloudPath(parsed.path);
+        setCloudFolders(recursive ? [] : parsed.folders);
+        if (!recursive && parsed.path === "/") {
+          setCloudMounts(parsed.folders);
+        }
+        setCloudMedia(parsed.media);
+        setCloudRecursiveActive(recursive);
+        if (parsed.favorites) setCloudFavorites(parsed.favorites);
+        setCloudPickedRefs([]);
+        cloudLastPickedIdxRef.current = null;
+        setCloudBrokenThumbs({});
+        setCloudRenderLimit(CLOUD_PAGE_SIZE);
+        cloudThumbGenRef.current += 1;
+        cloudThumbInflightRef.current.clear();
+        cloudThumbBusyRef.current = false;
+      } catch (err) {
+        setError(formatCloudError(err, t("Failed to read directory.", "读取目录失败，请稍后重试。"), lang));
+      } finally {
+        setCloudDirLoading(false);
+      }
+    },
+    [pluginId, t, lang],
+  );
+
   const loadPlugin = useCallback(async () => {
     if (!pluginId) return;
     setLoading(true);
@@ -135,6 +633,35 @@ export default function PluginWorkspacePage() {
       setRuns(runList.items || []);
       const running = (runList.items || []).find((r) => r.status === "running");
       if (running) setActiveRun(running);
+
+      if (p.workspace === "clouddrive" && p.enabled) {
+        const cfgFavs = normalizeCloudFavorites(p.config?.favorites);
+        if (cfgFavs.length > 0) setCloudFavorites(cfgFavs);
+        const cfgUrl = String(p.config?.server_url || p.config?.base_url || p.config?.url || "").trim();
+        if (cfgUrl) setCloudUrlInput((cur) => cur || cfgUrl);
+        try {
+          const st = await api.runPluginAction(pluginId, "status", {}, false);
+          const data = (st.data || {}) as Record<string, unknown>;
+          const isOk = Boolean(data.connected ?? data.authenticated);
+          if (isOk) {
+            setCloudConnected(true);
+            setCloudNeedAuth(false);
+            setCloudConnectError(null);
+            setCloudServerUrl(String(data.server_url || data.base_url || cfgUrl || ""));
+            const remoteFavs = normalizeCloudFavorites(data.favorites);
+            if (remoteFavs.length > 0) setCloudFavorites(remoteFavs);
+            const initPath = normalizeCloudPath(String(data.path || data.initial_path || "/"));
+            await loadCloudDir(initPath, false, false);
+            if (initPath !== "/") void loadCloudMounts();
+          } else {
+            setCloudConnected(false);
+            if (data.need_auth) setCloudNeedAuth(true);
+          }
+        } catch {
+          // Not connected yet or action optional; stay on clean 1-box connect card
+          setCloudConnected(false);
+        }
+      }
 
       if (p.workspace === "archive" && p.enabled) {
         try {
@@ -189,7 +716,7 @@ export default function PluginWorkspacePage() {
     } finally {
       setLoading(false);
     }
-  }, [pluginId, t]);
+  }, [pluginId, t, loadCloudDir, loadCloudMounts]);
 
   useEffect(() => {
     void loadPlugin();
@@ -205,12 +732,20 @@ export default function PluginWorkspacePage() {
           setActiveRun(r);
           if (r.status !== "running") {
             void api.pluginRuns(pluginId, 10).then((res) => setRuns(res.items || [])).catch(() => undefined);
+            if (plugin?.workspace === "clouddrive") {
+              if (r.status === "completed") {
+                setNotice(r.step || t("Import completed.", "导入任务已完成。"));
+                void loadCloudDir(cloudPath, false);
+              } else if (r.status === "failed") {
+                setError(formatCloudError(r.step, t("Import task failed.", "导入任务失败，请查看日志重试。"), lang));
+              }
+            }
           }
         })
         .catch(() => undefined);
-    }, 1200);
+    }, 750);
     return () => window.clearInterval(timer);
-  }, [activeRun, pluginId]);
+  }, [activeRun, pluginId, plugin?.workspace, cloudPath, loadCloudDir, t, lang]);
 
   const filteredChats = useMemo(() => {
     const q = chatFilter.trim().toLowerCase();
@@ -769,8 +1304,213 @@ export default function PluginWorkspacePage() {
     }
   }
 
+  async function handleCloudConnect(e: FormEvent) {
+    e.preventDefault();
+    if (!plugin || cloudConnectBusy) return;
+    const rawUrl = cloudUrlInput.trim();
+    if (!rawUrl) {
+      setCloudConnectError(t("Please paste your OpenList / Alist URL first.", "请先粘贴 OpenList / Alist 网页地址或目录链接。"));
+      return;
+    }
+    setCloudConnectBusy(true);
+    setCloudConnectError(null);
+    setError(null);
+    try {
+      const payload: Record<string, unknown> = { url: rawUrl };
+      if (cloudNeedAuth) {
+        if (cloudUseToken) {
+          payload.token = cloudToken.trim();
+        } else {
+          payload.username = cloudUsername.trim();
+          payload.password = cloudPassword;
+        }
+      }
+      const res = await api.runPluginAction(plugin.id, "connect", payload, false);
+      const data = (res.data || {}) as Record<string, unknown>;
+      if (data.need_auth === true) {
+        setCloudNeedAuth(true);
+        setCloudConnectError(
+          formatCloudError(
+            data.message || data.error,
+            t("Sign-in required to browse this directory.", "该地址需要登录后访问，请输入账号密码或访问令牌。"),
+            lang,
+          ),
+        );
+        return;
+      }
+      if (data.ok === false || (data.error && !data.connected && !data.authenticated)) {
+        setCloudConnectError(
+          formatCloudError(
+            data.message || data.error,
+            t("Unable to connect. Please check the URL.", "连接失败，请检查地址是否正确且服务可访问。"),
+            lang,
+          ),
+        );
+        return;
+      }
+      setCloudConnected(true);
+      setCloudNeedAuth(false);
+      setCloudConnectError(null);
+      setCloudPassword("");
+      setCloudServerUrl(String(data.server_url || data.base_url || rawUrl));
+      const remoteFavs = normalizeCloudFavorites(data.favorites);
+      if (remoteFavs.length > 0) setCloudFavorites(remoteFavs);
+      const targetPath = normalizeCloudPath(String(data.path || data.initial_path || "/"));
+      setNotice(null);
+      await loadCloudDir(targetPath, false, false);
+      if (targetPath !== "/") void loadCloudMounts();
+    } catch (err) {
+      setCloudConnectError(
+        formatCloudError(
+          err,
+          t("Connection failed. Please verify the address and network.", "连接失败，请检查网页地址及网络连通性。"),
+          lang,
+        ),
+      );
+    } finally {
+      setCloudConnectBusy(false);
+    }
+  }
+
+  async function handleCloudDisconnect() {
+    if (!plugin) return;
+    try {
+      await api.runPluginAction(plugin.id, "disconnect", {}, false);
+    } catch {
+      await api.runPluginAction(plugin.id, "auth_logout", {}, false).catch(() => undefined);
+    }
+    setCloudConnected(false);
+    setCloudNeedAuth(false);
+    setCloudConnectError(null);
+    setCloudFolders([]);
+    setCloudMounts([]);
+    setCloudMedia([]);
+    setCloudRecursiveActive(false);
+    setCloudGroupBy("folder");
+    setCloudPickedRefs([]);
+    cloudLastPickedIdxRef.current = null;
+    setCloudBrokenThumbs({});
+    setCloudThumbCache({});
+    setCloudRenderLimit(CLOUD_PAGE_SIZE);
+    cloudThumbGenRef.current += 1;
+    cloudThumbInflightRef.current.clear();
+    cloudThumbBusyRef.current = false;
+    setCloudPath("/");
+    setCloudServerUrl("");
+    setNotice(t("Disconnected from OpenList / Alist.", "已断开 OpenList / Alist 连接。"));
+  }
+
+  async function handleCloudToggleFavorite(targetPath: string) {
+    if (!plugin) return;
+    const norm = normalizeCloudPath(targetPath);
+    if (norm === "/") return;
+    const exists = cloudFavorites.some((f) => f.path === norm);
+    const label = cloudBaseName(norm);
+    const next = exists
+      ? cloudFavorites.filter((f) => f.path !== norm)
+      : [...cloudFavorites, { path: norm, label }];
+    setCloudFavorites(next);
+    try {
+      const res = await api.runPluginAction(
+        plugin.id,
+        "pin_favorite",
+        { path: norm, name: label, action: exists ? "remove" : "add" },
+        false,
+      );
+      const remoteFavs = normalizeCloudFavorites((res.data as { favorites?: unknown } | undefined)?.favorites);
+      if (remoteFavs.length > 0 || exists) {
+        setCloudFavorites(remoteFavs);
+      }
+    } catch {
+      // keep optimistic UI state
+    }
+  }
+
+  async function handleCloudImportSelected() {
+    if (!plugin || cloudPickedRefs.length === 0) return;
+    setError(null);
+    const selectedItems = cloudMedia.filter((m) => cloudPickedRefs.includes(m.ref_id));
+    try {
+      const run = (await api.runPluginAction(
+        plugin.id,
+        "import_media",
+        {
+          path: cloudPath,
+          ref_ids: cloudPickedRefs,
+          items: selectedItems.map((it) => ({
+            ref_id: it.ref_id,
+            path: it.path,
+            name: it.name,
+            title: it.name,
+            kind: it.kind,
+            size: it.size_bytes,
+            size_bytes: it.size_bytes,
+            thumb: it.thumb_url,
+            thumb_url: it.thumb_url,
+          })),
+          storage_mode: cloudStorageMode,
+          store_original: cloudStorageMode === "store_original",
+          media_type: mediaFilter,
+        },
+        true,
+      )) as unknown as PluginRun;
+      setActiveRun(run);
+      setCloudPickedRefs([]);
+      cloudLastPickedIdxRef.current = null;
+      setNotice(
+        t(
+          `Importing ${selectedItems.length} selected item(s)...`,
+          `已启动导入所选的 ${selectedItems.length} 项媒体...`,
+        ),
+      );
+    } catch (err) {
+      setError(formatCloudError(err, t("Failed to start import.", "启动导入任务失败。"), lang));
+    }
+  }
+
+  async function handleCloudImportDirectory() {
+    if (!plugin) return;
+    setError(null);
+    setCloudImportDirOpen(false);
+    try {
+      const run = (await api.runPluginAction(
+        plugin.id,
+        "import_media",
+        {
+          path: cloudPath,
+          import_dir: true,
+          recursive: cloudIncludeSubdirs,
+          storage_mode: cloudStorageMode,
+          store_original: cloudStorageMode === "store_original",
+          media_type: mediaFilter,
+        },
+        true,
+      )) as unknown as PluginRun;
+      setActiveRun(run);
+      setNotice(
+        t(
+          `Importing directory ${cloudPath}...`,
+          `已启动导入目录「${cloudPath}」...`,
+        ),
+      );
+    } catch (err) {
+      setError(formatCloudError(err, t("Failed to start directory import.", "启动目录导入失败。"), lang));
+    }
+  }
+
   function renderSchemaField(f: PluginConfigField) {
     if (f.key === "default_private" && !vaultUnlocked) return null;
+    const isCloudPlugin = plugin?.workspace === "clouddrive";
+    const i18nDef = isCloudPlugin ? CLOUD_SCHEMA_I18N[f.key] : undefined;
+    const fieldLabel = i18nDef ? t(i18nDef.label[0], i18nDef.label[1]) : f.label;
+    const fieldHelp = i18nDef
+      ? i18nDef.help
+        ? t(i18nDef.help[0], i18nDef.help[1])
+        : ""
+      : f.help || "";
+    const fieldPlaceholder = i18nDef?.placeholder
+      ? t(i18nDef.placeholder[0], i18nDef.placeholder[1])
+      : f.placeholder;
     const val = cfgDraft[f.key] ?? f.default ?? "";
     if (f.type === "boolean") {
       return (
@@ -781,19 +1521,19 @@ export default function PluginWorkspacePage() {
             onChange={(e) => setCfgDraft((prev) => ({ ...prev, [f.key]: e.target.checked }))}
           />
           <span>
-            <strong>{f.label}</strong>
-            {f.help ? <small style={{ display: "block", opacity: 0.65 }}>{f.help}</small> : null}
+            <strong>{fieldLabel}</strong>
+            {fieldHelp ? <small style={{ display: "block", opacity: 0.65 }}>{fieldHelp}</small> : null}
           </span>
         </label>
       );
     }
     return (
       <div className="field" key={f.key} style={{ marginBottom: 12 }}>
-        <label>{f.label}</label>
+        <label>{fieldLabel}</label>
         {f.type === "select" && f.options ? (
           <CinemaSelect
             variant="field"
-            ariaLabel={f.label}
+            ariaLabel={fieldLabel}
             value={String(val)}
             options={f.options.map((opt) => ({ value: opt.value, label: opt.label }))}
             onChange={(nextVal) => setCfgDraft((prev) => ({ ...prev, [f.key]: nextVal }))}
@@ -803,7 +1543,7 @@ export default function PluginWorkspacePage() {
             className="input"
             rows={3}
             value={String(val)}
-            placeholder={f.placeholder}
+            placeholder={fieldPlaceholder}
             onChange={(e) => setCfgDraft((prev) => ({ ...prev, [f.key]: e.target.value }))}
           />
         ) : (
@@ -811,7 +1551,7 @@ export default function PluginWorkspacePage() {
             className="input"
             type={f.type === "password" ? "password" : f.type === "number" ? "number" : "text"}
             value={String(val)}
-            placeholder={f.placeholder}
+            placeholder={fieldPlaceholder}
             onChange={(e) =>
               setCfgDraft((prev) => ({
                 ...prev,
@@ -820,10 +1560,151 @@ export default function PluginWorkspacePage() {
             }
           />
         )}
-        {f.help ? <p className="hint">{f.help}</p> : null}
+        {fieldHelp ? <p className="hint">{fieldHelp}</p> : null}
       </div>
     );
   }
+
+  const visibleCloudMedia = useMemo(
+    () => (mediaFilter === "all" ? cloudMedia : cloudMedia.filter((m) => m.kind === mediaFilter)),
+    [mediaFilter, cloudMedia],
+  );
+  visibleCloudMediaRef.current = visibleCloudMedia;
+  const displayedCloudMedia = useMemo(
+    () => visibleCloudMedia.slice(0, cloudRenderLimit),
+    [visibleCloudMedia, cloudRenderLimit],
+  );
+  const cloudPickedSet = useMemo(() => new Set(cloudPickedRefs), [cloudPickedRefs]);
+  const cloudMediaIndexMap = useMemo(() => {
+    const map = new Map<string, number>();
+    displayedCloudMedia.forEach((m, i) => map.set(m.ref_id, i));
+    return map;
+  }, [displayedCloudMedia]);
+  const cloudGroupedSections = useMemo(() => {
+    if (cloudGroupBy === "month") {
+      const buckets = new Map<string, CloudMediaItem[]>();
+      for (const item of displayedCloudMedia) {
+        const key = extractCloudMonthKey(item.modified);
+        const arr = buckets.get(key) || [];
+        arr.push(item);
+        buckets.set(key, arr);
+      }
+      const keys = Array.from(buckets.keys()).sort((a, b) => {
+        if (!a && !b) return 0;
+        if (!a) return 1;
+        if (!b) return -1;
+        return b.localeCompare(a);
+      });
+      return keys.map((key) => ({
+        key: key || "__undated__",
+        label: key || t("Undated", "未标注日期"),
+        items: buckets.get(key) || [],
+        kind: "month" as const,
+      }));
+    }
+    if (cloudRecursiveActive) {
+      const rootLabel = t("Root", "根目录");
+      const buckets = new Map<string, CloudMediaItem[]>();
+      for (const item of displayedCloudMedia) {
+        const parent = parentCloudPath(item.path);
+        const arr = buckets.get(parent) || [];
+        arr.push(item);
+        buckets.set(parent, arr);
+      }
+      const keys = Array.from(buckets.keys()).sort((a, b) => a.localeCompare(b));
+      return keys.map((key) => ({
+        key,
+        label: formatCloudFolderLabel(key, rootLabel),
+        items: buckets.get(key) || [],
+        kind: "folder" as const,
+      }));
+    }
+    return null;
+  }, [cloudGroupBy, cloudRecursiveActive, displayedCloudMedia, t]);
+
+  // Incrementally fetch resized JPEG thumbnails for proxy cloud images (4 per batch, 1 batch in flight)
+  // so huge camera JPGs (6000x3376) never freeze the browser main thread or blow up RAM.
+  useEffect(() => {
+    if (!plugin || plugin.workspace !== "clouddrive" || !cloudConnected) return;
+    if (cloudThumbBusyRef.current) return;
+    const pending = displayedCloudMedia.filter(
+      (m) =>
+        m.thumb_is_proxy &&
+        m.thumb_url &&
+        !cloudThumbCache[m.ref_id] &&
+        !cloudBrokenThumbs[m.ref_id] &&
+        !cloudThumbInflightRef.current.has(m.ref_id),
+    );
+    if (pending.length === 0) return;
+
+    const batch = pending.slice(0, 4);
+    const gen = cloudThumbGenRef.current;
+    cloudThumbBusyRef.current = true;
+    for (const item of batch) cloudThumbInflightRef.current.add(item.ref_id);
+
+    void api
+      .runPluginAction(
+        plugin.id,
+        "fetch_thumbs",
+        {
+          items: batch.map((it) => ({
+            ref_id: it.ref_id,
+            path: it.path,
+            url: it.thumb_url,
+          })),
+        },
+        false,
+      )
+      .then((res) => {
+        if (cloudThumbGenRef.current !== gen) return;
+        cloudThumbBusyRef.current = false;
+        const thumbs = ((res.data as { thumbs?: Record<string, string> } | undefined)?.thumbs) || {};
+        const nextLoaded: Record<string, string> = {};
+        const nextBroken: Record<string, boolean> = {};
+        for (const item of batch) {
+          cloudThumbInflightRef.current.delete(item.ref_id);
+          const url = thumbs[item.ref_id];
+          if (url) nextLoaded[item.ref_id] = url;
+          else nextBroken[item.ref_id] = true;
+        }
+        if (Object.keys(nextLoaded).length > 0) {
+          setCloudThumbCache((prev) => ({ ...prev, ...nextLoaded }));
+        }
+        if (Object.keys(nextBroken).length > 0) {
+          setCloudBrokenThumbs((prev) => ({ ...prev, ...nextBroken }));
+        }
+      })
+      .catch(() => {
+        if (cloudThumbGenRef.current !== gen) return;
+        cloudThumbBusyRef.current = false;
+        const nextBroken: Record<string, boolean> = {};
+        for (const item of batch) {
+          cloudThumbInflightRef.current.delete(item.ref_id);
+          nextBroken[item.ref_id] = true;
+        }
+        setCloudBrokenThumbs((prev) => ({ ...prev, ...nextBroken }));
+      });
+  }, [plugin, cloudConnected, displayedCloudMedia, cloudThumbCache, cloudBrokenThumbs]);
+
+  const handleCloudTileToggle = useCallback((refId: string, idx: number, shiftKey: boolean) => {
+    const lastIdx = cloudLastPickedIdxRef.current;
+    const list = visibleCloudMediaRef.current;
+    if (shiftKey && lastIdx != null && lastIdx < list.length) {
+      const start = Math.min(lastIdx, idx);
+      const end = Math.max(lastIdx, idx);
+      const rangeIds = list.slice(start, end + 1).map((m) => m.ref_id);
+      setCloudPickedRefs((prev) => Array.from(new Set([...prev, ...rangeIds])));
+    } else {
+      setCloudPickedRefs((prev) =>
+        prev.includes(refId) ? prev.filter((x) => x !== refId) : [...prev, refId],
+      );
+      cloudLastPickedIdxRef.current = idx;
+    }
+  }, []);
+
+  const handleCloudThumbError = useCallback((refId: string) => {
+    setCloudBrokenThumbs((prev) => (prev[refId] ? prev : { ...prev, [refId]: true }));
+  }, []);
 
   if (loading && !plugin) {
     return (
@@ -851,19 +1732,70 @@ export default function PluginWorkspacePage() {
 
   const isCollector = plugin.workspace === "collector";
   const isArchive = plugin.workspace === "archive";
+  const isCloud = plugin.workspace === "clouddrive";
   const hasDaemon = plugin.capabilities.includes("daemon");
   const schemaFields = plugin.manifest.config_schema || [];
   const hasStoreOriginalOption = schemaFields.some((f) => f.key === "store_original");
   const storeOriginalEnabled = Boolean(cfgDraft.store_original ?? plugin.config?.store_original ?? false);
+  const isCurrentCloudFav = cloudPath !== "/" && cloudFavorites.some((f) => f.path === cloudPath);
+  const cloudBreadcrumbs = splitCloudBreadcrumbs(cloudPath);
+  const unimportedCloudRefs = visibleCloudMedia.filter((m) => !m.already_imported).map((m) => m.ref_id);
+  const allUnimportedCloudPicked =
+    unimportedCloudRefs.length > 0 && unimportedCloudRefs.every((id) => cloudPickedRefs.includes(id));
+
+  const importedLabel = t("Imported", "已入库");
+
+  function renderCloudMediaTile(item: CloudMediaItem) {
+    const idx = cloudMediaIndexMap.get(item.ref_id) ?? 0;
+    const picked = cloudPickedSet.has(item.ref_id);
+    const resolvedThumb = item.thumb_is_proxy
+      ? cloudThumbCache[item.ref_id] || null
+      : item.thumb_url || null;
+    return (
+      <CloudMediaTile
+        key={item.ref_id}
+        item={item}
+        idx={idx}
+        picked={picked}
+        resolvedThumb={resolvedThumb}
+        broken={Boolean(cloudBrokenThumbs[item.ref_id])}
+        importedLabel={importedLabel}
+        onToggle={handleCloudTileToggle}
+        onThumbError={handleCloudThumbError}
+      />
+    );
+  }
 
   return (
     <div className="plugin-workspace-page">
       <PageHead
         eyebrow={`PLUGIN · v${plugin.version}`}
         title={plugin.name}
-        desc={plugin.description || t("Integrated CineVec plugin workspace", "已集成至 CineVec 本体的动态插件工作台")}
+        desc={
+          isCloud
+            ? t(
+                "OpenList & Alist V3 cloud-drive media browser, dual-mode importer & live playback resolver.",
+                "兼容 OpenList 与 Alist V3 的轻量网盘浏览、双模式导入与站内直播解析插件。",
+              )
+            : plugin.description || t("Integrated CineVec plugin workspace", "已集成至 CineVec 本体的动态插件工作台")
+        }
         actions={
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            {isCloud && cloudConnected ? (
+              <>
+                <span className="plugin-status-pill online" title={cloudServerUrl || undefined}>
+                  ● {t("OpenList / Alist Connected", "OpenList / Alist 已连接")}
+                </span>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => void handleCloudDisconnect()}
+                >
+                  <SignOut size={14} />
+                  <span>{t("Disconnect", "断开连接")}</span>
+                </button>
+              </>
+            ) : null}
             {isCollector && auth?.authenticated ? (
               <>
                 <span className="plugin-status-pill online">
@@ -911,6 +1843,584 @@ export default function PluginWorkspacePage() {
 
       {error ? <Banner kind="danger" title={t("Notice", "提示")}>{error}</Banner> : null}
       {notice ? <Banner kind="info" title={t("Status", "状态")}>{notice}</Banner> : null}
+
+      {/* CloudDrive (CineAlist / OpenList) Workspace */}
+      {isCloud && !cloudConnected ? (
+        <motion.div
+          className="plugin-login-card cloud-connect-card"
+          initial={{ opacity: 0, y: 14, scale: 0.985 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <div className="cloud-connect-head">
+            <span className="cloud-connect-icon">
+              <Cloud size={22} weight="duotone" />
+            </span>
+            <div>
+              <h3 className="cloud-connect-title">
+                {t("Connect OpenList / Alist", "连接 OpenList / Alist")}
+              </h3>
+              <p className="cloud-connect-sub">
+                {t(
+                  "Browse cloud-drive videos and photos directly inside CineVec.",
+                  "将网盘里的影片与图片直接接入 CineVec 画面索引与放映室。",
+                )}
+              </p>
+            </div>
+          </div>
+
+          <form className="cloud-connect-form" onSubmit={(e) => void handleCloudConnect(e)}>
+            <div>
+              <label className="cloud-field-label" htmlFor="cloud-url-input">
+                {t(
+                  "Paste the OpenList / Alist page or folder URL from your browser",
+                  "粘贴你在浏览器里打开的 OpenList / Alist 网页地址或文件夹链接",
+                )}
+              </label>
+              <div className="cloud-url-row">
+                <div className="cloud-url-input-wrap">
+                  <LinkSimple size={16} />
+                  <input
+                    id="cloud-url-input"
+                    type="text"
+                    value={cloudUrlInput}
+                    onChange={(e) => setCloudUrlInput(e.target.value)}
+                    placeholder="http://192.168.1.10:5244/115/电影"
+                    autoFocus
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="btn primary cloud-connect-btn"
+                  disabled={cloudConnectBusy || !cloudUrlInput.trim()}
+                >
+                  {cloudConnectBusy ? <SpinnerGap size={15} className="spin" /> : null}
+                  <span>{cloudConnectBusy ? t("Connecting...", "连接中...") : t("Connect", "连接并进入")}</span>
+                </button>
+              </div>
+            </div>
+
+            <p className="cloud-connect-hint">
+              {t(
+                "Server URL and folder path are split automatically. Guest access is tried first; credentials appear only if required.",
+                "会自动拆分地址和目录，先尝试免密访客访问；如需登录再弹出账号密码。",
+              )}
+            </p>
+
+            <AnimatePresence initial={false}>
+              {cloudNeedAuth ? (
+                <motion.div
+                  key="cloud-auth-panel"
+                  className="cloud-auth-panel"
+                  initial={{ opacity: 0, height: 0, y: -6 }}
+                  animate={{ opacity: 1, height: "auto", y: 0 }}
+                  exit={{ opacity: 0, height: 0, y: -6 }}
+                  transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                >
+                  <div className="cloud-auth-head">
+                    <Lock size={14} weight="fill" />
+                    <span>{t("Authentication Required", "该目录需要身份验证")}</span>
+                  </div>
+
+                  {cloudUseToken ? (
+                    <input
+                      className="input"
+                      type="password"
+                      value={cloudToken}
+                      onChange={(e) => setCloudToken(e.target.value)}
+                      placeholder={t("Paste OpenList / Alist access token...", "粘贴访问令牌 (Token)...")}
+                      autoComplete="off"
+                    />
+                  ) : (
+                    <div className="cloud-auth-grid">
+                      <input
+                        className="input"
+                        type="text"
+                        value={cloudUsername}
+                        onChange={(e) => setCloudUsername(e.target.value)}
+                        placeholder={t("Username", "账号")}
+                        autoComplete="username"
+                      />
+                      <input
+                        className="input"
+                        type="password"
+                        value={cloudPassword}
+                        onChange={(e) => setCloudPassword(e.target.value)}
+                        placeholder={t("Password", "密码")}
+                        autoComplete="current-password"
+                      />
+                    </div>
+                  )}
+
+                  <button
+                    type="button"
+                    className="cloud-token-toggle"
+                    onClick={() => setCloudUseToken((v) => !v)}
+                  >
+                    {cloudUseToken
+                      ? t("Or sign in with username & password", "改用账号 + 密码登录")
+                      : t("Or use an access token", "或使用访问令牌 (Token)")}
+                  </button>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>
+
+            <AnimatePresence initial={false}>
+              {cloudConnectError ? (
+                <motion.div
+                  key="cloud-connect-err"
+                  className="cloud-error-banner"
+                  role="alert"
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  transition={{ duration: 0.2 }}
+                >
+                  <WarningCircle size={16} weight="fill" />
+                  <span>{cloudConnectError}</span>
+                </motion.div>
+              ) : null}
+            </AnimatePresence>
+          </form>
+
+          <div className="cloud-connect-caveat" role="note">
+            <Info size={13} weight="fill" />
+            <span>
+              {t(
+                "Note: Strict cloud drives (115, Quark, Aliyun, Baidu) may block direct playback — enable /p/ proxy or use \"Open Source\" / a local player. Browser limits apply to MKV/AC3/HEVC.",
+                "提示：115、夸克、阿里、百度等网盘防盗链较严，如站内无法播放可开启代理（/p/）或点「打开源位置」/ 本地播放器；MKV、AC3、部分 H.265 受浏览器限制。",
+              )}
+            </span>
+          </div>
+        </motion.div>
+      ) : isCloud ? (
+        <div className="plugin-collector-split cloud-split">
+          <aside className="plugin-chat-sidebar cloud-sidebar">
+            <div className="plugin-chat-list">
+              <button
+                type="button"
+                className={`cloud-fav-btn${cloudPath === "/" ? " active" : ""}`}
+                onClick={() => void loadCloudDir("/", false, false)}
+              >
+                <FolderSimple size={15} weight={cloudPath === "/" ? "fill" : "regular"} />
+                <span className="cloud-fav-text">{t("Root (/)", "根目录 (/)")}</span>
+              </button>
+
+              {cloudFavorites.length > 0 ? (
+                <>
+                  <div className="cloud-sidebar-head" style={{ marginTop: 8 }}>
+                    <span>{t("Shortcuts", "快捷收藏")}</span>
+                  </div>
+                  {cloudFavorites.map((fav) => (
+                    <div className="cloud-fav-row" key={fav.path}>
+                      <button
+                        type="button"
+                        className={`cloud-fav-btn${cloudPath === fav.path ? " active" : ""}`}
+                        onClick={() => void loadCloudDir(fav.path, false, false)}
+                        title={fav.path}
+                      >
+                        <Star size={14} weight="fill" />
+                        <span className="cloud-fav-text">{fav.label}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="cloud-fav-remove"
+                        aria-label={t("Remove shortcut", "移除收藏")}
+                        title={t("Remove shortcut", "移除收藏")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleCloudToggleFavorite(fav.path);
+                        }}
+                      >
+                        <X size={12} weight="bold" />
+                      </button>
+                    </div>
+                  ))}
+                </>
+              ) : null}
+
+              <div className="cloud-sidebar-head" style={{ marginTop: 8 }}>
+                <span>{t("Mounts", "网盘挂载")}</span>
+              </div>
+              {cloudMounts.length > 0 ? (
+                cloudMounts.map((mount) => {
+                  const isActiveMount =
+                    cloudPath === mount.path || cloudPath.startsWith(`${mount.path}/`);
+                  return (
+                    <button
+                      type="button"
+                      key={mount.path}
+                      className={`plugin-chat-item cloud-mount-item${isActiveMount ? " active" : ""}`}
+                      onClick={() => void loadCloudDir(mount.path, false, false)}
+                      title={mount.path}
+                    >
+                      <span className="cloud-mount-row">
+                        <FolderSimple size={15} weight={isActiveMount ? "fill" : "regular"} />
+                        <span className="cloud-mount-name">{mount.name}</span>
+                      </span>
+                    </button>
+                  );
+                })
+              ) : (
+                <div className="cloud-sidebar-empty">
+                  {t(
+                    "No top-level mounts found yet.",
+                    "暂无顶层挂载目录。",
+                  )}
+                </div>
+              )}
+            </div>
+          </aside>
+
+          <section className="plugin-stage-main cloud-stage-main">
+            {/* Breadcrumb bar */}
+            <div className="cloud-breadcrumb-bar">
+              <nav className="cloud-breadcrumbs" aria-label={t("Directory path", "目录路径")}>
+                {cloudBreadcrumbs.map((crumb, idx) => {
+                  const isLast = idx === cloudBreadcrumbs.length - 1;
+                  const label = idx === 0 ? t("Root", "根目录") : crumb.label;
+                  return (
+                    <span key={crumb.path} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      {idx > 0 ? <span className="cloud-crumb-sep">/</span> : null}
+                      <button
+                        type="button"
+                        className={`cloud-crumb-btn${isLast ? " active" : ""}`}
+                        onClick={() => void loadCloudDir(crumb.path, false, false)}
+                        title={crumb.path}
+                      >
+                        {label}
+                      </button>
+                    </span>
+                  );
+                })}
+                {cloudRecursiveActive ? (
+                  <span className="cloud-recursive-badge">
+                    {t(`Expanded · ${visibleCloudMedia.length}`, `已展开 · ${visibleCloudMedia.length} 项`)}
+                  </span>
+                ) : null}
+              </nav>
+              <div className="cloud-crumb-actions">
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={cloudPath === "/" || cloudDirLoading}
+                  onClick={() => void loadCloudDir(parentCloudPath(cloudPath), false, false)}
+                >
+                  <ArrowLeft size={13} />
+                  <span>{t("Up", "返回上级")}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`btn ghost${isCurrentCloudFav ? " is-fav" : ""}`}
+                  disabled={cloudPath === "/"}
+                  onClick={() => void handleCloudToggleFavorite(cloudPath)}
+                >
+                  <Star size={13} weight={isCurrentCloudFav ? "fill" : "regular"} />
+                  <span>{isCurrentCloudFav ? t("Starred", "已收藏") : t("Star", "收藏")}</span>
+                </button>
+                <button
+                  type="button"
+                  className={`btn ghost${cloudRecursiveActive ? " is-fav" : ""}`}
+                  disabled={cloudDirLoading}
+                  onClick={() => void loadCloudDir(cloudPath, false, true)}
+                  title={t("Recursively list all media files inside subfolders", "递归展开当前目录下所有子文件夹内的媒体")}
+                >
+                  <Folders size={14} />
+                  <span>{t("Scan All", "扫描子目录")}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={cloudDirLoading}
+                  onClick={() => setCloudImportDirOpen(true)}
+                >
+                  <CloudArrowDown size={14} />
+                  <span>{t("Import Folder", "导入当前目录")}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost cloud-icon-btn"
+                  disabled={cloudDirLoading}
+                  aria-label={t("Refresh", "刷新")}
+                  title={t("Refresh directory", "刷新目录")}
+                  onClick={() => void loadCloudDir(cloudPath, true, false)}
+                >
+                  <ArrowsClockwise size={14} className={cloudDirLoading ? "spin" : undefined} />
+                </button>
+              </div>
+            </div>
+
+            {/* Unified 34px Toolbar */}
+            <div className="plugin-stage-toolbar cloud-toolbar">
+              <div className="cloud-toolbar-left">
+                {(["all", "video", "image"] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={`cinema-about-btn${mediaFilter === k ? " active" : ""}`}
+                    onClick={() => {
+                      setMediaFilter(k);
+                      setCloudPickedRefs([]);
+                      cloudLastPickedIdxRef.current = null;
+                      setCloudRenderLimit(CLOUD_PAGE_SIZE);
+                    }}
+                  >
+                    {k === "all" ? t("All", "全部") : k === "video" ? t("Videos", "视频") : t("Images", "图片")}
+                  </button>
+                ))}
+                <div className="cloud-group-toggle" role="radiogroup" aria-label={t("Group by", "分组方式")}>
+                  {(
+                    [
+                      { id: "folder", label: t("By Folder", "按文件夹") },
+                      { id: "month", label: t("By Month", "按月份") },
+                    ] as const
+                  ).map((opt) => {
+                    const active = cloudGroupBy === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={`cloud-group-btn${active ? " active" : ""}`}
+                        onClick={() => setCloudGroupBy(opt.id)}
+                      >
+                        {active ? (
+                          <motion.span
+                            layoutId="cloud-group-pill"
+                            className="cloud-group-pill"
+                            transition={{ type: "spring", stiffness: 440, damping: 34 }}
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        <span className="cloud-storage-label">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  disabled={unimportedCloudRefs.length === 0}
+                  onClick={() => {
+                    setCloudPickedRefs(allUnimportedCloudPicked ? [] : unimportedCloudRefs);
+                    cloudLastPickedIdxRef.current = null;
+                  }}
+                >
+                  {allUnimportedCloudPicked
+                    ? t("Clear Selection", "取消全选")
+                    : t("Select Unimported", "全选未入库")}
+                </button>
+              </div>
+
+              <div className="cloud-toolbar-right">
+                <div className="cloud-storage-toggle" role="radiogroup" aria-label={t("Storage mode", "保存模式")}>
+                  {(
+                    [
+                      {
+                        id: "index_only",
+                        label: t("Index Only", "仅建索引（省空间）"),
+                        title: t(
+                          "Save only covers & AI embeddings; stream or open source link when playing.",
+                          "不下载原文件，只存封面与 AI 画面索引，播放时直连或跳转 Alist",
+                        ),
+                      },
+                      {
+                        id: "store_original",
+                        label: t("Save Originals", "保存原片到本地"),
+                        title: t(
+                          "Backup full videos and photos to CineVec storage for offline playback.",
+                          "将原视频/原图备份到 CineVec 存储，断网也能播",
+                        ),
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const active = cloudStorageMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={`cloud-storage-btn${active ? " active" : ""}`}
+                        title={opt.title}
+                        onClick={() => setCloudStorageMode(opt.id)}
+                      >
+                        {active ? (
+                          <motion.span
+                            layoutId="cloud-storage-pill"
+                            className="cloud-storage-pill"
+                            transition={{ type: "spring", stiffness: 440, damping: 34 }}
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        <span className="cloud-storage-label">{opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={cloudPickedRefs.length === 0}
+                  onClick={() => void handleCloudImportSelected()}
+                >
+                  <CloudArrowDown size={14} />
+                  <span>
+                    {t(`Import Selected (${cloudPickedRefs.length})`, `导入所选 (${cloudPickedRefs.length})`)}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {/* Required subtle caveat notice line */}
+            <div className="plugin-caveat-note" role="note">
+              <Info size={13} weight="fill" />
+              <span>
+                {t(
+                  "Note: Cloud drives with strict hotlink checks (e.g. 115, Quark, Aliyun, Baidu) may return 403 on direct playback. Enable proxy (/p/) in OpenList/Alist, or use \"Open Source\" / a local player. Browser codec limits apply to MKV/AC3/HEVC.",
+                  "提示：115、夸克、阿里、百度等网盘防盗链较严，如站内无法直接播放，建议在 OpenList/Alist 开启代理（/p/），或点「打开源位置」/ 使用本地播放器观看；MKV、AC3、部分 H.265 编码受浏览器限制。",
+                )}
+              </span>
+            </div>
+
+            {/* Import Progress Console */}
+            {activeRun ? (
+              <PluginImportPipeline
+                run={activeRun}
+                pluginKind="cinealist"
+                onDismiss={() => setActiveRun(null)}
+              />
+            ) : null}
+
+            {/* Folder Cards (shown in normal folder-browse mode) */}
+            {!cloudRecursiveActive && cloudGroupBy === "folder" && cloudFolders.length > 0 ? (
+              <div className="cloud-folder-grid">
+                {cloudFolders.map((folder) => (
+                  <button
+                    key={folder.path}
+                    type="button"
+                    className="cloud-folder-card"
+                    onClick={() => void loadCloudDir(folder.path, false, false)}
+                    title={folder.name}
+                  >
+                    <span className="cloud-folder-icon">
+                      <FolderSimple size={18} weight="fill" />
+                    </span>
+                    <span className="cloud-folder-name">{folder.name}</span>
+                    <CaretRight size={14} className="cloud-folder-arrow" />
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            {/* 4-col Media Grid (Flat or Grouped by Folder/Month) / Loading / Empty State */}
+            {cloudDirLoading && cloudFolders.length === 0 && visibleCloudMedia.length === 0 ? (
+              <div className="cloud-empty-state">
+                <SpinnerGap size={26} className="spin" />
+                <strong>{t("Loading directory...", "正在读取目录...")}</strong>
+              </div>
+            ) : visibleCloudMedia.length > 0 ? (
+              cloudGroupedSections ? (
+                <div className="cloud-groups-wrap">
+                  {cloudGroupedSections.map((group) => {
+                    const groupUnimported = group.items
+                      .filter((m) => !m.already_imported)
+                      .map((m) => m.ref_id);
+                    const groupAllPicked =
+                      groupUnimported.length > 0 &&
+                      groupUnimported.every((id) => cloudPickedRefs.includes(id));
+                    return (
+                      <section className="cloud-group-section" key={group.key}>
+                        <div className="cloud-group-head">
+                          <div className="cloud-group-title-wrap">
+                            {group.kind === "month" ? (
+                              <CalendarBlank size={14} weight="fill" />
+                            ) : (
+                              <FolderSimple size={14} weight="fill" />
+                            )}
+                            <span className="cloud-group-title" title={group.label}>
+                              {group.label}
+                            </span>
+                            <span className="cloud-group-count">
+                              {t(`${group.items.length} items`, `${group.items.length} 项`)}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn ghost cloud-group-pick-btn"
+                            disabled={groupUnimported.length === 0}
+                            onClick={() => {
+                              setCloudPickedRefs((prev) => {
+                                if (groupAllPicked) {
+                                  const drop = new Set(groupUnimported);
+                                  return prev.filter((id) => !drop.has(id));
+                                }
+                                return Array.from(new Set([...prev, ...groupUnimported]));
+                              });
+                            }}
+                          >
+                            {groupAllPicked
+                              ? t("Clear Group", "取消本组")
+                              : group.kind === "month"
+                                ? t("Select Month", "全选本月")
+                                : t("Select Group", "全选本组")}
+                          </button>
+                        </div>
+                        <div className="hit-grid cloud-media-grid">
+                          {group.items.map(renderCloudMediaTile)}
+                        </div>
+                      </section>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="hit-grid cloud-media-grid">
+                  {displayedCloudMedia.map(renderCloudMediaTile)}
+                </div>
+              )
+            ) : cloudFolders.length === 0 || cloudRecursiveActive ? (
+              <div className="cloud-empty-state">
+                <FolderOpen size={30} weight="duotone" />
+                <strong>
+                  {cloudRecursiveActive
+                    ? t("No media found in subfolders", "子目录中未发现媒体文件")
+                    : t("This folder is empty", "当前目录暂无文件")}
+                </strong>
+                <p>
+                  {t(
+                    "Choose another directory from the sidebar or breadcrumb bar above.",
+                    "可以从左侧快捷目录或上方路径栏切换到其他文件夹。",
+                  )}
+                </p>
+              </div>
+            ) : cloudMedia.length > 0 ? (
+              <div className="cloud-empty-state">
+                <MagnifyingGlass size={26} />
+                <strong>{t("No matching media under current filter", "当前筛选条件下暂无媒体")}</strong>
+                <p>
+                  {t("Switch back to \"All\" to view all files in this directory.", "切换回「全部」即可查看当前目录下的所有媒体文件。")}
+                </p>
+              </div>
+            ) : null}
+            {visibleCloudMedia.length > cloudRenderLimit ? (
+              <div className="cloud-load-more">
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => setCloudRenderLimit((n) => n + CLOUD_PAGE_SIZE)}
+                >
+                  {t(
+                    `Load more (${visibleCloudMedia.length - cloudRenderLimit} remaining)`,
+                    `显示更多（还有 ${visibleCloudMedia.length - cloudRenderLimit} 项）`,
+                  )}
+                </button>
+              </div>
+            ) : null}
+          </section>
+        </div>
+      ) : null}
 
       {/* Collector Workspace: Step 1 Login Wizard OR Daily 3-Block Main UI */}
       {isCollector && !auth?.authenticated ? (
@@ -1153,25 +2663,13 @@ export default function PluginWorkspacePage() {
                     </div>
                   </div>
 
-                  {/* Active run progress bar */}
+                  {/* Active run progress console */}
                   {activeRun ? (
-                    <div className="plugin-run-card">
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-                        <strong>
-                          {activeRun.status === "running" ? <SpinnerGap size={13} className="spin" style={{ marginRight: 6 }} /> : null}
-                          {activeRun.step || activeRun.action_id}
-                        </strong>
-                        <span className="mono" style={{ fontSize: 12 }}>
-                          {Math.round((activeRun.progress || 0) * 100)}%
-                        </span>
-                      </div>
-                      <div className="plugin-progress-track">
-                        <div className="plugin-progress-fill" style={{ width: `${Math.max(4, Math.min(100, (activeRun.progress || 0) * 100))}%` }} />
-                      </div>
-                      {activeRun.logs.length > 0 ? (
-                        <pre className="plugin-log-box">{activeRun.logs.slice(-12).join("\n")}</pre>
-                      ) : null}
-                    </div>
+                    <PluginImportPipeline
+                      run={activeRun}
+                      pluginKind="cinegram"
+                      onDismiss={() => setActiveRun(null)}
+                    />
                   ) : null}
 
                   {/* Candidate Picker 4-col grid */}
@@ -1602,7 +3100,7 @@ export default function PluginWorkspacePage() {
             </section>
           </div>
         </div>
-      ) : (
+      ) : isCloud ? null : (
         /* Generic Schema-Driven Plugin Workspace */
         <div className="plugin-generic-layout">
           <div className="plugin-actions-row">
@@ -1638,6 +3136,86 @@ export default function PluginWorkspacePage() {
           ) : null}
         </div>
       )}
+
+      {/* CloudDrive Import Current Folder Confirm Modal */}
+      {cloudImportDirOpen ? (
+        <Portal>
+          <div className="modal-backdrop" onClick={() => setCloudImportDirOpen(false)}>
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={t("Import current folder", "导入当前目录")}
+              className="modal-card plugin-adv-modal cloud-modal"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <header className="modal-head">
+                <strong>{t("Import Current Folder", "导入当前目录")}</strong>
+                <button
+                  type="button"
+                  className="dock-icon-btn"
+                  onClick={() => setCloudImportDirOpen(false)}
+                  aria-label="Close"
+                >
+                  <X size={14} />
+                </button>
+              </header>
+              <div className="plugin-adv-body">
+                <div className="cloud-modal-path" title={cloudPath}>
+                  {cloudPath}
+                </div>
+                <label className="check-row" style={{ cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={cloudIncludeSubdirs}
+                    onChange={(e) => setCloudIncludeSubdirs(e.target.checked)}
+                  />
+                  <span>
+                    <strong>{t("Include subfolders", "包含子文件夹")}</strong>
+                    <small style={{ display: "block", opacity: 0.65 }}>
+                      {t(
+                        "Recursively scan and import media items inside nested folders.",
+                        "递归扫描并导入当前目录下的所有子文件夹媒体。",
+                      )}
+                    </small>
+                  </span>
+                </label>
+                <div className="cloud-modal-summary">
+                  {cloudStorageMode === "index_only" ? (
+                    <>
+                      <strong>{t("Current Mode: Index Only (Space Saver)", "当前模式：仅建索引（省空间）")}</strong>
+                      <div style={{ marginTop: 4, opacity: 0.82 }}>
+                        {t(
+                          "Only covers and AI embeddings are stored locally; original files stay on OpenList / Alist.",
+                          "不下载原文件，只保存封面与 AI 画面索引，播放时直连或跳转 Alist。",
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <strong>{t("Current Mode: Save Originals Locally", "当前模式：保存原片到本地")}</strong>
+                      <div style={{ marginTop: 4, opacity: 0.82 }}>
+                        {t(
+                          "Full original videos and photos will be backed up to CineVec storage.",
+                          "将原视频/原图备份到 CineVec 存储，断网也能播。",
+                        )}
+                      </div>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="panel-actions plugin-adv-foot">
+                <button type="button" className="btn ghost" onClick={() => setCloudImportDirOpen(false)}>
+                  {t("Cancel", "取消")}
+                </button>
+                <button type="button" className="btn primary" onClick={() => void handleCloudImportDirectory()}>
+                  <CloudArrowDown size={14} />
+                  <span>{t("Start Import", "开始导入")}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </Portal>
+      ) : null}
 
       {/* Manual Telegram Desktop Export (result.json) Import Modal */}
       {exportOpen ? (

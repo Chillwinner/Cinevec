@@ -667,6 +667,7 @@ class PluginHostService:
         def _worker() -> None:
             logs: list[str] = []
             result_data: Any = None
+            pipeline_data: dict[str, Any] | None = None
             status = "completed"
             step = "已完成"
             progress = 1.0
@@ -704,12 +705,29 @@ class PluginHostService:
                         msg = json.loads(line)
                         mtype = msg.get("type")
                         if mtype == "progress":
-                            progress = float(msg.get("progress", progress))
+                            p_val = float(msg.get("progress", progress))
+                            if p_val > 1.0:
+                                p_val = min(1.0, p_val / 100.0)
+                            progress = max(0.0, p_val)
                             step = str(msg.get("step") or step)
+                        elif mtype == "pipeline":
+                            raw_pipe = msg.get("data")
+                            if isinstance(raw_pipe, dict):
+                                pipeline_data = raw_pipe
+                                if isinstance(result_data, dict):
+                                    result_data = {**result_data, "pipeline": pipeline_data}
+                                else:
+                                    result_data = {"pipeline": pipeline_data}
                         elif mtype == "log":
                             logs.append(str(msg.get("message") or ""))
                         elif mtype == "result":
                             result_data = self._annotate_candidates(msg.get("data"))
+                            if (
+                                pipeline_data is not None
+                                and isinstance(result_data, dict)
+                                and "pipeline" not in result_data
+                            ):
+                                result_data = {**result_data, "pipeline": pipeline_data}
                         elif mtype == "error":
                             status = "failed"
                             step = str(msg.get("message") or "执行失败")

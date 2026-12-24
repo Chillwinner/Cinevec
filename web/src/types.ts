@@ -487,6 +487,36 @@ export type MarketplacePlugin = {
   enabled: boolean;
 };
 
+export type PluginPipelineStageId = "scan" | "download" | "upload" | "done";
+
+export type PluginPipelineStage = {
+  id: PluginPipelineStageId;
+  waiting: number;
+  running: number;
+  done: number;
+  failed: number;
+  skipped?: number;
+};
+
+export type PluginPipelineItem = {
+  id: string;
+  name: string;
+  stage: PluginPipelineStageId;
+  status: "waiting" | "running" | "completed" | "skipped" | "failed";
+  detail?: string;
+  bytes_done?: number;
+  bytes_total?: number;
+  error?: string;
+};
+
+export type PluginPipeline = {
+  source?: string;
+  total: number;
+  updated_at?: string;
+  stages: PluginPipelineStage[];
+  items: PluginPipelineItem[];
+};
+
 export type PluginRun = {
   id: string;
   plugin_id: string;
@@ -494,7 +524,7 @@ export type PluginRun = {
   status: "running" | "completed" | "failed" | "waiting_auth";
   progress: number;
   step: string;
-  result: Record<string, unknown> | null;
+  result: (Record<string, unknown> & { pipeline?: PluginPipeline }) | null;
   logs: string[];
   created_at: string;
   updated_at: string;
