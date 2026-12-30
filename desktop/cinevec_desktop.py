@@ -1,0 +1,226 @@
+"""CineVec Windows Portable Desktop Launcher.
+
+Double-click CineVec.exe to start the embedded FastAPI backend (pure local disk +
+SQLite + zero-daemon LocalNumpyVectorIndex) and open the native dark-titlebar
+WebView2 desktop window rendering the exact CineVec 3D Cinema UI. Closing the
+window gracefully stops the backend and all plugin daemons with zero orphan processes.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import os
+import socket
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+
+def _is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
+def _app_dir() -> Path:
+    """Directory where CineVec.exe lives (portable root for user data/)."""
+    if _is_frozen():
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def _bundle_dir() -> Path:
+    """Directory containing bundled read-only assets (web_dist, backend code)."""
+    if _is_frozen():
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            return Path(meipass).resolve()
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def _load_optional_env_file(env_file: Path) -> None:
+    if not env_file.is_file():
+        return
+    try:
+        for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = val
+    except Exception:
+        pass
+
+
+def _pick_free_port(preferred: int = 8008) -> int:
+    for port in (preferred, 18008, 28008, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind(("127.0.0.1", port))
+                return int(s.getsockname()[1])
+            except OSError:
+                continue
+    return preferred
+
+
+def _configure_environment(app_root: Path, bundle_root: Path, port: int) -> Path:
+    # Load optional user overrides from cinevec.env beside CineVec.exe
+    _load_optional_env_file(app_root / "cinevec.env")
+
+    data_dir = (app_root / "data").resolve()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    (data_dir / "store").mkdir(parents=True, exist_ok=True)
+    (data_dir / "work").mkdir(parents=True, exist_ok=True)
+    (data_dir / "models" / "insightface").mkdir(parents=True, exist_ok=True)
+
+    # Locate bundled web/dist
+    static_candidates = [
+        bundle_root / "web_dist",
+        app_root / "web_dist",
+        app_root / "web" / "dist",
+    ]
+    static_dir = next((p for p in static_candidates if (p / "index.html").is_file()), None)
+
+    os.environ["CINEVEC_LOAD_DOTENV"] = "0"
+    os.environ["PICA_LOAD_DOTENV"] = "0"
+    os.environ.setdefault("CINEVEC_HOST", "127.0.0.1")
+    os.environ["CINEVEC_PORT"] = str(port)
+    os.environ.setdefault("CINEVEC_SQLITE_PATH", str(data_dir / "pica.db"))
+    os.environ.setdefault("CINEVEC_WORK_DIR", str(data_dir / "work"))
+    os.environ.setdefault("CINEVEC_STORAGE_BACKEND", "local")
+    os.environ.setdefault("CINEVEC_STORAGE_LOCAL_DIR", str(data_dir / "store"))
+    os.environ.setdefault("CINEVEC_VECTOR_BACKEND", "local_numpy")
+    os.environ.setdefault("CINEVEC_LOCAL_VECTOR_PATH", str(data_dir / "vectors_local.db"))
+    os.environ.setdefault("CINEVEC_ENCODER_PRESET", "embeddinggemma2")
+    os.environ.setdefault("CINEVEC_ENCODER_URL", "http://127.0.0.1:8001")
+    os.environ.setdefault("CINEVEC_FACE_CACHE_DIR", str(data_dir / "models" / "insightface"))
+    os.environ.setdefault("CINEVEC_WORKER_ENABLED", "true")
+    if static_dir is not None:
+        os.environ["CINEVEC_STATIC_DIR"] = str(static_dir)
+
+    # Ensure backend package is importable when running from source
+    backend_dir = bundle_root / "backend"
+    if backend_dir.is_dir() and str(backend_dir) not in sys.path:
+        sys.path.insert(0, str(backend_dir))
+
+    return data_dir
+
+
+def _wait_for_health(url: str, timeout_seconds: float = 25.0) -> bool:
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=1.5) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception:
+            time.sleep(0.15)
+    return False
+
+
+def _apply_windows_dark_titlebar(window_title: str) -> None:
+    """Enable Windows 10/11 immersive dark titlebar so the frame matches CineVec's obsidian UI."""
+    if sys.platform != "win32":
+        return
+    try:
+        user32 = ctypes.windll.user32
+        dwmapi = ctypes.windll.dwmapi
+        for _ in range(30):
+            hwnd = user32.FindWindowW(None, window_title)
+            if hwnd:
+                val = ctypes.c_int(1)
+                # Attribute 20 (Win11 / Win10 20H1+), fallback 19 (older Win10)
+                dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val), ctypes.sizeof(val))
+                dwmapi.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(val), ctypes.sizeof(val))
+                break
+            time.sleep(0.1)
+    except Exception:
+        pass
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="CineVec Portable Desktop")
+    parser.add_argument("--port", type=int, default=8008, help="Preferred local port")
+    parser.add_argument("--headless-smoke", action="store_true", help="Start server, verify endpoints, and exit")
+    args = parser.parse_args()
+
+    app_root = _app_dir()
+    bundle_root = _bundle_dir()
+    port = _pick_free_port(args.port)
+    _configure_environment(app_root, bundle_root, port)
+
+    import uvicorn
+    from app.main import create_app
+
+    fastapi_app = create_app()
+    config = uvicorn.Config(
+        fastapi_app,
+        host="127.0.0.1",
+        port=port,
+        log_level="warning",
+        access_log=False,
+    )
+    server = uvicorn.Server(config)
+    server.install_signal_handlers = lambda: None  # type: ignore[method-assign]
+
+    server_thread = threading.Thread(target=server.run, name="cinevec-backend", daemon=True)
+    server_thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    if not _wait_for_health(f"{base_url}/api/health", timeout_seconds=30.0):
+        print("[CineVec] Backend failed to start within timeout.", file=sys.stderr)
+        server.should_exit = True
+        server_thread.join(timeout=5.0)
+        return 1
+
+    if args.headless_smoke:
+        try:
+            for ep in ("/", "/api/health", "/api/status", "/api/sources", "/api/plugins/marketplace"):
+                with urllib.request.urlopen(f"{base_url}{ep}", timeout=15.0) as r:
+                    if r.status != 200:
+                        raise RuntimeError(f"Endpoint {ep} returned HTTP {r.status}")
+            print(f"[CineVec] Headless smoke test PASSED on {base_url}")
+            exit_code = 0
+        except Exception as exc:
+            print(f"[CineVec] Headless smoke test FAILED: {exc}", file=sys.stderr)
+            exit_code = 1
+        finally:
+            server.should_exit = True
+            server_thread.join(timeout=8.0)
+        return exit_code
+
+    import webview
+
+    window_title = "CineVec"
+    window = webview.create_window(
+        title=window_title,
+        url=base_url,
+        width=1360,
+        height=860,
+        min_size=(1024, 680),
+        background_color="#0A0A0C",
+        text_select=True,
+    )
+
+    def _on_shown() -> None:
+        threading.Thread(target=_apply_windows_dark_titlebar, args=(window_title,), daemon=True).start()
+
+    window.events.shown += _on_shown
+
+    try:
+        webview.start(gui="edgechromium" if sys.platform == "win32" else None, debug=False)
+    finally:
+        server.should_exit = True
+        server_thread.join(timeout=8.0)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

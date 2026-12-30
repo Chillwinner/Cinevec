@@ -100,6 +100,13 @@
 
 **0 必填环境变量，开箱即用。** 默认内置 **SQLite + Milvus Lite + 纯本地磁盘存储（免 MinIO）+ EmbeddingGemma 2 + 3D 影院前端**（如需 MinIO 可加 `--profile minio` 启用）。
 
+### 🪟 方式零：Windows 绿色便携桌面版（免 Docker，双击 `CineVec.exe` 即用！）
+
+适合没有 NAS / 软路由、不想折腾 Docker 的 Windows PC 用户：
+1. 从 GitHub Releases（或 Actions 产物）下载 **`CineVec-Windows-Portable.zip`** 并解压；
+2. 双击文件夹里的 **`CineVec.exe`**，即刻弹出暗金深色标题栏原生桌面窗口（与 Web 端 100% 一致的 3D 影院界面），关闭窗口自动退出后台进程并释放全部内存；
+3. 数据库、本地媒体库与便携向量索引（`LocalNumpyVectorIndex`）全存在同级 `data/` 目录，拷走即可完整备份。本地构建命令：`python desktop/build_portable.py`。
+
 ### ⚡ 方式一：直接拉取 GHCR 预构建镜像（最快，免本地编译！）
 
 ```bash
@@ -235,6 +242,13 @@ CineVec 本体保持 **100% 纯净、轻量化、无绑定外部源** —— 所
 ---
 
 ## 📝 更新日志
+
+### 2026/12/30（`v1.8`）
+- **新增 Windows 绿色便携桌面版（免 Docker，双击 `CineVec.exe` 即用）**：
+  - 新增 `desktop/cinevec_desktop.py` 与一键打包脚本 `desktop/build_portable.py`，基于 Edge WebView2 + Windows 10/11 原生深色标题栏封装，与 Web 端共享同一套 3D 影院界面，关闭窗口自动优雅退出后端与插件守护进程、零进程残留；
+  - 新增免外部进程的便携本地向量库驱动 **`LocalNumpyVectorIndex`**（`CINEVEC_VECTOR_BACKEND=local_numpy`，SQLite + NumPy 精确余弦检索，彻底摆脱 Windows 原生环境对 Milvus 守护进程的依赖），并支持 FastAPI 单进程直出前端 SPA（`CINEVEC_STATIC_DIR`）；
+  - 新增 `.github/workflows/desktop-windows.yml`，支持自动编译并冒烟验证 `CineVec-Windows-Portable.zip`。
+- **Web 与桌面端暗金质感微调**：补齐自定义细暗金滚动条、暖金选区高亮与面板/搜索栏顶部微高光层次，消除桌面 WebView2 原生浅灰滚动条违和感。
 
 ### 2026/12/24（`v1.7`）
 - **默认存储切换为纯本地磁盘（免 MinIO）**：默认媒体与封面直接落盘至 `data/store`，MinIO 移入可选 `--profile minio`；全链路视频播放与缩略图改为分块流式响应，大幅降低常驻内存与 OOM 风险。

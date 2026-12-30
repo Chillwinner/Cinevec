@@ -20,6 +20,8 @@ telegram-plugin/
 web/node_modules/
 web/dist/
 web/.vite/
+dist/
+desktop/build_work/
 *.tsbuildinfo
 *.log
 .pytest_cache/

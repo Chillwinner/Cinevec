@@ -47,6 +47,7 @@ from app.infra.sampler import FFmpegFrameSampler
 from app.infra.sqlite_repos import SqliteMetadataRepository, SqliteTaskRepository
 from app.application.index_write_service import IndexWriteService
 from app.infra.encoders import PathBlockedEncoder
+from app.infra.local_vector_index import LocalNumpyVectorIndex
 from app.infra.milvus_lite import MilvusLiteIndex
 from app.infra.milvus_rest import MilvusRestIndex
 from app.infra.model_space import space_from_settings
@@ -139,8 +140,35 @@ def _build_milvus_rest_index(
     )
 
 
-# 可插拔向量库注册表：默认内置 milvus_lite，改 CINEVEC_VECTOR_BACKEND 可无缝切换 milvus_rest 或新增驱动（如 Qdrant / pgvector）
+def _build_local_numpy_index(
+    settings: Settings,
+    *,
+    model_id: str,
+    model_version: str,
+    dim: int | None,
+    preprocess_version: str,
+    auto_create: bool,
+):
+    raw_path = (os.environ.get("CINEVEC_LOCAL_VECTOR_PATH") or "").strip()
+    if raw_path:
+        vec_path = _resolve_under_backend(Path(raw_path))
+    else:
+        lite_raw = str(settings.milvus_lite_path or "data/milvus_lite.db").strip() or "data/milvus_lite.db"
+        vec_path = _resolve_under_backend(Path(lite_raw)).with_name("vectors_local.db")
+    return LocalNumpyVectorIndex(
+        vec_path,
+        profile=settings.vector_profile or "default",
+        model_id=model_id,
+        model_version=model_version,
+        dim=dim,
+        preprocess_version=preprocess_version,
+        auto_create=auto_create,
+    )
+
+
+# 可插拔向量库注册表：默认内置 milvus_lite，改 CINEVEC_VECTOR_BACKEND 可无缝切换 local_numpy / milvus_rest
 VECTOR_BACKEND_FACTORIES = {
+    "local_numpy": _build_local_numpy_index,
     "milvus_lite": _build_milvus_lite_index,
     "milvus_rest": _build_milvus_rest_index,
 }
@@ -725,6 +753,28 @@ def create_app(
             status_code=exc.status_code,
             content={"error": {"code": exc.code, "message": exc.message}},
         )
+
+    # 桌面便携版 / 单进程模式：当设置 CINEVEC_STATIC_DIR 指向 web/dist 时，由 FastAPI 直接托管前端 SPA
+    static_dir_raw = (os.environ.get("CINEVEC_STATIC_DIR") or "").strip()
+    if static_dir_raw:
+        static_root = Path(static_dir_raw).resolve()
+        index_html = static_root / "index.html"
+        if index_html.is_file():
+            from fastapi.responses import FileResponse
+            from fastapi.staticfiles import StaticFiles
+
+            assets_dir = static_root / "assets"
+            if assets_dir.is_dir():
+                app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="web_assets")
+
+            @app.get("/{full_path:path}", include_in_schema=False)
+            async def _serve_spa(full_path: str):
+                if full_path.startswith("api/") or full_path == "api":
+                    return JSONResponse(status_code=404, content={"error": {"code": "not_found", "message": "Not Found"}})
+                candidate = (static_root / full_path).resolve()
+                if full_path and static_root in candidate.parents and candidate.is_file():
+                    return FileResponse(str(candidate))
+                return FileResponse(str(index_html))
 
     return app
 

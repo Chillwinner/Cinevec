@@ -6827,3 +6827,60 @@ select.input option,
 .screening-fallback-actions .screening-fallback-primary:hover:not(:disabled) {
   background: linear-gradient(135deg, #f0d290 0%, #d4a853 100%);
 }
+
+/* ==========================================================================
+   Desktop & Web Tactile Luxury Polish (Dark-Gold Scrollbars & Glass Depth)
+   ========================================================================== */
+
+::selection {
+  background: rgba(212, 168, 83, 0.3);
+  color: #fff8eb;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(212, 168, 83, 0.24) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(247, 247, 247, 0.14);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  transition: background 0.18s ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(212, 168, 83, 0.45);
+  border: 1.5px solid transparent;
+  background-clip: padding-box;
+}
+
+.panel,
+.modal {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.065),
+    0 18px 48px -18px rgba(0, 0, 0, 0.65);
+}
+
+.director-dock {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 16px 44px -10px rgba(0, 0, 0, 0.72),
+    0 0 0 1px rgba(212, 168, 83, 0.08);
+}
+
+.hud-nav {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 10px 30px -10px rgba(0, 0, 0, 0.65);
+}

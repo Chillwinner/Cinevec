@@ -35,4 +35,4 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install --upgrade pip && pip install -r requirements.txt pytest httpx numpy
-      - run: CINEVEC_STORAGE_BACKEND=local python -m pytest tests/test_simplified_config_and_backends.py -q
+      - run: CINEVEC_STORAGE_BACKEND=local python -m pytest tests/test_simplified_config_and_backends.py tests/test_local_vector_index.py -q
