@@ -12,11 +12,24 @@ import argparse
 import ctypes
 import os
 import socket
+import subprocess
 import sys
 import threading
 import time
 import urllib.request
 from pathlib import Path
+
+if sys.platform == "win32":
+    # Ensure NO child process (ffmpeg, plugins, third-party tools) ever flashes a black console window
+    _ORIG_POPEN = subprocess.Popen
+    _NO_WIN = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+    class _SilentPopen(_ORIG_POPEN):  # type: ignore[misc,valid-type]
+        def __init__(self, *args, **kwargs):
+            kwargs.setdefault("creationflags", _NO_WIN)
+            super().__init__(*args, **kwargs)
+
+    subprocess.Popen = _SilentPopen  # type: ignore[misc]
 
 
 def _is_frozen() -> bool:

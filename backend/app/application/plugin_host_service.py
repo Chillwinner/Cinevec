@@ -658,6 +658,7 @@ class PluginHostService:
                 cwd=plugin["_install_dir"],
                 timeout=timeout,
                 shell=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
             )
         except subprocess.TimeoutExpired as exc:
             raise AppError("timeout", f"插件动作 {action_id} 执行超时。") from exc
@@ -794,6 +795,7 @@ class PluginHostService:
                     env=env,
                     cwd=plugin["_install_dir"],
                     shell=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
                 )
                 with self._lock:
                     self._active_runs[f"{plugin_id}:{run_id}"] = proc
@@ -943,6 +945,7 @@ class PluginHostService:
                 env=env,
                 cwd=plugin["_install_dir"],
                 shell=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0,
             )
             self._daemons[plugin_id] = proc
             self._daemon_logs[plugin_id] = [f"[host] daemon started (pid={proc.pid})"]

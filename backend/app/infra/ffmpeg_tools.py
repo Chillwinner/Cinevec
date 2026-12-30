@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -37,10 +38,13 @@ def resolve_ffmpeg(settings: Settings | None = None) -> str:
     )
 
 
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
 def ffmpeg_status(settings: Settings | None = None) -> dict:
     try:
         exe = resolve_ffmpeg(settings)
-        result = subprocess.run([exe, "-version"], capture_output=True, text=True, check=False, timeout=10)
+        result = subprocess.run([exe, "-version"], capture_output=True, text=True, check=False, timeout=10, creationflags=_NO_WINDOW)
         line = (result.stdout or result.stderr or "").splitlines()
         version = line[0] if line else "ok"
         return {"status": "ok", "message": f"已解析到 FFmpeg：{version}", "path": exe}
@@ -57,6 +61,7 @@ def probe_video(path: Path, settings: Settings | None = None) -> VideoInfo:
             text=True,
             check=False,
             timeout=25,
+            creationflags=_NO_WINDOW,
         )
     except subprocess.TimeoutExpired as exc:
         from app.domain.errors import AppError
@@ -124,7 +129,7 @@ def extract_png_at(
     )
     # -ss 放在输入前做快速定位；单帧管道输出，避免一次抽出全部帧。
     try:
-        result = subprocess.run(cmd, capture_output=True, check=False, timeout=45)
+        result = subprocess.run(cmd, capture_output=True, check=False, timeout=45, creationflags=_NO_WINDOW)
     except subprocess.TimeoutExpired as exc:
         from app.domain.errors import AppError
 
@@ -185,7 +190,7 @@ def extract_frames_streaming(
             ]
         )
         try:
-            res = subprocess.run(cmd, capture_output=True, check=False, timeout=180)
+            res = subprocess.run(cmd, capture_output=True, check=False, timeout=180, creationflags=_NO_WINDOW)
         except subprocess.TimeoutExpired:
             return []
         if res.returncode != 0 or not res.stdout:
