@@ -144,14 +144,29 @@ def _apply_windows_dark_titlebar(window_title: str) -> None:
         pass
 
 
+def _ensure_stdio(log_path: Path) -> None:
+    """In PyInstaller --windowed mode, sys.stdout/sys.stderr are None.
+    Libraries like uvicorn/logging call .isatty()/.write() on them, so bind them to a log file.
+    """
+    if sys.stdout is None or sys.stderr is None:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(log_path, "a", encoding="utf-8", buffering=1)
+        if sys.stdout is None:
+            sys.stdout = fh  # type: ignore[assignment]
+        if sys.stderr is None:
+            sys.stderr = fh  # type: ignore[assignment]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="CineVec Portable Desktop")
     parser.add_argument("--port", type=int, default=8008, help="Preferred local port")
     parser.add_argument("--headless-smoke", action="store_true", help="Start server, verify endpoints, and exit")
+    parser.add_argument("--gui-smoke", action="store_true", help="Open real WebView2 window, wait for load, then exit")
     args = parser.parse_args()
 
     app_root = _app_dir()
     bundle_root = _bundle_dir()
+    _ensure_stdio(app_root / "data" / "desktop.log")
     port = _pick_free_port(args.port)
     _configure_environment(app_root, bundle_root, port)
 
@@ -163,6 +178,7 @@ def main() -> int:
         fastapi_app,
         host="127.0.0.1",
         port=port,
+        log_config=None,
         log_level="warning",
         access_log=False,
     )
@@ -213,12 +229,28 @@ def main() -> int:
 
     window.events.shown += _on_shown
 
+    gui_smoke_ok = {"loaded": False}
+    if args.gui_smoke:
+        def _on_loaded() -> None:
+            gui_smoke_ok["loaded"] = True
+            def _close_later() -> None:
+                time.sleep(1.5)
+                try:
+                    window.destroy()
+                except Exception:
+                    pass
+            threading.Thread(target=_close_later, daemon=True).start()
+
+        window.events.loaded += _on_loaded
+
     try:
         webview.start(gui="edgechromium" if sys.platform == "win32" else None, debug=False)
     finally:
         server.should_exit = True
         server_thread.join(timeout=8.0)
 
+    if args.gui_smoke and not gui_smoke_ok["loaded"]:
+        return 1
     return 0
 
 
