@@ -18,24 +18,6 @@ const CLOUD_PRESETS: Record<
   CloudProviderId,
   { labelZh: string; labelEn: string; model: string; endpoint: string; dim: string; keyUrl: string; keyHint: string }
 > = {
-  dashscope: {
-    labelZh: "阿里云百炼 DashScope（国内直连推荐 · 1024维）",
-    labelEn: "Aliyun DashScope (multimodal-embedding-v1 · 1024d)",
-    model: "multimodal-embedding-v1",
-    endpoint: "https://dashscope.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding",
-    dim: "1024",
-    keyUrl: "https://bailian.console.aliyun.com/?apiKey=1",
-    keyHint: "sk-xxxxxxxxxxxxxxxx",
-  },
-  volcengine: {
-    labelZh: "火山方舟 · 豆包视觉向量（国内直连）",
-    labelEn: "Volcengine Ark (doubao-embedding-vision)",
-    model: "doubao-embedding-vision-251215",
-    endpoint: "https://ark.cn-beijing.volces.com/api/v3/embeddings/multimodal",
-    dim: "2048",
-    keyUrl: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey",
-    keyHint: "填写火山方舟 API Key",
-  },
   jina: {
     labelZh: "Jina AI · jina-clip-v2（全球 89 语言 · 高免费额度）",
     labelEn: "Jina AI (jina-clip-v2 · 1024d · generous free tier)",
@@ -64,13 +46,31 @@ const CLOUD_PRESETS: Record<
     keyHint: "pa-xxxxxxxxxxxxxxxx",
   },
   openai_compat: {
-    labelZh: "自定义 OpenAI 兼容 / HuggingFace 中转接口",
+    labelZh: "自定义 OpenAI 兼容 / HuggingFace 接口",
     labelEn: "Custom OpenAI-Compatible / HuggingFace Endpoint",
     model: "",
     endpoint: "",
     dim: "1024",
     keyUrl: "https://huggingface.co/settings/tokens",
     keyHint: "hf_... 或 sk-...",
+  },
+  dashscope: {
+    labelZh: "阿里云百炼 DashScope（国内直连 · 1024维）",
+    labelEn: "Aliyun DashScope (multimodal-embedding-v1 · 1024d · CN)",
+    model: "multimodal-embedding-v1",
+    endpoint: "https://dashscope.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding",
+    dim: "1024",
+    keyUrl: "https://bailian.console.aliyun.com/?apiKey=1",
+    keyHint: "sk-xxxxxxxxxxxxxxxx",
+  },
+  volcengine: {
+    labelZh: "火山方舟 · 豆包视觉向量（国内直连）",
+    labelEn: "Volcengine Ark (doubao-embedding-vision · CN)",
+    model: "doubao-embedding-vision-251215",
+    endpoint: "https://ark.cn-beijing.volces.com/api/v3/embeddings/multimodal",
+    dim: "2048",
+    keyUrl: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey",
+    keyHint: "填写火山方舟 API Key",
   },
 };
 import { useI18n } from "../i18n";
@@ -96,11 +96,11 @@ export default function FirstRunSetupGate() {
   const [manualOpen, setManualOpen] = useState(false);
   const [tab, setTab] = useState<SetupTab>("cloud");
 
-  // Cloud API state (DashScope / Volcengine / Jina / OpenRouter / Voyage / OpenAI-compatible)
-  const [cloudProvider, setCloudProvider] = useState<CloudProviderId>("dashscope");
+  // Cloud API state (Global providers first: Jina / OpenRouter / Voyage / Custom, then CN: DashScope / Volcengine)
+  const [cloudProvider, setCloudProvider] = useState<CloudProviderId>("jina");
   const [cloudApiKey, setCloudApiKey] = useState("");
-  const [cloudModel, setCloudModel] = useState("multimodal-embedding-v1");
-  const [cloudEndpoint, setCloudEndpoint] = useState("");
+  const [cloudModel, setCloudModel] = useState("jina-clip-v2");
+  const [cloudEndpoint, setCloudEndpoint] = useState("https://api.jina.ai/v1/embeddings");
   const [cloudDim, setCloudDim] = useState("1024");
 
   // Local ONNX state

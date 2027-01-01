@@ -26,18 +26,6 @@ from app.domain.errors import DependencyError, NotConfiguredError
 from app.infra.redact import redact
 
 CLOUD_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
-    "dashscope": {
-        "label": "阿里云百炼 DashScope",
-        "endpoint": "https://dashscope.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding",
-        "model": "multimodal-embedding-v1",
-        "dim": 1024,
-    },
-    "volcengine": {
-        "label": "火山方舟（豆包视觉向量）",
-        "endpoint": "https://ark.cn-beijing.volces.com/api/v3/embeddings/multimodal",
-        "model": "doubao-embedding-vision-251215",
-        "dim": 2048,
-    },
     "jina": {
         "label": "Jina AI (jina-clip-v2)",
         "endpoint": "https://api.jina.ai/v1/embeddings",
@@ -61,6 +49,18 @@ CLOUD_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
         "endpoint": "",
         "model": "",
         "dim": 1024,
+    },
+    "dashscope": {
+        "label": "阿里云百炼 DashScope",
+        "endpoint": "https://dashscope.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding",
+        "model": "multimodal-embedding-v1",
+        "dim": 1024,
+    },
+    "volcengine": {
+        "label": "火山方舟（豆包视觉向量）",
+        "endpoint": "https://ark.cn-beijing.volces.com/api/v3/embeddings/multimodal",
+        "model": "doubao-embedding-vision-251215",
+        "dim": 2048,
     },
 }
 
