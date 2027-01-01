@@ -12,7 +12,67 @@ import {
   Warning,
   X,
 } from "@phosphor-icons/react";
-import { api, type SetupStatus } from "../api";
+import { api, type CloudProviderId, type SetupStatus } from "../api";
+
+const CLOUD_PRESETS: Record<
+  CloudProviderId,
+  { labelZh: string; labelEn: string; model: string; endpoint: string; dim: string; keyUrl: string; keyHint: string }
+> = {
+  dashscope: {
+    labelZh: "阿里云百炼 DashScope（国内直连推荐 · 1024维）",
+    labelEn: "Aliyun DashScope (multimodal-embedding-v1 · 1024d)",
+    model: "multimodal-embedding-v1",
+    endpoint: "https://dashscope.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding",
+    dim: "1024",
+    keyUrl: "https://bailian.console.aliyun.com/?apiKey=1",
+    keyHint: "sk-xxxxxxxxxxxxxxxx",
+  },
+  volcengine: {
+    labelZh: "火山方舟 · 豆包视觉向量（国内直连）",
+    labelEn: "Volcengine Ark (doubao-embedding-vision)",
+    model: "doubao-embedding-vision-251215",
+    endpoint: "https://ark.cn-beijing.volces.com/api/v3/embeddings/multimodal",
+    dim: "2048",
+    keyUrl: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey",
+    keyHint: "填写火山方舟 API Key",
+  },
+  jina: {
+    labelZh: "Jina AI · jina-clip-v2（全球 89 语言 · 高免费额度）",
+    labelEn: "Jina AI (jina-clip-v2 · 1024d · generous free tier)",
+    model: "jina-clip-v2",
+    endpoint: "https://api.jina.ai/v1/embeddings",
+    dim: "1024",
+    keyUrl: "https://jina.ai/embeddings/",
+    keyHint: "jina_xxxxxxxxxxxxxxxx",
+  },
+  openrouter: {
+    labelZh: "OpenRouter（多模型聚合 · Cohere Embed v4 等）",
+    labelEn: "OpenRouter (cohere/embed-v4 & multimodal models)",
+    model: "cohere/embed-v4",
+    endpoint: "https://openrouter.ai/api/v1/embeddings",
+    dim: "1536",
+    keyUrl: "https://openrouter.ai/keys",
+    keyHint: "sk-or-v1-xxxxxxxxxxxxxxxx",
+  },
+  voyage: {
+    labelZh: "Voyage AI · voyage-multimodal-3（高精度多模态）",
+    labelEn: "Voyage AI (voyage-multimodal-3 · 1024d)",
+    model: "voyage-multimodal-3",
+    endpoint: "https://api.voyageai.com/v1/multimodalembeddings",
+    dim: "1024",
+    keyUrl: "https://dash.voyageai.com/api-keys",
+    keyHint: "pa-xxxxxxxxxxxxxxxx",
+  },
+  openai_compat: {
+    labelZh: "自定义 OpenAI 兼容 / HuggingFace 中转接口",
+    labelEn: "Custom OpenAI-Compatible / HuggingFace Endpoint",
+    model: "",
+    endpoint: "",
+    dim: "1024",
+    keyUrl: "https://huggingface.co/settings/tokens",
+    keyHint: "hf_... 或 sk-...",
+  },
+};
 import { useI18n } from "../i18n";
 import { Portal } from "./ui";
 
@@ -36,8 +96,8 @@ export default function FirstRunSetupGate() {
   const [manualOpen, setManualOpen] = useState(false);
   const [tab, setTab] = useState<SetupTab>("cloud");
 
-  // Cloud API state (DashScope / OpenAI-compatible)
-  const [cloudProvider, setCloudProvider] = useState<"dashscope" | "openai_compat">("dashscope");
+  // Cloud API state (DashScope / Volcengine / Jina / OpenRouter / Voyage / OpenAI-compatible)
+  const [cloudProvider, setCloudProvider] = useState<CloudProviderId>("dashscope");
   const [cloudApiKey, setCloudApiKey] = useState("");
   const [cloudModel, setCloudModel] = useState("multimodal-embedding-v1");
   const [cloudEndpoint, setCloudEndpoint] = useState("");
@@ -314,38 +374,46 @@ export default function FirstRunSetupGate() {
 
               <div className="setup-cloud-grid">
                 <label className="field">
-                  <span>{t("Provider", "接口格式")}</span>
+                  <span>{t("Platform Preset", "选择平台预设")}</span>
                   <select
                     className="input"
                     value={cloudProvider}
                     onChange={(e) => {
-                      const next = e.target.value as "dashscope" | "openai_compat";
+                      const next = e.target.value as CloudProviderId;
+                      const p = CLOUD_PRESETS[next];
                       setCloudProvider(next);
-                      if (next === "dashscope") {
-                        setCloudModel("multimodal-embedding-v1");
-                        setCloudEndpoint("");
-                        setCloudDim("1024");
-                      } else {
-                        setCloudModel("jina-clip-v2");
-                        setCloudEndpoint("https://api.jina.ai/v1/embeddings");
-                        setCloudDim("1024");
-                      }
+                      setCloudModel(p.model);
+                      setCloudEndpoint(next === "openai_compat" ? "" : p.endpoint);
+                      setCloudDim(p.dim);
                     }}
                     disabled={busy}
                   >
-                    <option value="dashscope">{t("Aliyun DashScope (multimodal-embedding-v1 · 1024d)", "阿里云百炼 DashScope（默认推荐 · 1024维）")}</option>
-                    <option value="openai_compat">{t("OpenAI-Compatible Multimodal API (Custom URL)", "OpenAI 兼容多模态接口（自定义地址 / 模型）")}</option>
+                    {(Object.keys(CLOUD_PRESETS) as CloudProviderId[]).map((pid) => (
+                      <option key={pid} value={pid}>
+                        {t(CLOUD_PRESETS[pid].labelEn, CLOUD_PRESETS[pid].labelZh)}
+                      </option>
+                    ))}
                   </select>
                 </label>
 
                 <label className="field">
-                  <span>API Key {status.cloud_api_key_configured ? t("(saved)", "（已保存，留空不改需重填以验证）") : ""}</span>
+                  <span style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                    <span>API Key {status.cloud_api_key_configured ? t("(saved)", "（已保存）") : ""}</span>
+                    <a
+                      href={CLOUD_PRESETS[cloudProvider].keyUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ fontSize: 11, color: "#e5c17b", textDecoration: "none" }}
+                    >
+                      {t("Get API Key ↗", "获取 Key ↗")}
+                    </a>
+                  </span>
                   <input
                     className="input"
                     type="password"
                     value={cloudApiKey}
                     onChange={(e) => setCloudApiKey(e.target.value)}
-                    placeholder={cloudProvider === "dashscope" ? "sk-xxxxxxxxxxxxxxxx" : "sk-..."}
+                    placeholder={CLOUD_PRESETS[cloudProvider].keyHint}
                     autoComplete="new-password"
                     disabled={busy}
                   />
@@ -357,22 +425,18 @@ export default function FirstRunSetupGate() {
                     className="input"
                     value={cloudModel}
                     onChange={(e) => setCloudModel(e.target.value)}
-                    placeholder="multimodal-embedding-v1"
+                    placeholder={CLOUD_PRESETS[cloudProvider].model || "model-name"}
                     disabled={busy}
                   />
                 </label>
 
                 <label className="field">
-                  <span>{t("Endpoint URL (optional for DashScope)", "接口地址（百炼留空自动使用官方地址）")}</span>
+                  <span>{t("Endpoint URL (auto-filled for presets)", "接口地址（预设已自动填好，可按需修改）")}</span>
                   <input
                     className="input"
                     value={cloudEndpoint}
                     onChange={(e) => setCloudEndpoint(e.target.value)}
-                    placeholder={
-                      cloudProvider === "dashscope"
-                        ? "https://dashscope.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding"
-                        : "https://api.example.com/v1/embeddings"
-                    }
+                    placeholder={CLOUD_PRESETS[cloudProvider].endpoint || "https://api.example.com/v1/embeddings"}
                     disabled={busy}
                   />
                 </label>

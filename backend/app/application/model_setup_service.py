@@ -251,10 +251,12 @@ def _active_model_info(settings, cfg: dict[str, Any]) -> tuple[str, str, str]:
     if mode == "local_onnx":
         return "local_onnx", LOCAL_ONNX_MODEL_KEY, "本地内置 Chinese-CLIP ViT-B/16 (ONNX · 512维)"
     if mode == "cloud_api":
+        from app.infra.cloud_embedding import CLOUD_PROVIDER_PRESETS
+
         provider = str(cfg.get("cloud_provider") or os.environ.get("CINEVEC_CLOUD_PROVIDER") or "dashscope")
         model = str(cfg.get("cloud_model") or os.environ.get("CINEVEC_CLOUD_MODEL") or "multimodal-embedding-v1")
         dim = int(cfg.get("cloud_dim") or settings.model_dim or 1024)
-        pname = "阿里云百炼" if provider == "dashscope" else "云端 API"
+        pname = str((CLOUD_PROVIDER_PRESETS.get(provider) or {}).get("label") or provider)
         return "cloud_api", f"cloud_{provider}:{model}:{dim}", f"{pname} · {model} ({dim}维)"
     family = (settings.model_family or "embeddinggemma2").strip() or "embeddinggemma2"
     dim = int(settings.model_dim or 768)
@@ -536,25 +538,22 @@ def connect_cloud_setup(
     face_enabled: bool | None = None,
     confirm_model_switch: bool = False,
 ) -> dict[str, Any]:
-    from app.infra.cloud_embedding import CloudMultimodalVisualEncoder, DASHSCOPE_DEFAULT_ENDPOINT, DASHSCOPE_DEFAULT_MODEL
+    from app.infra.cloud_embedding import CLOUD_PROVIDER_PRESETS, CloudMultimodalVisualEncoder
     from app.infra.config import Settings
 
     _apply_face_setting(app, face_enabled)
 
     clean_provider = (provider or "dashscope").strip().lower()
-    if clean_provider not in {"dashscope", "openai_compat"}:
+    if clean_provider not in CLOUD_PROVIDER_PRESETS:
         clean_provider = "openai_compat"
+    preset = CLOUD_PROVIDER_PRESETS[clean_provider]
     clean_key = (api_key or "").strip()
     if not clean_key:
         raise AppError("invalid", "请填写 API Key。", status_code=400)
-    clean_endpoint = (endpoint or "").strip()
-    clean_model = (model or "").strip()
-    if clean_provider == "dashscope":
-        clean_endpoint = clean_endpoint or DASHSCOPE_DEFAULT_ENDPOINT
-        clean_model = clean_model or DASHSCOPE_DEFAULT_MODEL
-    else:
-        if not clean_endpoint or not clean_model:
-            raise AppError("invalid", "OpenAI 兼容接口需要填写接口地址（Endpoint）和模型名（Model）。", status_code=400)
+    clean_endpoint = (endpoint or "").strip() or str(preset["endpoint"])
+    clean_model = (model or "").strip() or str(preset["model"])
+    if not clean_endpoint or not clean_model:
+        raise AppError("invalid", "自定义接口需要填写接口地址（Endpoint）和模型名（Model）。", status_code=400)
 
     # 实际发一次轻量探针请求验证 API Key，并自动获取真实向量维度
     probe_enc = CloudMultimodalVisualEncoder(

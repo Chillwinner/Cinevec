@@ -267,9 +267,10 @@ cd web && npm install && npm run dev
 ## 📝 Changelog
 
 ### 2027/01/01 (`v1.9`)
-- **True Out-of-the-Box Desktop Experience: Built-In ONNX Encoder + Mandatory First-Run Setup Gate**:
-  - Bundled `onnxruntime` into `CineVec.exe` (zero Docker, zero PyTorch) and added a mandatory first-run setup modal that locks the app until a multimodal model is initialized — supporting one-click local download of `Chinese-CLIP ViT-B/16` ONNX (~720 MB, HuggingFace / CN mirror toggle, live progress bar, instant hot-reload) or connecting an existing remote encoder server;
-  - Added prominent model-lock warnings in both the setup gate and Settings reminding users **not to switch models after indexing** (with an explicit confirmation guard when indexed assets already exist).
+- **Beginner-Ready Windows Portable Desktop Edition**:
+  - Added a mandatory **Two-Model First-Run Setup Gate** with prominent warnings **not to swap vector models after indexing** (backed by a backend model-lock guard);
+  - **1. Multimodal Vector Model (3 choices)**: (a) **Cloud API Key (0 download, 0 MB local model RAM)** with 6 built-in presets — **Aliyun DashScope, Volcengine Ark, Jina AI, OpenRouter, Voyage AI, and Custom OpenAI-Compatible / HuggingFace** (auto-verifies key & detects vector dimension); (b) **Built-in Local ONNX** (`Chinese-CLIP ViT-B/16`, bundled `onnxruntime`, one-click download with mirror toggle & live progress); (c) **Self-Hosted Remote Encoder** (GPU PC / Docker);
+  - **2. Independent Face Recognition Toggle**: Clearly exposes the separate local InsightFace `buffalo_sc` (~15 MB) model so users can enable or disable face clustering on first launch.
 
 ### 2026/12/30 (`v1.8`)
 - **Windows Portable Desktop Edition (`CineVec.exe`, Zero Docker)**:

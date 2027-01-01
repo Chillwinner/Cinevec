@@ -762,7 +762,7 @@ export const api = {
       body: JSON.stringify(body),
     }),
   setupConnectCloud: (body: {
-    provider: "dashscope" | "openai_compat";
+    provider: CloudProviderId;
     api_key: string;
     model?: string;
     endpoint?: string;
@@ -776,6 +776,14 @@ export const api = {
     }),
 };
 
+export type CloudProviderId =
+  | "dashscope"
+  | "volcengine"
+  | "jina"
+  | "openrouter"
+  | "voyage"
+  | "openai_compat";
+
 export type SetupStatus = {
   desktop_mode: boolean;
   setup_required: boolean;
@@ -786,7 +794,7 @@ export type SetupStatus = {
   active_model_key: string;
   active_model_label: string;
   remote_url: string;
-  cloud_provider: "dashscope" | "openai_compat";
+  cloud_provider: CloudProviderId;
   cloud_model: string;
   cloud_endpoint: string;
   cloud_dim: number;
