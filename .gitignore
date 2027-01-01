@@ -17,6 +17,7 @@ demo-output/
 *.session
 *.session-journal
 telegram-plugin/
+demo-edition/
 web/node_modules/
 web/dist/
 web/.vite/

@@ -11,12 +11,16 @@ Describe a scene in plain English (or 100+ languages), paste a screenshot with `
 
 🌐 **English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
 
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-gundyr.com%2Fcinevec-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white)](https://gundyr.com/cinevec/)
 [![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=for-the-badge&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
 [![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
 [![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://ai.google.dev/)
 [![Milvus Lite / v2](https://img.shields.io/badge/Vector%20DB-Milvus%20Lite%20%2F%20v2-00A1EA?style=for-the-badge)](https://milvus.io/)
 [![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+
+### 🌐 [Try Live Demo Online → `https://gundyr.com/cinevec/`](https://gundyr.com/cinevec/)
+<sub>Read-only online demo powered by <b>EmbeddingGemma 2</b> + CC-BY / Public Domain media — explore 3D Cinema, Semantic Galaxy, Plot Search & Clustered People with zero install.</sub>
 
 [🚀 Quickstart](#-quick-deployment-30-seconds) • [✨ Features](#-key-features) • [🖼️ Gallery](#️-visual-showcase) • [🧩 Plugins](#-extensible-plugin-marketplace) • [🧱 Architecture](#-lego-block-architecture) • [⌨️ Shortcuts](#️-keyboard-shortcuts) • [⚙️ Specs](#️-hardware-specs--why-embeddinggemma-2)
 

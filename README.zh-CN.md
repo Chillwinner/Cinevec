@@ -11,12 +11,16 @@
 
 🌐 [English](README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
 
+[![在线演示](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E6%BC%94%E7%A4%BA-gundyr.com%2Fcinevec-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white)](https://gundyr.com/cinevec/)
 [![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=for-the-badge&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
 [![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
 [![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://ai.google.dev/)
 [![Milvus Lite / v2](https://img.shields.io/badge/Vector%20DB-Milvus%20Lite%20%2F%20v2-00A1EA?style=for-the-badge)](https://milvus.io/)
 [![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+
+### 🌐 [立即体验在线演示 → `https://gundyr.com/cinevec/`](https://gundyr.com/cinevec/)
+<sub>免部署只读体验版，搭载 <b>EmbeddingGemma 2</b> 与开源/公有领域素材，直接体验 3D 影院、语义星海、剧情检索与人物聚类。</sub>
 
 [🚀 30 秒部署](#-30-秒快速部署) • [✨ 核心功能](#-核心功能) • [🖼️ 界面预览](#️-界面预览) • [🧩 插件市场](#-可扩展插件市场) • [🧱 系统架构](#-乐高积木式架构) • [⌨️ 快捷键](#️-常用快捷键) • [⚙️ 硬件需求](#️-推荐配置与-embeddinggemma-2)
 
