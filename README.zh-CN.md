@@ -244,9 +244,9 @@ CineVec 本体保持 **100% 纯净、轻量化、无绑定外部源** —— 所
 ## 📝 更新日志
 
 ### 2027/01/01（`v1.9`）
-- **Windows 便携版全面升级为新手「打开即用」版本**：
-  - 首次打开自动弹出**双模型必做初始化门禁**（未完成配置前锁定不可跳过），并醒目提示**「选定向量模型建库后请勿随意更换，否则旧索引将失效」**；
-  - **一、多模态向量模型 3 选 1**：① **云端 API Key（推荐 · 0 下载 / 0 本地内存）**，内置 **阿里云百炼（DashScope）、火山方舟（豆包）、Jina AI、OpenRouter、Voyage AI、自定义 OpenAI 兼容 / HuggingFace** 6 大平台预设（附直达获取 Key 入口，验证通过自动识别维度秒解锁）；② **本地内置 ONNX 离线模型**（`Chinese-CLIP ViT-B/16`，`CineVec.exe` 内置 `onnxruntime`，一键下载支持国内镜像与实时进度条）；③ **连接自建显卡机 / Docker 编码服务**；
+- **Windows 便携版全面升级为新手「打开即用」版本（瘦身至 ~101 MB）**：
+  - 首次打开自动弹出**双模型必做初始化门禁**（未完成接入前锁定不可跳过），并醒目提示**「选定向量模型建库后请勿随意更换，否则旧索引将失效」**，同时给出基于多模态检索排名的推荐梯队（最低建议达到 `EmbeddingGemma 2` 量级）；
+  - **一、多模态向量模型 2 选 1**：① **云端 API Key（推荐 · 0 下载 / 0 本地内存）**，海外置顶、国内在下，内置 **Google Gemini (`gemini-embedding-2`)、Voyage AI (`voyage-multimodal-3.5`)、OpenRouter (`cohere/embed-v4`)、Jina AI (`jina-clip-v2`)、自定义 OpenAI 兼容/HuggingFace、阿里云百炼 (`qwen3-vl-embedding`)、火山方舟 (`doubao-embedding-vision`)** 7 大平台预设；② **连接自建编码服务（默认 `8081` 端口，如 `EmbeddingGemma 2`）**；
   - **二、人脸识别模型独立开关**：明确展示第二套本地轻模型（`InsightFace buffalo_sc`，约 15 MB），不需要按脸搜人可直接关闭省内存。
 
 ### 2026/12/30（`v1.8`）

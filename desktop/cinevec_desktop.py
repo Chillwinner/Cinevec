@@ -112,7 +112,7 @@ def _configure_environment(app_root: Path, bundle_root: Path, port: int) -> Path
     os.environ.setdefault("CINEVEC_VECTOR_BACKEND", "local_numpy")
     os.environ.setdefault("CINEVEC_LOCAL_VECTOR_PATH", str(data_dir / "vectors_local.db"))
     os.environ.setdefault("CINEVEC_ENCODER_PRESET", "embeddinggemma2")
-    os.environ.setdefault("CINEVEC_ENCODER_URL", "http://127.0.0.1:8001")
+    os.environ.setdefault("CINEVEC_ENCODER_URL", "http://127.0.0.1:8081")
     os.environ.setdefault("CINEVEC_FACE_CACHE_DIR", str(data_dir / "models" / "insightface"))
     os.environ.setdefault("CINEVEC_WORKER_ENABLED", "true")
     if static_dir is not None:

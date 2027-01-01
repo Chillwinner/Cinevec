@@ -777,12 +777,13 @@ export const api = {
 };
 
 export type CloudProviderId =
-  | "dashscope"
-  | "volcengine"
-  | "jina"
-  | "openrouter"
+  | "gemini"
   | "voyage"
-  | "openai_compat";
+  | "openrouter"
+  | "jina"
+  | "openai_compat"
+  | "dashscope"
+  | "volcengine";
 
 export type SetupStatus = {
   desktop_mode: boolean;

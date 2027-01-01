@@ -1,51 +1,77 @@
 import { useEffect, useState } from "react";
 import {
   CheckCircle,
-  CloudArrowDown,
   Cpu,
-  HardDrives,
   Key,
   Lock,
   Plug,
   SpinnerGap,
+  Sparkle,
   UserFocus,
   Warning,
   X,
 } from "@phosphor-icons/react";
 import { api, type CloudProviderId, type SetupStatus } from "../api";
+import { useI18n } from "../i18n";
+import { Portal } from "./ui";
+
+type SetupTab = "cloud" | "remote";
 
 const CLOUD_PRESETS: Record<
   CloudProviderId,
-  { labelZh: string; labelEn: string; model: string; endpoint: string; dim: string; keyUrl: string; keyHint: string }
+  {
+    tier: string;
+    labelZh: string;
+    labelEn: string;
+    model: string;
+    endpoint: string;
+    dim: string;
+    keyUrl: string;
+    keyHint: string;
+  }
 > = {
-  jina: {
-    labelZh: "Jina AI · jina-clip-v2（全球 89 语言 · 高免费额度）",
-    labelEn: "Jina AI (jina-clip-v2 · 1024d · generous free tier)",
-    model: "jina-clip-v2",
-    endpoint: "https://api.jina.ai/v1/embeddings",
+  gemini: {
+    tier: "T0",
+    labelZh: "Google Gemini · gemini-embedding-2（T0 旗舰 · 768维 · 强烈推荐）",
+    labelEn: "Google Gemini (gemini-embedding-2 · T0 Flagship · 768d)",
+    model: "gemini-embedding-2",
+    endpoint: "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent",
+    dim: "768",
+    keyUrl: "https://aistudio.google.com/apikey",
+    keyHint: "AIzaSy...",
+  },
+  voyage: {
+    tier: "T0",
+    labelZh: "Voyage AI · voyage-multimodal-3.5（T0 跨模态检索榜首 · 1024维）",
+    labelEn: "Voyage AI (voyage-multimodal-3.5 · T0 Retrieval Leader · 1024d)",
+    model: "voyage-multimodal-3.5",
+    endpoint: "https://api.voyageai.com/v1/multimodalembeddings",
     dim: "1024",
-    keyUrl: "https://jina.ai/embeddings/",
-    keyHint: "jina_xxxxxxxxxxxxxxxx",
+    keyUrl: "https://dash.voyageai.com/api-keys",
+    keyHint: "pa-xxxxxxxxxxxxxxxx",
   },
   openrouter: {
-    labelZh: "OpenRouter（多模型聚合 · Cohere Embed v4 等）",
-    labelEn: "OpenRouter (cohere/embed-v4 & multimodal models)",
+    tier: "T1",
+    labelZh: "OpenRouter · cohere/embed-v4（海外顶级多模态聚合 · 1536维）",
+    labelEn: "OpenRouter (cohere/embed-v4 & multimodal models · 1536d)",
     model: "cohere/embed-v4",
     endpoint: "https://openrouter.ai/api/v1/embeddings",
     dim: "1536",
     keyUrl: "https://openrouter.ai/keys",
     keyHint: "sk-or-v1-xxxxxxxxxxxxxxxx",
   },
-  voyage: {
-    labelZh: "Voyage AI · voyage-multimodal-3（高精度多模态）",
-    labelEn: "Voyage AI (voyage-multimodal-3 · 1024d)",
-    model: "voyage-multimodal-3",
-    endpoint: "https://api.voyageai.com/v1/multimodalembeddings",
+  jina: {
+    tier: "T1",
+    labelZh: "Jina AI · jina-clip-v2（89 语言 · 免费额度高 · 1024维）",
+    labelEn: "Jina AI (jina-clip-v2 · 89 langs · generous free tier · 1024d)",
+    model: "jina-clip-v2",
+    endpoint: "https://api.jina.ai/v1/embeddings",
     dim: "1024",
-    keyUrl: "https://dash.voyageai.com/api-keys",
-    keyHint: "pa-xxxxxxxxxxxxxxxx",
+    keyUrl: "https://jina.ai/embeddings/",
+    keyHint: "jina_xxxxxxxxxxxxxxxx",
   },
   openai_compat: {
+    tier: "Custom",
     labelZh: "自定义 OpenAI 兼容 / HuggingFace 接口",
     labelEn: "Custom OpenAI-Compatible / HuggingFace Endpoint",
     model: "",
@@ -55,16 +81,18 @@ const CLOUD_PRESETS: Record<
     keyHint: "hf_... 或 sk-...",
   },
   dashscope: {
-    labelZh: "阿里云百炼 DashScope（国内直连 · 1024维）",
-    labelEn: "Aliyun DashScope (multimodal-embedding-v1 · 1024d · CN)",
-    model: "multimodal-embedding-v1",
+    tier: "T0-CN",
+    labelZh: "阿里云百炼 DashScope · qwen3-vl-embedding（国内直连 T0 旗舰）",
+    labelEn: "Aliyun DashScope (qwen3-vl-embedding · CN T0 Flagship)",
+    model: "qwen3-vl-embedding",
     endpoint: "https://dashscope.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding",
     dim: "1024",
     keyUrl: "https://bailian.console.aliyun.com/?apiKey=1",
     keyHint: "sk-xxxxxxxxxxxxxxxx",
   },
   volcengine: {
-    labelZh: "火山方舟 · 豆包视觉向量（国内直连）",
+    tier: "T1-CN",
+    labelZh: "火山方舟 · doubao-embedding-vision（国内直连旗舰）",
     labelEn: "Volcengine Ark (doubao-embedding-vision · CN)",
     model: "doubao-embedding-vision-251215",
     endpoint: "https://ark.cn-beijing.volces.com/api/v3/embeddings/multimodal",
@@ -73,22 +101,6 @@ const CLOUD_PRESETS: Record<
     keyHint: "填写火山方舟 API Key",
   },
 };
-import { useI18n } from "../i18n";
-import { Portal } from "./ui";
-
-type SetupTab = "cloud" | "local" | "remote";
-
-function fmtMB(bytes: number): string {
-  if (!bytes || bytes <= 0) return "0 MB";
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function fmtSpeed(bps: number): string {
-  if (!bps || bps <= 0) return "";
-  const mb = bps / (1024 * 1024);
-  if (mb >= 1) return `${mb.toFixed(1)} MB/s`;
-  return `${(bps / 1024).toFixed(0)} KB/s`;
-}
 
 export default function FirstRunSetupGate() {
   const { t } = useI18n();
@@ -96,21 +108,17 @@ export default function FirstRunSetupGate() {
   const [manualOpen, setManualOpen] = useState(false);
   const [tab, setTab] = useState<SetupTab>("cloud");
 
-  // Cloud API state (Global providers first: Jina / OpenRouter / Voyage / Custom, then CN: DashScope / Volcengine)
-  const [cloudProvider, setCloudProvider] = useState<CloudProviderId>("jina");
+  // Cloud API state (Global T0/T1 providers on top, CN providers below)
+  const [cloudProvider, setCloudProvider] = useState<CloudProviderId>("gemini");
   const [cloudApiKey, setCloudApiKey] = useState("");
-  const [cloudModel, setCloudModel] = useState("jina-clip-v2");
-  const [cloudEndpoint, setCloudEndpoint] = useState("https://api.jina.ai/v1/embeddings");
-  const [cloudDim, setCloudDim] = useState("1024");
+  const [cloudModel, setCloudModel] = useState("gemini-embedding-2");
+  const [cloudEndpoint, setCloudEndpoint] = useState(CLOUD_PRESETS.gemini.endpoint);
+  const [cloudDim, setCloudDim] = useState("768");
 
-  // Local ONNX state
-  const [mirror, setMirror] = useState<"huggingface" | "hf-mirror">("huggingface");
+  // Self-hosted remote encoder state (default port 8081)
+  const [remoteUrl, setRemoteUrl] = useState("http://127.0.0.1:8081");
 
-  // Remote self-hosted encoder state
-  const [remoteUrl, setRemoteUrl] = useState("http://127.0.0.1:8001");
-  const [remotePreset, setRemotePreset] = useState("embeddinggemma2");
-
-  // Model 2: Face recognition toggle
+  // Model 2: Independent face recognition toggle
   const [faceEnabled, setFaceEnabled] = useState(true);
 
   const [confirmSwitch, setConfirmSwitch] = useState(false);
@@ -122,13 +130,14 @@ export default function FirstRunSetupGate() {
       const s = await api.setupStatus();
       setStatus(s);
       setFaceEnabled(Boolean(s.face_enabled));
-      if (s.remote_url) setRemoteUrl((prev) => (prev === "http://127.0.0.1:8001" ? s.remote_url : prev));
-      if (s.cloud_provider) setCloudProvider(s.cloud_provider);
-      if (s.cloud_model) setCloudModel(s.cloud_model);
-      if (s.cloud_endpoint) setCloudEndpoint(s.cloud_endpoint);
-      if (s.cloud_dim) setCloudDim(String(s.cloud_dim));
-      if (s.active_mode === "local_onnx") setTab("local");
-      else if (s.active_mode === "remote_http") setTab("remote");
+      if (s.remote_url) setRemoteUrl((prev) => (prev === "http://127.0.0.1:8081" ? s.remote_url : prev));
+      if (s.cloud_provider && s.cloud_provider in CLOUD_PRESETS) {
+        setCloudProvider(s.cloud_provider);
+        setCloudModel(s.cloud_model || CLOUD_PRESETS[s.cloud_provider].model);
+        setCloudEndpoint(s.cloud_endpoint || CLOUD_PRESETS[s.cloud_provider].endpoint);
+        if (s.cloud_dim) setCloudDim(String(s.cloud_dim));
+      }
+      if (s.active_mode === "remote_http") setTab("remote");
       else if (s.active_mode === "cloud_api") setTab("cloud");
     } catch {
       // ignore initial transient startup errors
@@ -147,21 +156,11 @@ export default function FirstRunSetupGate() {
     return () => window.removeEventListener("cinevec:open-model-setup", onOpen);
   }, []);
 
-  const isDownloading = status?.download?.status === "downloading";
-
-  useEffect(() => {
-    if (!isDownloading) return;
-    const id = window.setInterval(() => {
-      void loadStatus();
-    }, 800);
-    return () => window.clearInterval(id);
-  }, [isDownloading]);
-
   const mustBlock = Boolean(status?.setup_required);
   const visible = mustBlock || manualOpen;
   if (!visible || !status) return null;
 
-  const isLockedSwitch = (targetMode: "cloud_api" | "local_onnx" | "remote_http") =>
+  const isLockedSwitch = (targetMode: "cloud_api" | "remote_http") =>
     Boolean(status.model_locked && status.configured && status.active_mode !== targetMode);
 
   async function handleConnectCloud() {
@@ -177,7 +176,7 @@ export default function FirstRunSetupGate() {
         api_key: cloudApiKey.trim(),
         model: cloudModel.trim() || undefined,
         endpoint: cloudEndpoint.trim() || undefined,
-        dim: Number(cloudDim) || 1024,
+        dim: Number(cloudDim) || 768,
         face_enabled: faceEnabled,
         confirm_model_switch: confirmSwitch,
       });
@@ -191,26 +190,6 @@ export default function FirstRunSetupGate() {
     }
   }
 
-  async function handleStartLocalOnnx() {
-    setBusy(true);
-    setError(null);
-    try {
-      const next = await api.setupDownloadLocalOnnx({
-        mirror,
-        face_enabled: faceEnabled,
-        confirm_model_switch: confirmSwitch,
-      });
-      setStatus(next);
-      if (!next.setup_required && next.download.status !== "downloading") {
-        setManualOpen(false);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("Failed to start download", "启动下载失败"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function handleConnectRemote() {
     if (!remoteUrl.trim()) return;
     setBusy(true);
@@ -218,7 +197,7 @@ export default function FirstRunSetupGate() {
     try {
       const next = await api.setupConnectRemote({
         url: remoteUrl.trim(),
-        preset: remotePreset,
+        preset: "embeddinggemma2",
         face_enabled: faceEnabled,
         confirm_model_switch: confirmSwitch,
       });
@@ -230,8 +209,6 @@ export default function FirstRunSetupGate() {
       setBusy(false);
     }
   }
-
-  const dl = status.download;
 
   return (
     <Portal>
@@ -261,14 +238,14 @@ export default function FirstRunSetupGate() {
             </div>
             <h2>
               {mustBlock
-                ? t("Initialize AI Models Before Starting", "开始前，请先完成 AI 模型配置")
+                ? t("Connect an AI Model Before Starting", "开始前，请先接入 AI 向量模型")
                 : t("AI Model Configuration", "AI 模型配置")}
             </h2>
             <p className="hint">
               {mustBlock
                 ? t(
-                    "CineVec uses 2 models: (1) a Multimodal Vector Model for scene & plot search (choose Cloud API Key, Built-in Local ONNX, or Remote Server), and (2) an optional local Face Recognition model (~15 MB).",
-                    "CineVec 使用两套模型：① 多模态向量模型（必选，用于搜画面与搜剧情——可直接填云端 API Key 零下载秒用，也可下载本地模型或连显卡机）；② 人脸识别模型（可选，用于按脸搜人）。",
+                    "Choose a Cloud Multimodal API Key (zero download, instant ready) or connect your self-hosted EmbeddingGemma 2 server on port 8081.",
+                    "未完成模型接入前无法导入素材或语义搜片。新手推荐直接填云端 API Key（0 下载 0 本地内存），有显卡机也可连 8081 端口自建服务。",
                   )
                 : t(
                     `Current active vector model: ${status.active_model_label}`,
@@ -289,8 +266,8 @@ export default function FirstRunSetupGate() {
               </strong>
               <p>
                 {t(
-                  "Different models use incompatible vector spaces & dimensions (e.g. DashScope 1024d vs Local ONNX 512d vs EmbeddingGemma 2 768d). Switching later invalidates existing indexes and requires rebuilding.",
-                  "不同向量模型的维度与空间互不兼容（如阿里云百炼 1024 维、本地 ONNX 512 维、EmbeddingGemma 2 768 维）。建库后若更换模型，原有索引将全部失效无法检索，必须全库重建。",
+                  "Different models use incompatible vector spaces & dimensions. Switching later makes existing indexes unsearchable until the entire library is rebuilt.",
+                  "不同向量模型的维度与特征空间互不兼容。建库后若更换模型，原有索引将全部无法检索，必须清空重建全库索引。",
                 )}
               </p>
               {status.model_locked ? (
@@ -311,6 +288,18 @@ export default function FirstRunSetupGate() {
             </div>
           </div>
 
+          {/* Model Quality Baseline & Leaderboard Recommendation */}
+          <div className="setup-rec-box">
+            <div className="setup-rec-title">
+              <Sparkle size={14} weight="fill" />
+              <span>{t("Recommended Multimodal Retrieval Models (Minimum Baseline: EmbeddingGemma 2)", "推荐向量模型梯队（最低建议达到 EmbeddingGemma 2 水准）")}</span>
+            </div>
+            <div className="setup-rec-rows">
+              <span><strong>T0 旗舰</strong>：Google <code>gemini-embedding-2</code> · Voyage <code>voyage-multimodal-3.5</code> · 阿里云百炼 <code>qwen3-vl-embedding</code></span>
+              <span><strong>T1 优选</strong>：OpenRouter <code>cohere/embed-v4</code> · Jina <code>jina-clip-v2</code> · 火山方舟 <code>doubao-embedding-vision</code> · 自建 <code>EmbeddingGemma 2</code></span>
+            </div>
+          </div>
+
           {error ? (
             <div className="setup-gate-error">
               <Warning size={15} />
@@ -318,63 +307,36 @@ export default function FirstRunSetupGate() {
             </div>
           ) : null}
 
-          {/* Model 1: Multimodal Vector Model Tabs */}
+          {/* Model 1: Multimodal Vector Model (2 clean tabs) */}
           <div className="setup-section-label">
             <span>{t("1. Multimodal Vector Model (Required · Scene & Plot Search)", "一、多模态向量模型（必选 · 搜画面 / 搜剧情）")}</span>
           </div>
 
-          <div className="setup-mode-tabs">
+          <div className="setup-mode-tabs setup-mode-tabs-2">
             <button
               type="button"
               className={`setup-mode-tab${tab === "cloud" ? " active" : ""}`}
               onClick={() => { setTab("cloud"); setError(null); }}
-              disabled={isDownloading}
             >
               <Key size={15} />
-              <span>{t("Cloud API Key (0 Download)", "云端 API Key（推荐 · 0 下载）")}</span>
-            </button>
-            <button
-              type="button"
-              className={`setup-mode-tab${tab === "local" ? " active" : ""}`}
-              onClick={() => { setTab("local"); setError(null); }}
-              disabled={isDownloading}
-            >
-              <HardDrives size={15} />
-              <span>{t("Built-in Local ONNX (Offline)", "本地内置模型（离线免费）")}</span>
+              <span>{t("Cloud API Key (Recommended · Instant)", "云端 API Key（推荐 · 0 下载秒用）")}</span>
             </button>
             <button
               type="button"
               className={`setup-mode-tab${tab === "remote" ? " active" : ""}`}
               onClick={() => { setTab("remote"); setError(null); }}
-              disabled={isDownloading}
             >
               <Plug size={15} />
-              <span>{t("Self-Hosted Server", "连接自建显卡机 / Docker")}</span>
+              <span>{t("Self-Hosted Server (:8081)", "连接自建编码服务（8081 端口）")}</span>
             </button>
           </div>
 
-          {/* Tab Panel 1: Cloud API Key (DashScope / OpenAI-compat) */}
+          {/* Tab 1: Cloud API Key */}
           {tab === "cloud" ? (
             <section className="setup-option-card active" style={{ marginTop: 12 }}>
-              <div className="setup-option-top">
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <span className="setup-option-icon"><Key size={18} /></span>
-                  <div>
-                    <h3 style={{ margin: 0 }}>{t("Cloud Multimodal Embedding API", "填入 API Key 直接调用云端多模态模型")}</h3>
-                    <p className="hint" style={{ margin: "2px 0 0" }}>
-                      {t(
-                        "Zero model download, 0 MB local model RAM. Supports Aliyun DashScope and OpenAI-compatible multimodal endpoints.",
-                        "无需下载模型、0 本地模型内存占用。支持阿里云百炼（国内直连）与 OpenAI 兼容多模态接口。",
-                      )}
-                    </p>
-                  </div>
-                </div>
-                <span className="soft-tag">{t("Instant Ready", "填完即用")}</span>
-              </div>
-
               <div className="setup-cloud-grid">
                 <label className="field">
-                  <span>{t("Platform Preset", "选择平台预设")}</span>
+                  <span>{t("Platform Preset (Global first, CN below)", "选择平台预设（海外置顶 / 国内在下）")}</span>
                   <select
                     className="input"
                     value={cloudProvider}
@@ -456,137 +418,35 @@ export default function FirstRunSetupGate() {
             </section>
           ) : null}
 
-          {/* Tab Panel 2: Built-in Local ONNX */}
-          {tab === "local" ? (
-            <section className="setup-option-card active" style={{ marginTop: 12 }}>
-              <div className="setup-option-top">
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <span className="setup-option-icon"><HardDrives size={18} /></span>
-                  <div>
-                    <h3 style={{ margin: 0 }}>{t("Built-in Local ONNX Model (Chinese-CLIP ViT-B/16)", "一键下载本地内置模型（Chinese-CLIP ONNX · 512维）")}</h3>
-                    <p className="hint" style={{ margin: "2px 0 0" }}>
-                      {t(
-                        "~720 MB, runs 100% offline on CPU without Docker or API cost. Saved inside data/models/.",
-                        "约 720 MB，纯本地 CPU 离线运行、零 API 费用、免 Docker，直接保存在同级 data/models/ 目录。",
-                      )}
-                    </p>
-                  </div>
-                </div>
-                <span className="soft-tag">{t("Offline Free", "完全离线免费")}</span>
-              </div>
-
-              <div className="setup-mirror-row">
-                <span className="hint">{t("Download source:", "下载源：")}</span>
-                <div className="setup-mirror-pills">
-                  <button
-                    type="button"
-                    className={`btn ghost${mirror === "huggingface" ? " active" : ""}`}
-                    disabled={isDownloading}
-                    onClick={() => setMirror("huggingface")}
-                  >
-                    HuggingFace
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn ghost${mirror === "hf-mirror" ? " active" : ""}`}
-                    disabled={isDownloading}
-                    onClick={() => setMirror("hf-mirror")}
-                  >
-                    {t("CN Mirror (hf-mirror)", "国内镜像")}
-                  </button>
-                </div>
-              </div>
-
-              {isDownloading ? (
-                <div className="setup-progress-box">
-                  <div className="setup-progress-meta">
-                    <span>
-                      <SpinnerGap size={13} className="spin" style={{ verticalAlign: "-2px", marginRight: 5 }} />
-                      {dl.file} ({dl.file_index}/{dl.file_total})
-                    </span>
-                    <strong>{dl.percent.toFixed(1)}%</strong>
-                  </div>
-                  <div className="setup-progress-track">
-                    <div className="setup-progress-fill" style={{ width: `${Math.max(2, dl.percent)}%` }} />
-                  </div>
-                  <div className="setup-progress-sub">
-                    <span>{fmtMB(dl.bytes_done)} / {fmtMB(dl.bytes_total)}</span>
-                    <span>{fmtSpeed(dl.speed_bps)}</span>
-                  </div>
-                </div>
-              ) : dl.status === "error" && dl.error ? (
-                <p className="hint" style={{ color: "#f87171", marginTop: 8 }}>{dl.error}</p>
-              ) : null}
-
-              <div className="setup-option-foot">
-                <button
-                  type="button"
-                  className="btn primary"
-                  disabled={busy || isDownloading || (isLockedSwitch("local_onnx") && !confirmSwitch)}
-                  onClick={() => void handleStartLocalOnnx()}
-                >
-                  {isDownloading ? (
-                    <>
-                      <SpinnerGap size={14} className="spin" />
-                      <span>{t("Downloading model...", "正在下载模型...")}</span>
-                    </>
-                  ) : status.local_onnx_ready ? (
-                    <>
-                      <CheckCircle size={14} />
-                      <span>{t("Activate Local Model", "立即启用本地模型")}</span>
-                    </>
-                  ) : (
-                    <>
-                      <CloudArrowDown size={14} />
-                      <span>{t("Download & Activate", "一键下载并启用")}</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </section>
-          ) : null}
-
-          {/* Tab Panel 3: Self-Hosted Remote Encoder */}
+          {/* Tab 2: Self-Hosted Server (:8081) */}
           {tab === "remote" ? (
             <section className="setup-option-card active" style={{ marginTop: 12 }}>
               <div className="setup-option-top">
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                   <span className="setup-option-icon"><Plug size={18} /></span>
                   <div>
-                    <h3 style={{ margin: 0 }}>{t("Connect Self-Hosted Model Server", "连接自建远程编码服务")}</h3>
+                    <h3 style={{ margin: 0 }}>{t("Connect Self-Hosted EmbeddingGemma 2 Server", "连接自建 EmbeddingGemma 2 编码服务")}</h3>
                     <p className="hint" style={{ margin: "2px 0 0" }}>
                       {t(
-                        "Connect to EmbeddingGemma 2 (768d) or Chinese-CLIP HTTP service running on your GPU PC or Docker host.",
-                        "连接你自己在局域网显卡机或 Docker 里启动的 EmbeddingGemma 2（768 维）编码服务。",
+                        "Connect to your local or LAN GPU encoder service (default http://127.0.0.1:8081, 768d, 100+ languages, zero API cost).",
+                        "连接本机或局域网显卡机自建的 EmbeddingGemma 2 服务（默认 8081 端口，768 维，100+ 语言，零 API 费用）。",
                       )}
                     </p>
                   </div>
                 </div>
-                <span className="soft-tag">GPU / NAS</span>
+                <span className="soft-tag">EmbeddingGemma 2</span>
               </div>
 
-              <div className="setup-cloud-grid">
+              <div className="setup-remote-fields">
                 <label className="field">
-                  <span>{t("Encoder URL", "编码服务地址")}</span>
+                  <span>{t("Encoder Service URL", "自建编码服务地址")}</span>
                   <input
                     className="input"
                     value={remoteUrl}
                     onChange={(e) => setRemoteUrl(e.target.value)}
-                    placeholder="http://127.0.0.1:8001"
+                    placeholder="http://127.0.0.1:8081"
                     disabled={busy}
                   />
-                </label>
-                <label className="field">
-                  <span>{t("Model Preset", "模型预设")}</span>
-                  <select
-                    className="input"
-                    value={remotePreset}
-                    onChange={(e) => setRemotePreset(e.target.value)}
-                    disabled={busy}
-                  >
-                    <option value="embeddinggemma2">EmbeddingGemma 2 (768d)</option>
-                    <option value="chinese_clip">Chinese-CLIP HTTP (512d)</option>
-                  </select>
                 </label>
               </div>
 
@@ -598,7 +458,7 @@ export default function FirstRunSetupGate() {
                   onClick={() => void handleConnectRemote()}
                 >
                   {busy ? <SpinnerGap size={14} className="spin" /> : <Plug size={14} />}
-                  <span>{t("Test & Activate", "测试连接并启用")}</span>
+                  <span>{t("Test Connection & Activate", "测试连接并启用")}</span>
                 </button>
               </div>
             </section>
@@ -617,8 +477,8 @@ export default function FirstRunSetupGate() {
                 </strong>
                 <p className="hint" style={{ margin: "2px 0 0" }}>
                   {t(
-                    "Used only for 'Search by Face' & auto people clustering. Runs locally offline and auto-downloads on first face scan; turn off anytime to save CPU/RAM.",
-                    "专门用于「按脸搜人」与自动人物聚类（与上方向量模型完全独立）。开启后首次扫描人脸时自动下载本地离线运行，不需要可关闭省内存。",
+                    "Used only for 'Search by Face' & auto people clustering. Runs locally offline; disable anytime to save memory.",
+                    "专门用于「按脸搜人」与自动人物聚类（与上方向量模型完全独立），不需要可直接关闭省内存。",
                   )}
                 </p>
               </div>
@@ -628,7 +488,7 @@ export default function FirstRunSetupGate() {
                 type="checkbox"
                 checked={faceEnabled}
                 onChange={(e) => setFaceEnabled(e.target.checked)}
-                disabled={busy || isDownloading}
+                disabled={busy}
               />
               <span>{faceEnabled ? t("Enabled", "已开启") : t("Disabled", "暂不开启")}</span>
             </label>
@@ -639,8 +499,8 @@ export default function FirstRunSetupGate() {
               <Lock size={13} />
               <span>
                 {t(
-                  "Initialization is required once on first launch. Once ready, CineVec unlocks automatically and remembers both model choices.",
-                  "首次启动需完成一次初始化；验证通过后自动解锁进入主界面并永久记住配置，下次双击秒开。",
+                  "Initialization is required once on first launch. Once connected, CineVec unlocks automatically and remembers your choice.",
+                  "首次启动需完成一次接入；验证通过后自动解锁进入主界面并永久记住配置，下次双击秒开。",
                 )}
               </span>
             </footer>

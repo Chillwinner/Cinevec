@@ -1,13 +1,13 @@
-"""Cloud multimodal embedding adapter supporting 6 major providers:
-- Aliyun DashScope (`multimodal-embedding-v1`)
-- Volcengine Ark / Doubao (`doubao-embedding-vision-251215`)
-- Jina AI (`jina-clip-v2`)
-- OpenRouter (`cohere/embed-v4` / multimodal embeddings)
-- Voyage AI (`voyage-multimodal-3`)
-- Custom OpenAI-compatible multimodal endpoints (e.g. HuggingFace / proxies)
+"""Cloud multimodal embedding adapter supporting top-ranked T0/T1 providers (Global first, CN below):
+- Google Gemini (`gemini-embedding-2`) — T0 flagship native multimodal
+- Voyage AI (`voyage-multimodal-3.5`) — T0 cross-modal retrieval leader
+- OpenRouter (`cohere/embed-v4` & multimodal models)
+- Jina AI (`jina-clip-v2`) — 89 languages, generous free tier
+- Custom OpenAI-compatible / HuggingFace endpoint
+- Aliyun DashScope (`qwen3-vl-embedding` / `tongyi-embedding-vision-plus`) — CN T0 flagship
+- Volcengine Ark / Doubao (`doubao-embedding-vision-251215`) — CN direct
 
-Zero local model download, zero local model RAM — ideal for Windows Portable Desktop
-and low-memory soft-routers / NAS devices.
+Zero local model download, zero local model RAM.
 """
 
 from __future__ import annotations
@@ -26,38 +26,44 @@ from app.domain.errors import DependencyError, NotConfiguredError
 from app.infra.redact import redact
 
 CLOUD_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
+    "gemini": {
+        "label": "Google Gemini (gemini-embedding-2)",
+        "endpoint": "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent",
+        "model": "gemini-embedding-2",
+        "dim": 768,
+    },
+    "voyage": {
+        "label": "Voyage AI (voyage-multimodal-3.5)",
+        "endpoint": "https://api.voyageai.com/v1/multimodalembeddings",
+        "model": "voyage-multimodal-3.5",
+        "dim": 1024,
+    },
+    "openrouter": {
+        "label": "OpenRouter (cohere/embed-v4)",
+        "endpoint": "https://openrouter.ai/api/v1/embeddings",
+        "model": "cohere/embed-v4",
+        "dim": 1536,
+    },
     "jina": {
         "label": "Jina AI (jina-clip-v2)",
         "endpoint": "https://api.jina.ai/v1/embeddings",
         "model": "jina-clip-v2",
         "dim": 1024,
     },
-    "openrouter": {
-        "label": "OpenRouter",
-        "endpoint": "https://openrouter.ai/api/v1/embeddings",
-        "model": "cohere/embed-v4",
-        "dim": 1536,
-    },
-    "voyage": {
-        "label": "Voyage AI",
-        "endpoint": "https://api.voyageai.com/v1/multimodalembeddings",
-        "model": "voyage-multimodal-3",
-        "dim": 1024,
-    },
     "openai_compat": {
-        "label": "自定义 OpenAI 兼容 / HuggingFace",
+        "label": "Custom OpenAI-Compatible / HuggingFace",
         "endpoint": "",
         "model": "",
         "dim": 1024,
     },
     "dashscope": {
-        "label": "阿里云百炼 DashScope",
+        "label": "阿里云百炼 DashScope (qwen3-vl-embedding)",
         "endpoint": "https://dashscope.aliyuncs.com/api/v1/services/embeddings/multimodal-embedding/multimodal-embedding",
-        "model": "multimodal-embedding-v1",
+        "model": "qwen3-vl-embedding",
         "dim": 1024,
     },
     "volcengine": {
-        "label": "火山方舟（豆包视觉向量）",
+        "label": "火山方舟 · 豆包视觉向量",
         "endpoint": "https://ark.cn-beijing.volces.com/api/v3/embeddings/multimodal",
         "model": "doubao-embedding-vision-251215",
         "dim": 2048,
@@ -80,8 +86,8 @@ def _l2_normalize(vec: list[float], expected_dim: int | None = None) -> list[flo
     return (arr / norm).astype(float).tolist()
 
 
-def _image_to_data_uri(image_bytes: bytes, max_edge: int = 512) -> str:
-    """Downscale large frames to compact JPEG data URI for fast, economical cloud upload."""
+def _image_to_jpeg_b64(image_bytes: bytes, max_edge: int = 512) -> str:
+    """Downscale large frames to compact JPEG base64 for fast, economical cloud upload."""
     with Image.open(io.BytesIO(image_bytes)) as src:
         img = src.convert("RGB")
     try:
@@ -89,14 +95,13 @@ def _image_to_data_uri(image_bytes: bytes, max_edge: int = 512) -> str:
             img.thumbnail((max_edge, max_edge), Image.Resampling.BICUBIC)
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=82, optimize=True)
-        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-        return f"data:image/jpeg;base64,{b64}"
+        return base64.b64encode(buf.getvalue()).decode("ascii")
     finally:
         img.close()
 
 
 class CloudMultimodalVisualEncoder:
-    """Multimodal (image + text) encoder backed by DashScope, Volcengine, Jina, OpenRouter, Voyage, or OpenAI-compat API."""
+    """Multimodal (image + text) encoder backed by Gemini, Voyage, OpenRouter, Jina, DashScope, Volcengine, or OpenAI-compat API."""
 
     def __init__(
         self,
@@ -108,12 +113,15 @@ class CloudMultimodalVisualEncoder:
         dim: int = 1024,
         timeout: float = 30.0,
     ) -> None:
-        raw_p = (provider or "dashscope").strip().lower()
+        raw_p = (provider or "gemini").strip().lower()
         self.provider = raw_p if raw_p in CLOUD_PROVIDER_PRESETS else "openai_compat"
         preset = CLOUD_PROVIDER_PRESETS[self.provider]
         self._api_key = (api_key or "").strip()
-        self.endpoint = (endpoint or preset["endpoint"]).strip()
         self.model_id = (model or preset["model"]).strip()
+        if self.provider == "gemini" and not endpoint:
+            self.endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model_id}:embedContent"
+        else:
+            self.endpoint = (endpoint or preset["endpoint"]).strip()
         self.model_version = f"cloud_{self.provider}"
         self.expected_dim = int(dim or preset["dim"] or 1024)
         self.timeout = max(float(timeout or 30.0), 5.0)
@@ -146,28 +154,45 @@ class CloudMultimodalVisualEncoder:
         clean = (text or "").strip()[:512]
         if not clean:
             raise DependencyError("输入文本为空，无法编码。")
+        if self.provider == "gemini":
+            payload: dict[str, Any] = {
+                "content": {"parts": [{"text": clean}]},
+                "taskType": "RETRIEVAL_QUERY",
+            }
+            if self.expected_dim:
+                payload["outputDimensionality"] = self.expected_dim
+            return payload
+        if self.provider == "voyage":
+            return {"model": self.model_id, "input_type": "query", "inputs": [{"content": [{"type": "text", "text": clean}]}]}
+        if self.provider == "openrouter":
+            return {"model": self.model_id, "input": clean}
+        if self.provider == "jina":
+            return {"model": self.model_id, "input": [{"text": clean}]}
         if self.provider == "dashscope":
             return {"model": self.model_id, "input": {"contents": [{"text": clean}]}}
         if self.provider == "volcengine":
             return {"model": self.model_id, "input": [{"type": "text", "text": clean}]}
-        if self.provider == "jina":
-            return {"model": self.model_id, "input": [{"text": clean}]}
-        if self.provider == "voyage":
-            return {"model": self.model_id, "inputs": [{"content": [{"type": "text", "text": clean}]}]}
-        if self.provider == "openrouter":
-            return {"model": self.model_id, "input": clean}
         return {"model": self.model_id, "input": [clean]}
 
-    def _build_image_payload(self, data_uri: str) -> dict[str, Any]:
-        if self.provider == "dashscope":
-            return {"model": self.model_id, "input": {"contents": [{"image": data_uri}]}}
-        if self.provider == "volcengine":
+    def _build_image_payload(self, jpeg_b64: str) -> dict[str, Any]:
+        data_uri = f"data:image/jpeg;base64,{jpeg_b64}"
+        if self.provider == "gemini":
+            payload: dict[str, Any] = {
+                "content": {"parts": [{"inlineData": {"mimeType": "image/jpeg", "data": jpeg_b64}}]},
+                "taskType": "RETRIEVAL_DOCUMENT",
+            }
+            if self.expected_dim:
+                payload["outputDimensionality"] = self.expected_dim
+            return payload
+        if self.provider == "voyage":
+            return {"model": self.model_id, "input_type": "document", "inputs": [{"content": [{"type": "image_base64", "image_base64": data_uri}]}]}
+        if self.provider == "openrouter":
             return {"model": self.model_id, "input": [{"type": "image_url", "image_url": {"url": data_uri}}]}
         if self.provider == "jina":
             return {"model": self.model_id, "input": [{"image": data_uri}]}
-        if self.provider == "voyage":
-            return {"model": self.model_id, "inputs": [{"content": [{"type": "image_base64", "image_base64": data_uri}]}]}
-        if self.provider == "openrouter":
+        if self.provider == "dashscope":
+            return {"model": self.model_id, "input": {"contents": [{"image": data_uri}]}}
+        if self.provider == "volcengine":
             return {"model": self.model_id, "input": [{"type": "image_url", "image_url": {"url": data_uri}}]}
         return {"model": self.model_id, "input": [{"image": data_uri}]}
 
@@ -176,10 +201,13 @@ class CloudMultimodalVisualEncoder:
             raise NotConfiguredError("云端多模态向量 API 尚未配置完整。")
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers = {
-            "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
             "User-Agent": "CineVec-CloudEmbed/1.9",
         }
+        if self.provider == "gemini":
+            headers["x-goog-api-key"] = self._api_key
+        else:
+            headers["Authorization"] = f"Bearer {self._api_key}"
         if self.provider == "openrouter":
             headers["HTTP-Referer"] = "https://github.com/Chillwinner/Cinevec"
             headers["X-Title"] = "CineVec"
@@ -204,18 +232,22 @@ class CloudMultimodalVisualEncoder:
             raise DependencyError(f"云端向量 API 连接失败：{msg}") from exc
 
     def _extract_embedding(self, data: dict[str, Any]) -> list[float]:
-        # 1. DashScope: {"output": {"embeddings": [{"embedding": [...]}]}}
+        # 1. Google Gemini: {"embedding": {"values": [...]}}
+        emb_obj = data.get("embedding")
+        if isinstance(emb_obj, dict) and isinstance(emb_obj.get("values"), list) and emb_obj["values"]:
+            return list(emb_obj["values"])
+        # 2. DashScope: {"output": {"embeddings": [{"embedding": [...]}]}}
         embs = (data.get("output") or {}).get("embeddings") if isinstance(data.get("output"), dict) else None
         if isinstance(embs, list) and embs and isinstance(embs[0], dict) and embs[0].get("embedding"):
             return list(embs[0]["embedding"])
-        # 2. OpenAI / Jina / OpenRouter / Voyage / Volcengine list: {"data": [{"embedding": [...]}]}
+        # 3. OpenAI / Jina / OpenRouter / Voyage / Volcengine list: {"data": [{"embedding": [...]}]}
         rows = data.get("data")
         if isinstance(rows, list) and rows and isinstance(rows[0], dict) and rows[0].get("embedding"):
             return list(rows[0]["embedding"])
-        # 3. Volcengine single-object variant: {"data": {"embedding": [...]}}
+        # 4. Volcengine single-object variant: {"data": {"embedding": [...]}}
         if isinstance(rows, dict) and rows.get("embedding"):
             return list(rows["embedding"])
-        # 4. Raw HuggingFace / flat array
+        # 5. Raw HuggingFace / flat array
         if isinstance(data, list) and data and isinstance(data[0], (int, float)):
             return list(data)
         err = data.get("error") or data.get("message") or "未找到 embedding 字段"
@@ -226,8 +258,8 @@ class CloudMultimodalVisualEncoder:
         return _l2_normalize(self._extract_embedding(data), self.expected_dim)
 
     def encode_image(self, image_bytes: bytes) -> list[float]:
-        data_uri = _image_to_data_uri(image_bytes)
-        data = self._post_json(self._build_image_payload(data_uri))
+        jpeg_b64 = _image_to_jpeg_b64(image_bytes)
+        data = self._post_json(self._build_image_payload(jpeg_b64))
         return _l2_normalize(self._extract_embedding(data), self.expected_dim)
 
     def probe_actual_dim(self) -> int:

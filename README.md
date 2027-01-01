@@ -267,9 +267,9 @@ cd web && npm install && npm run dev
 ## 📝 Changelog
 
 ### 2027/01/01 (`v1.9`)
-- **Beginner-Ready Windows Portable Desktop Edition**:
-  - Added a mandatory **Two-Model First-Run Setup Gate** with prominent warnings **not to swap vector models after indexing** (backed by a backend model-lock guard);
-  - **1. Multimodal Vector Model (3 choices)**: (a) **Cloud API Key (0 download, 0 MB local model RAM)** with 6 built-in presets — **Aliyun DashScope, Volcengine Ark, Jina AI, OpenRouter, Voyage AI, and Custom OpenAI-Compatible / HuggingFace** (auto-verifies key & detects vector dimension); (b) **Built-in Local ONNX** (`Chinese-CLIP ViT-B/16`, bundled `onnxruntime`, one-click download with mirror toggle & live progress); (c) **Self-Hosted Remote Encoder** (GPU PC / Docker);
+- **Slim Beginner-Ready Windows Portable Desktop Edition (~101 MB)**:
+  - Added a mandatory **Two-Model First-Run Setup Gate** with prominent warnings **not to swap vector models after indexing** plus a benchmark-backed model recommendation guide (minimum baseline: `EmbeddingGemma 2`);
+  - **1. Multimodal Vector Model (2 clean choices)**: (a) **Cloud API Key (0 download, 0 MB local model RAM)** with 7 presets (Global first, CN below) — **Google Gemini (`gemini-embedding-2`), Voyage AI (`voyage-multimodal-3.5`), OpenRouter (`cohere/embed-v4`), Jina AI (`jina-clip-v2`), Custom OpenAI-Compatible / HuggingFace, Aliyun DashScope (`qwen3-vl-embedding`), and Volcengine Ark (`doubao-embedding-vision`)**; (b) **Self-Hosted Encoder Server** (default `http://127.0.0.1:8081`, e.g. `EmbeddingGemma 2`);
   - **2. Independent Face Recognition Toggle**: Clearly exposes the separate local InsightFace `buffalo_sc` (~15 MB) model so users can enable or disable face clustering on first launch.
 
 ### 2026/12/30 (`v1.8`)

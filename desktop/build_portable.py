@@ -72,8 +72,6 @@ def main() -> int:
         "app",
         "--collect-submodules",
         "uvicorn",
-        "--collect-all",
-        "onnxruntime",
         "--collect-data",
         "imageio_ffmpeg",
         "--hidden-import",
