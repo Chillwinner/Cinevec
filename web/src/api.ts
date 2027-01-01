@@ -750,6 +750,45 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return request<GalaxyResponse>(`/api/galaxy${suffix}`);
   },
+  setupStatus: () => request<SetupStatus>("/api/setup/status"),
+  setupDownloadLocalOnnx: (body: { mirror?: string; confirm_model_switch?: boolean }) =>
+    request<SetupStatus>("/api/setup/download-local-onnx", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  setupConnectRemote: (body: { url: string; preset?: string; confirm_model_switch?: boolean }) =>
+    request<SetupStatus>("/api/setup/connect-remote", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+};
+
+export type SetupStatus = {
+  desktop_mode: boolean;
+  setup_required: boolean;
+  configured: boolean;
+  encoder_ready: boolean;
+  encoder_message: string;
+  active_mode: "local_onnx" | "remote_http" | "unconfigured";
+  active_model_key: string;
+  active_model_label: string;
+  remote_url: string;
+  local_onnx_ready: boolean;
+  local_onnx_dir: string;
+  indexed_count: number;
+  model_locked: boolean;
+  download: {
+    status: "idle" | "downloading" | "done" | "error";
+    file: string;
+    file_index: number;
+    file_total: number;
+    bytes_done: number;
+    bytes_total: number;
+    percent: number;
+    speed_bps: number;
+    mirror: string;
+    error: string;
+  };
 };
 
 

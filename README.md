@@ -266,6 +266,11 @@ cd web && npm install && npm run dev
 
 ## 📝 Changelog
 
+### 2027/01/01 (`v1.9`)
+- **True Out-of-the-Box Desktop Experience: Built-In ONNX Encoder + Mandatory First-Run Setup Gate**:
+  - Bundled `onnxruntime` into `CineVec.exe` (zero Docker, zero PyTorch) and added a mandatory first-run setup modal that locks the app until a multimodal model is initialized — supporting one-click local download of `Chinese-CLIP ViT-B/16` ONNX (~720 MB, HuggingFace / CN mirror toggle, live progress bar, instant hot-reload) or connecting an existing remote encoder server;
+  - Added prominent model-lock warnings in both the setup gate and Settings reminding users **not to switch models after indexing** (with an explicit confirmation guard when indexed assets already exist).
+
 ### 2026/12/30 (`v1.8`)
 - **Windows Portable Desktop Edition (`CineVec.exe`, Zero Docker)**:
   - Added `desktop/cinevec_desktop.py` and `desktop/build_portable.py` using native Edge WebView2 with Windows 10/11 immersive dark titlebar and graceful shutdown on window close;

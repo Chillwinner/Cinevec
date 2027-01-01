@@ -6884,3 +6884,238 @@ select.input option,
     inset 0 1px 0 rgba(255, 255, 255, 0.09),
     0 10px 30px -10px rgba(0, 0, 0, 0.65);
 }
+
+/* ==========================================================================
+   First-Run AI Model Setup Gate (Mandatory Desktop Onboarding + Lock Warning)
+   ========================================================================== */
+
+.setup-gate-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(6, 6, 9, 0.86);
+  backdrop-filter: blur(22px);
+}
+
+.setup-gate-card {
+  width: min(860px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  padding: 28px 30px;
+  border-radius: 22px;
+  border: 1px solid rgba(212, 168, 83, 0.26);
+  background: linear-gradient(180deg, rgba(20, 20, 25, 0.96) 0%, rgba(12, 12, 16, 0.98) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 32px 80px rgba(0, 0, 0, 0.8);
+}
+
+.setup-gate-head h2 {
+  margin: 10px 0 6px;
+  font-size: 22px;
+  font-weight: 600;
+  color: #f7f4ec;
+}
+
+.setup-gate-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.setup-gate-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(212, 168, 83, 0.14);
+  border: 1px solid rgba(212, 168, 83, 0.34);
+  color: #e5c17b;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.setup-gate-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  color: #fef3c7;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.setup-gate-warning-icon {
+  color: #fbbf24;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.setup-gate-warning p {
+  margin: 4px 0 0;
+  color: rgba(254, 243, 199, 0.82);
+}
+
+.setup-gate-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+  font-size: 12.5px;
+}
+
+.setup-gate-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 18px;
+}
+
+@media (max-width: 720px) {
+  .setup-gate-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.setup-option-card {
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.setup-option-card.active {
+  border-color: rgba(212, 168, 83, 0.5);
+  background: rgba(212, 168, 83, 0.06);
+}
+
+.setup-option-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.setup-option-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(212, 168, 83, 0.12);
+  color: #e5c17b;
+}
+
+.setup-option-card h3 {
+  margin: 0 0 6px;
+  font-size: 15.5px;
+  color: #f7f4ec;
+}
+
+.setup-mirror-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.setup-mirror-pills {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.setup-mirror-pills .btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+
+.setup-mirror-pills .btn.active {
+  border-color: rgba(212, 168, 83, 0.55);
+  background: rgba(212, 168, 83, 0.16);
+  color: #f3d796;
+}
+
+.setup-progress-box {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.setup-progress-meta,
+.setup-progress-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: rgba(247, 247, 247, 0.85);
+}
+
+.setup-progress-sub {
+  margin-top: 6px;
+  font-size: 11px;
+  color: rgba(247, 247, 247, 0.55);
+}
+
+.setup-progress-track {
+  height: 6px;
+  margin-top: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.setup-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #c9973f 0%, #f0d290 100%);
+  transition: width 0.25s ease;
+}
+
+.setup-remote-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.setup-option-foot {
+  margin-top: auto;
+  padding-top: 16px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.setup-gate-footer {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 12px;
+  color: rgba(247, 247, 247, 0.55);
+}

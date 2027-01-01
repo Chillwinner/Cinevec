@@ -11,6 +11,7 @@ import AboutSystemDrawer from "../cinema/AboutSystemDrawer";
 import Preloader from "../cinema/Preloader";
 import CinemaSelect from "./CinemaSelect";
 import CommandPalette from "./CommandPalette";
+import FirstRunSetupGate from "./FirstRunSetupGate";
 import OnboardingTour, { ONBOARDING_STORAGE_KEY } from "./OnboardingTour";
 import RebuildFab from "./RebuildFab";
 import { Portal } from "./ui";
@@ -372,6 +373,8 @@ export default function Layout() {
           </div>
         </Portal>
       ) : null}
+
+      <FirstRunSetupGate />
     </div>
   );
 }

@@ -15,7 +15,7 @@ import {
   Timer,
   Users,
 } from "@phosphor-icons/react";
-import { api } from "../api";
+import { api, type SetupStatus } from "../api";
 import { useAuth } from "../AuthContext";
 import { useI18n } from "../i18n";
 import AddFlow from "../components/AddFlow";
@@ -49,6 +49,7 @@ export default function SettingsPage() {
     setSearchParams(next, { replace: true });
   };
   const [status, setStatus] = useState<SystemStatus | null>(null);
+  const [setupInfo, setSetupInfo] = useState<SetupStatus | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [draft, setDraft] = useState<SampleSettings | null>(null);
   const [sources, setSources] = useState<Source[]>([]);
@@ -71,8 +72,15 @@ export default function SettingsPage() {
 
   async function load() {
     try {
-      const [st, se, so, tokens] = await Promise.all([api.status(), api.getSettings(), api.sources(), api.apiTokens()]);
+      const [st, se, so, tokens, setup] = await Promise.all([
+        api.status(),
+        api.getSettings(),
+        api.sources(),
+        api.apiTokens(),
+        api.setupStatus().catch(() => null),
+      ]);
       setStatus(st);
+      setSetupInfo(setup);
       setSettings(se);
       setDraft(se.sample);
       setSources(so.items);
@@ -248,6 +256,38 @@ export default function SettingsPage() {
       ) : null}
 
       {activeTab === "general" && draft && settings ? (
+        <>
+        <Panel
+          icon={<Lock size={17} />}
+          title={t("AI Search Model (Do Not Swap Casually)", "AI 编码模型（建库后请勿随意更换）")}
+          hint={t(
+            "Once media is indexed, changing the embedding model will invalidate existing vectors and require a full library rebuild.",
+            "一旦选定编码模型并开始导入媒体，请勿随意更换模型；不同模型向量维度与空间不兼容，更换后旧索引将无法检索，必须全库重建。",
+          )}
+          delay={0.02}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+            <div>
+              <strong>{setupInfo?.active_model_label || t("Checking model status...", "读取模型状态中...")}</strong>
+              {setupInfo?.model_locked ? (
+                <span className="soft-tag" style={{ marginLeft: 8 }}>
+                  {t(`Locked (${setupInfo.indexed_count} indexed)`, `已锁定（${setupInfo.indexed_count} 条索引）`)}
+                </span>
+              ) : null}
+              <p className="hint" style={{ marginTop: 4 }}>
+                {setupInfo?.encoder_message || t("Open the model initialization wizard to download the built-in ONNX model or connect a remote server.", "可打开模型初始化向导一键下载本地内置 ONNX 模型或连接远程编码服务。")}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => window.dispatchEvent(new Event("cinevec:open-model-setup"))}
+            >
+              {t("Configure / View Model", "查看 / 配置编码模型")}
+            </button>
+          </div>
+        </Panel>
+
         <Panel
           icon={<Timer size={17} />}
           title={t("Video Sampling Density", "视频分析精度")}
@@ -315,6 +355,7 @@ export default function SettingsPage() {
             </p>
           ) : null}
         </Panel>
+        </>
       ) : null}
 
       {activeTab === "general" && settings ? (

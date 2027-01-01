@@ -77,3 +77,30 @@ def test_spa_static_serving_when_static_dir_set(tmp_path: Path, monkeypatch):
         assert r_asset.status_code == 200
         r_api = client.get("/api/health")
         assert r_api.status_code == 200
+
+
+def test_desktop_setup_gate_requires_model_init(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("CINEVEC_LOAD_DOTENV", "0")
+    monkeypatch.setenv("CINEVEC_DESKTOP_MODE", "1")
+    settings = Settings(
+        sqlite_path=tmp_path / "pica.db",
+        work_dir=tmp_path / "work",
+        storage_backend="local",
+        storage_local_dir=tmp_path / "store",
+        vector_backend="local_numpy",
+        worker_enabled=False,
+    )
+    app = create_app(settings=settings, worker_enabled=False)
+    with TestClient(app) as client:
+        r = client.get("/api/setup/status")
+        assert r.status_code == 200
+        data = r.json()
+        assert data["desktop_mode"] is True
+        assert data["setup_required"] is True
+        assert data["configured"] is False
+
+        # Unreachable remote encoder must be rejected and NOT unlock the app
+        bad = client.post("/api/setup/connect-remote", json={"url": "http://127.0.0.1:59999", "preset": "embeddinggemma2"})
+        assert bad.status_code == 503
+        r2 = client.get("/api/setup/status")
+        assert r2.json()["setup_required"] is True

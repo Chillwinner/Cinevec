@@ -429,7 +429,47 @@ class ChineseClipRuntime:
             self._image_session = None
             self._text_session = None
             return
-        self._load_error = _signature_mismatch(self._image_session, self._text_session, spec)
+        self._image_input_name = spec.image_input_name
+        self._image_output_name = spec.image_output_name
+        self._text_input_name = spec.text_input_name
+        self._text_output_name = spec.text_output_name
+        self._text_attention_mask_name: str | None = None
+        self._load_error = self._resolve_and_check_signatures(spec)
+
+    def _resolve_and_check_signatures(self, spec: ChineseClipSpec) -> str | None:
+        img_ins = [i.name for i in self._image_session.get_inputs()]
+        img_outs = [o.name for o in self._image_session.get_outputs()]
+        txt_ins = [i.name for i in self._text_session.get_inputs()]
+        txt_outs = [o.name for o in self._text_session.get_outputs()]
+
+        if spec.image_input_name == "auto":
+            self._image_input_name = next((n for n in ("image", "pixel_values") if n in img_ins), img_ins[0] if img_ins else "")
+        if spec.image_output_name == "auto":
+            self._image_output_name = next((n for n in ("unnorm_image_features", "image_embeds", "pooler_output") if n in img_outs), img_outs[0] if img_outs else "")
+        if spec.text_input_name == "auto":
+            self._text_input_name = next((n for n in ("text", "input_ids") if n in txt_ins), txt_ins[0] if txt_ins else "")
+        if spec.text_output_name == "auto":
+            self._text_output_name = next((n for n in ("unnorm_text_features", "text_embeds", "pooler_output") if n in txt_outs), txt_outs[0] if txt_outs else "")
+        if "attention_mask" in txt_ins:
+            self._text_attention_mask_name = "attention_mask"
+
+        effective = ChineseClipSpec(
+            family=spec.family,
+            architecture=spec.architecture,
+            embed_dim=spec.embed_dim,
+            input_resolution=spec.input_resolution,
+            image_onnx_path=spec.image_onnx_path,
+            text_onnx_path=spec.text_onnx_path,
+            vocab_path=spec.vocab_path,
+            image_input_name=self._image_input_name,
+            image_output_name=self._image_output_name,
+            text_input_name=self._text_input_name,
+            text_output_name=self._text_output_name,
+            context_length=spec.context_length,
+            model_id=spec.model_id,
+            model_version=spec.model_version,
+        )
+        return _signature_mismatch(self._image_session, self._text_session, effective)
 
     @property
     def load_error(self) -> str | None:
@@ -439,16 +479,17 @@ class ChineseClipRuntime:
         self._require_ready()
         arr = preprocess_image(image_bytes, self.spec.input_resolution)
         outputs = self._image_session.run(
-            [self.spec.image_output_name], {self.spec.image_input_name: arr}
+            [self._image_output_name], {self._image_input_name: arr}
         )
         return l2_normalize(outputs[0])
 
     def encode_text(self, text: str) -> list[float]:
         self._require_ready()
         ids = tokenize_ids(self.tokenizer, text, self.spec.context_length)
-        outputs = self._text_session.run(
-            [self.spec.text_output_name], {self.spec.text_input_name: ids}
-        )
+        feed: dict[str, np.ndarray] = {self._text_input_name: ids}
+        if self._text_attention_mask_name:
+            feed[self._text_attention_mask_name] = (ids != 0).astype(np.int64)
+        outputs = self._text_session.run([self._text_output_name], feed)
         return l2_normalize(outputs[0])
 
     def _require_ready(self) -> None:

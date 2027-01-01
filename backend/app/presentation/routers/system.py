@@ -571,3 +571,44 @@ def verify_plugin_sources(request: Request, body: VerifySourcesIn | None = None)
 @router.get("/export/metadata.json")
 def export_metadata_json(request: Request, limit: int = Query(10000, ge=1, le=50000)) -> dict:
     return _c(request).imports._metadata.export_metadata_snapshot(include_private=_privacy_unlocked(request), limit=limit)
+
+
+class SetupDownloadIn(BaseModel):
+    mirror: str = "huggingface"
+    confirm_model_switch: bool = False
+
+
+class SetupRemoteIn(BaseModel):
+    url: str
+    preset: str = "embeddinggemma2"
+    confirm_model_switch: bool = False
+
+
+@router.get("/setup/status")
+def setup_status(request: Request) -> dict:
+    from app.application.model_setup_service import get_setup_status
+
+    return get_setup_status(request.app)
+
+
+@router.post("/setup/download-local-onnx")
+def setup_download_local_onnx(request: Request, body: SetupDownloadIn) -> dict:
+    from app.application.model_setup_service import start_local_onnx_setup
+
+    return start_local_onnx_setup(
+        request.app,
+        mirror=body.mirror,
+        confirm_model_switch=body.confirm_model_switch,
+    )
+
+
+@router.post("/setup/connect-remote")
+def setup_connect_remote(request: Request, body: SetupRemoteIn) -> dict:
+    from app.application.model_setup_service import connect_remote_setup
+
+    return connect_remote_setup(
+        request.app,
+        url=body.url,
+        preset=body.preset,
+        confirm_model_switch=body.confirm_model_switch,
+    )

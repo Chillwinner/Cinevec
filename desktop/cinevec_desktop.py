@@ -100,6 +100,7 @@ def _configure_environment(app_root: Path, bundle_root: Path, port: int) -> Path
     ]
     static_dir = next((p for p in static_candidates if (p / "index.html").is_file()), None)
 
+    os.environ["CINEVEC_DESKTOP_MODE"] = "1"
     os.environ["CINEVEC_LOAD_DOTENV"] = "0"
     os.environ["PICA_LOAD_DOTENV"] = "0"
     os.environ.setdefault("CINEVEC_HOST", "127.0.0.1")
@@ -121,6 +122,14 @@ def _configure_environment(app_root: Path, bundle_root: Path, port: int) -> Path
     backend_dir = bundle_root / "backend"
     if backend_dir.is_dir() and str(backend_dir) not in sys.path:
         sys.path.insert(0, str(backend_dir))
+
+    # Apply saved first-run model setup (local ONNX or remote HTTP) if already configured
+    try:
+        from app.application.model_setup_service import apply_saved_setup_to_env
+
+        apply_saved_setup_to_env(data_dir)
+    except Exception:
+        pass
 
     return data_dir
 
