@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🎬 CineVec
+<img src="docs/assets/cinevec-logo.png" alt="CineVec" width="96" height="96" />
+
+# CineVec
 
 ### Self-Hosted Home Media Library Search Engine · 3D Cinema UI · Extensible Plugin Marketplace
 

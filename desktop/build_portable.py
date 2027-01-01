@@ -40,6 +40,13 @@ def main() -> int:
         shutil.rmtree(build_work)
 
     sep = ";" if sys.platform == "win32" else ":"
+    icon_path = DESKTOP_DIR / "cinevec.ico"
+    icon_args: list[str] = []
+    if icon_path.is_file():
+        if sys.platform == "win32":
+            icon_args.extend(["--icon", str(icon_path)])
+        icon_args.extend(["--add-data", f"{icon_path}{sep}."])
+
     extra_binaries: list[str] = []
     conda_lib_bin = Path(sys.base_prefix) / "Library" / "bin"
     if sys.platform == "win32" and conda_lib_bin.is_dir():
@@ -65,6 +72,7 @@ def main() -> int:
         str(build_work),
         "--paths",
         str(BACKEND_DIR),
+        *icon_args,
         *extra_binaries,
         "--add-data",
         f"{WEB_DIST}{sep}web_dist",

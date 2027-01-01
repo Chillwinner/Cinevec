@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🎬 CineVec
+<img src="docs/assets/cinevec-logo.png" alt="CineVec" width="96" height="96" />
+
+# CineVec
 
 ### Motor de Búsqueda Multimodal Autoalojado para Tu Biblioteca Multimedia · Cine 3D · Marketplace de Plugins
 

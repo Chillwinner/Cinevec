@@ -146,13 +146,22 @@ def _wait_for_health(url: str, timeout_seconds: float = 25.0) -> bool:
     return False
 
 
-def _apply_windows_dark_titlebar(window_title: str) -> None:
-    """Enable Windows 10/11 immersive dark titlebar so the frame matches CineVec's obsidian UI."""
+def _apply_windows_chrome(window_title: str, icon_path: Path | None) -> None:
+    """Enable Windows 10/11 immersive dark titlebar and set the custom CineVec window/taskbar icon."""
     if sys.platform != "win32":
         return
     try:
         user32 = ctypes.windll.user32
         dwmapi = ctypes.windll.dwmapi
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x0010
+        SM_CXICON = 11
+        SM_CYICON = 12
+        SM_CXSMICON = 49
+        SM_CYSMICON = 50
         for _ in range(30):
             hwnd = user32.FindWindowW(None, window_title)
             if hwnd:
@@ -160,6 +169,18 @@ def _apply_windows_dark_titlebar(window_title: str) -> None:
                 # Attribute 20 (Win11 / Win10 20H1+), fallback 19 (older Win10)
                 dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(val), ctypes.sizeof(val))
                 dwmapi.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(val), ctypes.sizeof(val))
+                if icon_path is not None and icon_path.is_file():
+                    icon_str = str(icon_path)
+                    cx_big = user32.GetSystemMetrics(SM_CXICON)
+                    cy_big = user32.GetSystemMetrics(SM_CYICON)
+                    cx_sm = user32.GetSystemMetrics(SM_CXSMICON)
+                    cy_sm = user32.GetSystemMetrics(SM_CYSMICON)
+                    h_big = user32.LoadImageW(None, icon_str, IMAGE_ICON, cx_big, cy_big, LR_LOADFROMFILE)
+                    h_sm = user32.LoadImageW(None, icon_str, IMAGE_ICON, cx_sm, cy_sm, LR_LOADFROMFILE)
+                    if h_big:
+                        user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, h_big)
+                    if h_sm:
+                        user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, h_sm)
                 break
             time.sleep(0.1)
     except Exception:
@@ -246,8 +267,15 @@ def main() -> int:
         text_select=True,
     )
 
+    icon_candidates = [
+        bundle_root / "cinevec.ico",
+        app_root / "cinevec.ico",
+        app_root / "desktop" / "cinevec.ico",
+    ]
+    icon_path = next((p for p in icon_candidates if p.is_file()), None)
+
     def _on_shown() -> None:
-        threading.Thread(target=_apply_windows_dark_titlebar, args=(window_title,), daemon=True).start()
+        threading.Thread(target=_apply_windows_chrome, args=(window_title, icon_path), daemon=True).start()
 
     window.events.shown += _on_shown
 

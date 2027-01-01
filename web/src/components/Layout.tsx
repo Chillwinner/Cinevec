@@ -139,7 +139,10 @@ export default function Layout() {
       {/* 浮动极简影院顶部导航栏 */}
       <header className="cinema-hud-bar">
         <NavLink to="/" className="cinema-brand" end>
-          <span className={`cinema-brand-dot${engineOnline ? " online" : ""}`} />
+          <span className="cinema-brand-icon-wrap">
+            <img src="/logo-mark.png" alt="" className="cinema-brand-logo" width={24} height={24} />
+            <span className={`cinema-brand-dot${engineOnline ? " online" : ""}`} />
+          </span>
           <span className="cinema-brand-name">CINEVEC</span>
           <span className="cinema-brand-sub">CINEMA ARCHIVE</span>
         </NavLink>

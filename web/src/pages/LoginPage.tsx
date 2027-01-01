@@ -48,9 +48,7 @@ export default function LoginPage() {
         transition={{ duration: 0.7, ease: EASE }}
       >
         <div className="login-brand">
-          <span className="login-mark" aria-hidden="true">
-            <span />
-          </span>
+          <img src="/logo-mark.png" alt="CineVec" className="login-mark-img" width={36} height={36} />
           <span className="eyebrow">{t("CINEVEC · MULTIMODAL ARCHIVE", "CINEVEC · 家庭图文检索")}</span>
         </div>
 

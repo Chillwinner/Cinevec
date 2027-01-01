@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🎬 CineVec
+<img src="docs/assets/cinevec-logo.png" alt="CineVec" width="96" height="96" />
+
+# CineVec
 
 ### 自建家庭影音库多模态搜索引擎 · 3D 影院界面 · 可扩展插件市场
 
