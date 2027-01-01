@@ -751,13 +751,26 @@ export const api = {
     return request<GalaxyResponse>(`/api/galaxy${suffix}`);
   },
   setupStatus: () => request<SetupStatus>("/api/setup/status"),
-  setupDownloadLocalOnnx: (body: { mirror?: string; confirm_model_switch?: boolean }) =>
+  setupDownloadLocalOnnx: (body: { mirror?: string; face_enabled?: boolean; confirm_model_switch?: boolean }) =>
     request<SetupStatus>("/api/setup/download-local-onnx", {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  setupConnectRemote: (body: { url: string; preset?: string; confirm_model_switch?: boolean }) =>
+  setupConnectRemote: (body: { url: string; preset?: string; face_enabled?: boolean; confirm_model_switch?: boolean }) =>
     request<SetupStatus>("/api/setup/connect-remote", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  setupConnectCloud: (body: {
+    provider: "dashscope" | "openai_compat";
+    api_key: string;
+    model?: string;
+    endpoint?: string;
+    dim?: number;
+    face_enabled?: boolean;
+    confirm_model_switch?: boolean;
+  }) =>
+    request<SetupStatus>("/api/setup/connect-cloud", {
       method: "POST",
       body: JSON.stringify(body),
     }),
@@ -769,12 +782,19 @@ export type SetupStatus = {
   configured: boolean;
   encoder_ready: boolean;
   encoder_message: string;
-  active_mode: "local_onnx" | "remote_http" | "unconfigured";
+  active_mode: "local_onnx" | "cloud_api" | "remote_http" | "unconfigured";
   active_model_key: string;
   active_model_label: string;
   remote_url: string;
+  cloud_provider: "dashscope" | "openai_compat";
+  cloud_model: string;
+  cloud_endpoint: string;
+  cloud_dim: number;
+  cloud_api_key_configured: boolean;
   local_onnx_ready: boolean;
   local_onnx_dir: string;
+  face_enabled: boolean;
+  face_model_name: string;
   indexed_count: number;
   model_locked: boolean;
   download: {

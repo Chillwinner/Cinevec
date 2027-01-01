@@ -575,12 +575,24 @@ def export_metadata_json(request: Request, limit: int = Query(10000, ge=1, le=50
 
 class SetupDownloadIn(BaseModel):
     mirror: str = "huggingface"
+    face_enabled: bool | None = None
     confirm_model_switch: bool = False
 
 
 class SetupRemoteIn(BaseModel):
     url: str
     preset: str = "embeddinggemma2"
+    face_enabled: bool | None = None
+    confirm_model_switch: bool = False
+
+
+class SetupCloudIn(BaseModel):
+    provider: str = "dashscope"
+    api_key: str
+    model: str = "multimodal-embedding-v1"
+    endpoint: str = ""
+    dim: int = 1024
+    face_enabled: bool | None = None
     confirm_model_switch: bool = False
 
 
@@ -598,6 +610,7 @@ def setup_download_local_onnx(request: Request, body: SetupDownloadIn) -> dict:
     return start_local_onnx_setup(
         request.app,
         mirror=body.mirror,
+        face_enabled=body.face_enabled,
         confirm_model_switch=body.confirm_model_switch,
     )
 
@@ -610,5 +623,22 @@ def setup_connect_remote(request: Request, body: SetupRemoteIn) -> dict:
         request.app,
         url=body.url,
         preset=body.preset,
+        face_enabled=body.face_enabled,
+        confirm_model_switch=body.confirm_model_switch,
+    )
+
+
+@router.post("/setup/connect-cloud")
+def setup_connect_cloud(request: Request, body: SetupCloudIn) -> dict:
+    from app.application.model_setup_service import connect_cloud_setup
+
+    return connect_cloud_setup(
+        request.app,
+        provider=body.provider,
+        api_key=body.api_key,
+        model=body.model,
+        endpoint=body.endpoint,
+        dim=body.dim,
+        face_enabled=body.face_enabled,
         confirm_model_switch=body.confirm_model_switch,
     )

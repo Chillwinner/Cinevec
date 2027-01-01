@@ -125,6 +125,29 @@ def apply_saved_setup_to_env(data_dir: Path) -> dict[str, Any]:
             os.environ["PICA_ONNX_IMAGE_OUTPUT"] = "auto"
             os.environ["PICA_ONNX_TEXT_INPUT"] = "auto"
             os.environ["PICA_ONNX_TEXT_OUTPUT"] = "auto"
+    elif mode == "cloud_api":
+        provider = str(cfg.get("cloud_provider") or "dashscope").strip().lower()
+        api_key = str(cfg.get("cloud_api_key") or "").strip()
+        endpoint = str(cfg.get("cloud_endpoint") or "").strip()
+        model = str(cfg.get("cloud_model") or "").strip() or "multimodal-embedding-v1"
+        dim = int(cfg.get("cloud_dim") or 1024)
+        if api_key:
+            os.environ["CINEVEC_ENCODER_PRESET"] = ""
+            os.environ["CINEVEC_ENCODER_URL"] = ""
+            os.environ["PICA_CLIP_HTTP_BASE_URL"] = ""
+            os.environ["PICA_IMAGE_ONNX_PATH"] = ""
+            os.environ["PICA_TEXT_ONNX_PATH"] = ""
+            os.environ["PICA_TOKENIZER_VOCAB_PATH"] = ""
+            os.environ["PICA_ENCODER_BACKEND"] = "cloud_api"
+            os.environ["PICA_MODEL_FAMILY"] = f"cloud_{provider}"
+            os.environ["PICA_MODEL_ID"] = model
+            os.environ["PICA_MODEL_VERSION"] = f"cloud_{provider}_v1"
+            os.environ["PICA_MODEL_DIM"] = str(dim)
+            os.environ["CINEVEC_CLOUD_PROVIDER"] = provider
+            os.environ["CINEVEC_CLOUD_API_KEY"] = api_key
+            os.environ["CINEVEC_CLOUD_ENDPOINT"] = endpoint
+            os.environ["CINEVEC_CLOUD_MODEL"] = model
+            os.environ["CINEVEC_CLOUD_DIM"] = str(dim)
     elif mode == "remote_http":
         url = str(cfg.get("remote_url") or "").strip().rstrip("/")
         preset = str(cfg.get("remote_preset") or "embeddinggemma2").strip() or "embeddinggemma2"
@@ -211,12 +234,28 @@ def _indexed_asset_count(app) -> int:
     return 0
 
 
+def _apply_face_setting(app, face_enabled: bool | None) -> None:
+    if face_enabled is None:
+        return
+    try:
+        app.state.container.settings_service.update({"face": {"enabled": bool(face_enabled)}})
+    except Exception:
+        pass
+
+
 def _active_model_info(settings, cfg: dict[str, Any]) -> tuple[str, str, str]:
     mode = str(cfg.get("mode") or "").strip()
     if not mode:
-        mode = "local_onnx" if (settings.encoder_backend or "").strip() == "local_onnx" else "remote_http"
+        b = (settings.encoder_backend or "").strip()
+        mode = b if b in {"local_onnx", "cloud_api"} else "remote_http"
     if mode == "local_onnx":
         return "local_onnx", LOCAL_ONNX_MODEL_KEY, "本地内置 Chinese-CLIP ViT-B/16 (ONNX · 512维)"
+    if mode == "cloud_api":
+        provider = str(cfg.get("cloud_provider") or os.environ.get("CINEVEC_CLOUD_PROVIDER") or "dashscope")
+        model = str(cfg.get("cloud_model") or os.environ.get("CINEVEC_CLOUD_MODEL") or "multimodal-embedding-v1")
+        dim = int(cfg.get("cloud_dim") or settings.model_dim or 1024)
+        pname = "阿里云百炼" if provider == "dashscope" else "云端 API"
+        return "cloud_api", f"cloud_{provider}:{model}:{dim}", f"{pname} · {model} ({dim}维)"
     family = (settings.model_family or "embeddinggemma2").strip() or "embeddinggemma2"
     dim = int(settings.model_dim or 768)
     label = f"远程 {family} ({dim}维)"
@@ -240,6 +279,9 @@ def get_setup_status(app) -> dict[str, Any]:
     if active_mode == "local_onnx":
         encoder_ready = bool(local_ready and container.search._visual.available())
         encoder_message = container.search._visual.status_message() if encoder_ready else "本地 ONNX 模型尚未下载完成"
+    elif active_mode == "cloud_api":
+        encoder_ready = bool(container.search._visual.available())
+        encoder_message = container.search._visual.status_message()
     else:
         url = (settings.clip_http_base_url or cfg.get("remote_url") or "").strip()
         if url:
@@ -251,6 +293,12 @@ def get_setup_status(app) -> dict[str, Any]:
     configured = bool(cfg.get("configured")) or (not desktop_mode and encoder_ready)
     # 桌面便携版强制门禁：未完成配置或编码器未就绪时必须先完成引导；Docker 模式仅在显式打开时配置
     setup_required = desktop_mode and (not configured or not encoder_ready)
+
+    face_enabled = True
+    try:
+        face_enabled = bool(container.settings_service.get().face.enabled)
+    except Exception:
+        face_enabled = bool(getattr(settings, "face_enabled", True))
 
     with _SETUP_LOCK:
         dl = dict(_DOWNLOAD_STATE)
@@ -265,8 +313,15 @@ def get_setup_status(app) -> dict[str, Any]:
         "active_model_key": model_key if configured else "",
         "active_model_label": model_label if configured else "未配置",
         "remote_url": (settings.clip_http_base_url or cfg.get("remote_url") or "http://127.0.0.1:8001"),
+        "cloud_provider": str(cfg.get("cloud_provider") or "dashscope"),
+        "cloud_model": str(cfg.get("cloud_model") or "multimodal-embedding-v1"),
+        "cloud_endpoint": str(cfg.get("cloud_endpoint") or ""),
+        "cloud_dim": int(cfg.get("cloud_dim") or 1024),
+        "cloud_api_key_configured": bool(cfg.get("cloud_api_key")),
         "local_onnx_ready": local_ready,
         "local_onnx_dir": str(onnx_dir),
+        "face_enabled": face_enabled,
+        "face_model_name": str(getattr(settings, "face_model", "buffalo_sc") or "buffalo_sc"),
         "indexed_count": indexed_count,
         "model_locked": indexed_count > 0,
         "download": dl,
@@ -290,7 +345,14 @@ def _activate_local_onnx(app, data_dir: Path, onnx_dir: Path, mirror: str) -> No
     _hot_reload_container(app, new_settings)
 
 
-def start_local_onnx_setup(app, *, mirror: str = "huggingface", confirm_model_switch: bool = False) -> dict[str, Any]:
+def start_local_onnx_setup(
+    app,
+    *,
+    mirror: str = "huggingface",
+    face_enabled: bool | None = None,
+    confirm_model_switch: bool = False,
+) -> dict[str, Any]:
+    _apply_face_setting(app, face_enabled)
     container = app.state.container
     settings = container.settings
     data_dir = _resolve_data_dir(settings)
@@ -420,9 +482,12 @@ def connect_remote_setup(
     *,
     url: str,
     preset: str = "embeddinggemma2",
+    face_enabled: bool | None = None,
     confirm_model_switch: bool = False,
 ) -> dict[str, Any]:
     from app.infra.config import Settings
+
+    _apply_face_setting(app, face_enabled)
 
     clean_url = (url or "").strip().rstrip("/")
     clean_preset = (preset or "embeddinggemma2").strip() or "embeddinggemma2"
@@ -451,6 +516,80 @@ def connect_remote_setup(
         "locked_model_key": target_key,
         "remote_url": clean_url,
         "remote_preset": clean_preset,
+        "updated_at": int(time.time()),
+    }
+    write_setup_config(data_dir, payload)
+    apply_saved_setup_to_env(data_dir)
+    new_settings = Settings()
+    _hot_reload_container(app, new_settings)
+    return get_setup_status(app)
+
+
+def connect_cloud_setup(
+    app,
+    *,
+    provider: str = "dashscope",
+    api_key: str,
+    model: str = "multimodal-embedding-v1",
+    endpoint: str = "",
+    dim: int = 1024,
+    face_enabled: bool | None = None,
+    confirm_model_switch: bool = False,
+) -> dict[str, Any]:
+    from app.infra.cloud_embedding import CloudMultimodalVisualEncoder, DASHSCOPE_DEFAULT_ENDPOINT, DASHSCOPE_DEFAULT_MODEL
+    from app.infra.config import Settings
+
+    _apply_face_setting(app, face_enabled)
+
+    clean_provider = (provider or "dashscope").strip().lower()
+    if clean_provider not in {"dashscope", "openai_compat"}:
+        clean_provider = "openai_compat"
+    clean_key = (api_key or "").strip()
+    if not clean_key:
+        raise AppError("invalid", "请填写 API Key。", status_code=400)
+    clean_endpoint = (endpoint or "").strip()
+    clean_model = (model or "").strip()
+    if clean_provider == "dashscope":
+        clean_endpoint = clean_endpoint or DASHSCOPE_DEFAULT_ENDPOINT
+        clean_model = clean_model or DASHSCOPE_DEFAULT_MODEL
+    else:
+        if not clean_endpoint or not clean_model:
+            raise AppError("invalid", "OpenAI 兼容接口需要填写接口地址（Endpoint）和模型名（Model）。", status_code=400)
+
+    # 实际发一次轻量探针请求验证 API Key，并自动获取真实向量维度
+    probe_enc = CloudMultimodalVisualEncoder(
+        provider=clean_provider,
+        api_key=clean_key,
+        endpoint=clean_endpoint,
+        model=clean_model,
+        dim=int(dim or 1024),
+        timeout=15.0,
+    )
+    actual_dim = probe_enc.probe_actual_dim()
+
+    container = app.state.container
+    settings = container.settings
+    data_dir = _resolve_data_dir(settings)
+    cfg = read_setup_config(data_dir)
+    indexed_count = _indexed_asset_count(app)
+    _, cur_key, _ = _active_model_info(settings, cfg)
+    target_key = f"cloud_{clean_provider}:{clean_model}:{actual_dim}"
+    if indexed_count > 0 and cfg.get("configured") and cur_key != target_key and not confirm_model_switch:
+        raise AppError(
+            "model_locked",
+            f"当前资料库已有 {indexed_count} 条已建索引（模型 {cur_key}）。更换模型会导致原有向量失效，请确认后再切换。",
+            status_code=409,
+        )
+
+    payload = {
+        "configured": True,
+        "mode": "cloud_api",
+        "locked_model_key": target_key,
+        "cloud_provider": clean_provider,
+        "cloud_api_key": clean_key,
+        "cloud_endpoint": clean_endpoint,
+        "cloud_model": clean_model,
+        "cloud_dim": actual_dim,
         "updated_at": int(time.time()),
     }
     write_setup_config(data_dir, payload)

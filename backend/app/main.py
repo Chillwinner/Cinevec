@@ -305,8 +305,25 @@ def build_encoders(settings: Settings, encoder=None, subtitle_encoder=None):
             "subtitle",
         )
 
+    if backend == "cloud_api":
+        from app.infra.cloud_embedding import CloudMultimodalSubtitleEncoder, CloudMultimodalVisualEncoder
+
+        cloud_provider = (os.environ.get("CINEVEC_CLOUD_PROVIDER") or "dashscope").strip().lower()
+        cloud_key = (os.environ.get("CINEVEC_CLOUD_API_KEY") or "").strip()
+        cloud_endpoint = (os.environ.get("CINEVEC_CLOUD_ENDPOINT") or "").strip()
+        cloud_model = (os.environ.get("CINEVEC_CLOUD_MODEL") or "").strip()
+        cloud_dim = int(settings.model_dim or os.environ.get("CINEVEC_CLOUD_DIM") or 1024)
+        visual = CloudMultimodalVisualEncoder(
+            provider=cloud_provider,
+            api_key=cloud_key,
+            endpoint=cloud_endpoint,
+            model=cloud_model,
+            dim=cloud_dim,
+        )
+        return visual, CloudMultimodalSubtitleEncoder(visual)
+
     if backend not in {"", "remote_http", "local_onnx"}:
-        problems = [f"不支持的 encoder_backend '{backend}'：仅接受 remote_http 或 local_onnx。"]
+        problems = [f"不支持的 encoder_backend '{backend}'：仅接受 remote_http、local_onnx 或 cloud_api。"]
         return ConfigBlockedEncoder(problems, "visual"), _subtitle_for(None, problems)
 
     if http_url and local_paths:
