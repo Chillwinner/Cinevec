@@ -1684,6 +1684,87 @@ textarea.input:focus {
   background: var(--color-gold) !important;
 }
 
+/* ==========================================================================
+   FirstRunSetupGate (Desktop Edition Exclusive MD3 Modal)
+   ========================================================================== */
+
+.setup-gate-backdrop {
+  background: rgba(0, 0, 0, 0.72) !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+}
+
+.md3-setup-card {
+  background: var(--color-s1) !important;
+  border: 1px solid var(--color-line) !important;
+  border-radius: 22px !important;
+  box-shadow: 0 32px 96px rgba(0, 0, 0, 0.78) !important;
+}
+
+.md3-setup-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-gold) !important;
+}
+
+.md3-setup-title {
+  margin: 8px 0 0 !important;
+  font-family: var(--font-serif) !important;
+  font-size: 28px !important;
+  font-weight: 500 !important;
+  line-height: 1.15 !important;
+  color: var(--color-ink) !important;
+}
+
+.md3-setup-warning {
+  background: rgba(212, 168, 83, 0.06) !important;
+  border: 1px solid rgba(212, 168, 83, 0.24) !important;
+  border-radius: 14px !important;
+}
+
+.md3-setup-rec {
+  background: var(--color-s2) !important;
+  border: 1px solid var(--color-line) !important;
+  border-radius: 14px !important;
+}
+
+.md3-setup-error {
+  border-radius: 12px !important;
+  border: 1px solid rgba(248, 113, 113, 0.3) !important;
+  background: rgba(248, 113, 113, 0.08) !important;
+}
+
+.md3-setup-tabs-wrap {
+  display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: 999px;
+  background: var(--color-s2);
+  padding: 3px;
+}
+
+.md3-setup-surface {
+  background: var(--color-s2) !important;
+  border: 1px solid var(--color-line) !important;
+  border-radius: 16px !important;
+}
+
+.md3-setup-icon {
+  border: 1px solid var(--color-line) !important;
+  background: var(--color-s1) !important;
+  color: var(--color-gold) !important;
+}
+
+.md3-setup-select {
+  background-color: var(--color-s2) !important;
+  color: var(--color-ink) !important;
+}
+.md3-setup-select option {
+  background-color: #16161b;
+  color: #f4f4f6;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

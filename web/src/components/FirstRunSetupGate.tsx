@@ -13,7 +13,7 @@ import {
 } from "@phosphor-icons/react";
 import { api, type CloudProviderId, type SetupStatus } from "../api";
 import { useI18n } from "../i18n";
-import { Portal } from "./ui";
+import { Collapse, Md3IconBtn, Md3Switch, Md3Tabs, Portal, usePresence } from "./ui";
 
 type SetupTab = "cloud" | "remote";
 
@@ -157,8 +157,22 @@ export default function FirstRunSetupGate() {
   }, []);
 
   const mustBlock = Boolean(status?.setup_required);
-  const visible = mustBlock || manualOpen;
-  if (!visible || !status) return null;
+  const visible = Boolean(status) && (mustBlock || manualOpen);
+  const presence = usePresence(visible, 230);
+
+  useEffect(() => {
+    if (!visible || mustBlock) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setManualOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [visible, mustBlock]);
+
+  if (!presence.mounted || !status) return null;
 
   const isLockedSwitch = (targetMode: "cloud_api" | "remote_http") =>
     Boolean(status.model_locked && status.configured && status.active_mode !== targetMode);
@@ -213,35 +227,34 @@ export default function FirstRunSetupGate() {
   return (
     <Portal>
       <div
-        className="setup-gate-backdrop"
+        data-state={presence.state}
+        className="scrim setup-gate-backdrop"
         role="dialog"
         aria-modal="true"
         aria-label={t("AI Model Initialization", "AI 模型初始化")}
+        onPointerDown={(e) => {
+          if (!mustBlock && e.target === e.currentTarget) setManualOpen(false);
+        }}
       >
-        <div className="setup-gate-card">
+        <div className="dialog setup-gate-card md3-setup-card">
           <header className="setup-gate-head">
             <div className="setup-gate-title-row">
-              <span className="setup-gate-badge">
-                <Cpu size={16} />
+              <span className="eyebrow md3-setup-eyebrow">
+                <Cpu size={13} />
                 <span>{mustBlock ? t("REQUIRED FIRST STEP", "首次使用必做") : t("AI MODELS", "AI 模型配置")}</span>
               </span>
               {!mustBlock ? (
-                <button
-                  type="button"
-                  className="dock-icon-btn"
-                  onClick={() => setManualOpen(false)}
-                  aria-label={t("Close", "关闭")}
-                >
+                <Md3IconBtn label={t("Close", "关闭")} onClick={() => setManualOpen(false)}>
                   <X size={15} />
-                </button>
+                </Md3IconBtn>
               ) : null}
             </div>
-            <h2>
+            <h2 className="md3-setup-title">
               {mustBlock
                 ? t("Connect an AI Model Before Starting", "开始前，请先接入 AI 向量模型")
                 : t("AI Model Configuration", "AI 模型配置")}
             </h2>
-            <p className="hint">
+            <p className="hint" style={{ margin: "6px 0 0" }}>
               {mustBlock
                 ? t(
                     "Choose a Cloud Multimodal API Key (zero download, instant ready) or connect your self-hosted EmbeddingGemma 2 server on port 8081.",
@@ -255,9 +268,9 @@ export default function FirstRunSetupGate() {
           </header>
 
           {/* Mandatory Model-Lock Warning */}
-          <div className="setup-gate-warning">
-            <Warning size={18} weight="fill" className="setup-gate-warning-icon" />
-            <div>
+          <div className="setup-gate-warning md3-setup-warning">
+            <Warning size={17} weight="fill" className="setup-gate-warning-icon" />
+            <div style={{ minWidth: 0, flex: 1 }}>
               <strong>
                 {t(
                   "Important: Do NOT switch vector models after indexing your library!",
@@ -270,8 +283,8 @@ export default function FirstRunSetupGate() {
                   "不同向量模型的维度与特征空间互不兼容。建库后若更换模型，原有索引将全部无法检索，必须清空重建全库索引。",
                 )}
               </p>
-              {status.model_locked ? (
-                <label className="check-row" style={{ marginTop: 8, color: "#fde68a" }}>
+              <Collapse open={Boolean(status.model_locked)}>
+                <label className="check-row" style={{ marginTop: 10, color: "#fde68a" }}>
                   <input
                     type="checkbox"
                     checked={confirmSwitch}
@@ -284,61 +297,86 @@ export default function FirstRunSetupGate() {
                     )}
                   </span>
                 </label>
-              ) : null}
+              </Collapse>
             </div>
           </div>
 
           {/* Model Quality Baseline & Leaderboard Recommendation */}
-          <div className="setup-rec-box">
+          <div className="setup-rec-box md3-setup-rec">
             <div className="setup-rec-title">
-              <Sparkle size={14} weight="fill" />
-              <span>{t("Recommended Multimodal Retrieval Models (Minimum Baseline: EmbeddingGemma 2)", "推荐向量模型梯队（最低建议达到 EmbeddingGemma 2 水准）")}</span>
+              <Sparkle size={13} weight="fill" />
+              <span>
+                {t(
+                  "Recommended Multimodal Retrieval Models (Minimum Baseline: EmbeddingGemma 2)",
+                  "推荐向量模型梯队（最低建议达到 EmbeddingGemma 2 水准）",
+                )}
+              </span>
             </div>
             <div className="setup-rec-rows">
-              <span><strong>T0 旗舰</strong>：Google <code>gemini-embedding-2</code> · Voyage <code>voyage-multimodal-3.5</code> · 阿里云百炼 <code>qwen3-vl-embedding</code></span>
-              <span><strong>T1 优选</strong>：OpenRouter <code>cohere/embed-v4</code> · Jina <code>jina-clip-v2</code> · 火山方舟 <code>doubao-embedding-vision</code> · 自建 <code>EmbeddingGemma 2</code></span>
+              <span>
+                <strong>T0 旗舰</strong>：Google <code>gemini-embedding-2</code> · Voyage <code>voyage-multimodal-3.5</code> · 阿里云百炼{" "}
+                <code>qwen3-vl-embedding</code>
+              </span>
+              <span>
+                <strong>T1 优选</strong>：OpenRouter <code>cohere/embed-v4</code> · Jina <code>jina-clip-v2</code> · 火山方舟{" "}
+                <code>doubao-embedding-vision</code> · 自建 <code>EmbeddingGemma 2</code>
+              </span>
             </div>
           </div>
 
-          {error ? (
-            <div className="setup-gate-error">
+          <Collapse open={Boolean(error)}>
+            <div className="setup-gate-error md3-setup-error" style={{ marginTop: 12 }}>
               <Warning size={15} />
               <span>{error}</span>
             </div>
-          ) : null}
+          </Collapse>
 
-          {/* Model 1: Multimodal Vector Model (2 clean tabs) */}
+          {/* Model 1: Multimodal Vector Model (MD3 clip-path morphing tabs) */}
           <div className="setup-section-label">
-            <span>{t("1. Multimodal Vector Model (Required · Scene & Plot Search)", "一、多模态向量模型（必选 · 搜画面 / 搜剧情）")}</span>
+            <span className="eyebrow">
+              {t("1. Multimodal Vector Model (Required · Scene & Plot Search)", "一、多模态向量模型（必选 · 搜画面 / 搜剧情）")}
+            </span>
           </div>
 
-          <div className="setup-mode-tabs setup-mode-tabs-2">
-            <button
-              type="button"
-              className={`setup-mode-tab${tab === "cloud" ? " active" : ""}`}
-              onClick={() => { setTab("cloud"); setError(null); }}
-            >
-              <Key size={15} />
-              <span>{t("Cloud API Key (Recommended · Instant)", "云端 API Key（推荐 · 0 下载秒用）")}</span>
-            </button>
-            <button
-              type="button"
-              className={`setup-mode-tab${tab === "remote" ? " active" : ""}`}
-              onClick={() => { setTab("remote"); setError(null); }}
-            >
-              <Plug size={15} />
-              <span>{t("Self-Hosted Server (:8081)", "连接自建编码服务（8081 端口）")}</span>
-            </button>
+          <div className="md3-setup-tabs-wrap hair">
+            <Md3Tabs<SetupTab>
+              ariaLabel={t("Vector model mode", "向量模型接入方式")}
+              value={tab}
+              onChange={(next) => {
+                setTab(next);
+                setError(null);
+              }}
+              items={[
+                {
+                  id: "cloud",
+                  label: (
+                    <>
+                      <Key size={14} />
+                      <span>{t("Cloud API Key (Recommended · Instant)", "云端 API Key（推荐 · 0 下载秒用）")}</span>
+                    </>
+                  ),
+                },
+                {
+                  id: "remote",
+                  label: (
+                    <>
+                      <Plug size={14} />
+                      <span>{t("Self-Hosted Server (:8081)", "连接自建编码服务（8081 端口）")}</span>
+                    </>
+                  ),
+                },
+              ]}
+            />
           </div>
 
           {/* Tab 1: Cloud API Key */}
           {tab === "cloud" ? (
-            <section className="setup-option-card active" style={{ marginTop: 12 }}>
+            <section key="cloud" className="rise setup-option-card md3-setup-surface active" style={{ marginTop: 12 }}>
               <div className="setup-cloud-grid">
                 <label className="field">
-                  <span>{t("Platform Preset (Global first, CN below)", "选择平台预设（海外置顶 / 国内在下）")}</span>
+                  <span className="eyebrow">{t("Platform Preset (Global first, CN below)", "选择平台预设（海外置顶 / 国内在下）")}</span>
                   <select
-                    className="input"
+                    className="input md3-setup-select"
                     value={cloudProvider}
                     onChange={(e) => {
                       const next = e.target.value as CloudProviderId;
@@ -360,12 +398,14 @@ export default function FirstRunSetupGate() {
 
                 <label className="field">
                   <span style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                    <span>API Key {status.cloud_api_key_configured ? t("(saved)", "（已保存）") : ""}</span>
+                    <span className="eyebrow">
+                      API Key {status.cloud_api_key_configured ? t("(saved)", "（已保存）") : ""}
+                    </span>
                     <a
                       href={CLOUD_PRESETS[cloudProvider].keyUrl}
                       target="_blank"
                       rel="noreferrer"
-                      style={{ fontSize: 11, color: "#e5c17b", textDecoration: "none" }}
+                      style={{ fontSize: 11, color: "var(--color-gold)", textDecoration: "none" }}
                     >
                       {t("Get API Key ↗", "获取 Key ↗")}
                     </a>
@@ -382,7 +422,7 @@ export default function FirstRunSetupGate() {
                 </label>
 
                 <label className="field">
-                  <span>{t("Model Name", "模型名称")}</span>
+                  <span className="eyebrow">{t("Model Name", "模型名称")}</span>
                   <input
                     className="input"
                     value={cloudModel}
@@ -393,7 +433,7 @@ export default function FirstRunSetupGate() {
                 </label>
 
                 <label className="field">
-                  <span>{t("Endpoint URL (auto-filled for presets)", "接口地址（预设已自动填好，可按需修改）")}</span>
+                  <span className="eyebrow">{t("Endpoint URL (auto-filled for presets)", "接口地址（预设已自动填好，可按需修改）")}</span>
                   <input
                     className="input"
                     value={cloudEndpoint}
@@ -407,12 +447,16 @@ export default function FirstRunSetupGate() {
               <div className="setup-option-foot">
                 <button
                   type="button"
-                  className="btn primary"
+                  className="btn primary state"
                   disabled={busy || !cloudApiKey.trim() || (isLockedSwitch("cloud_api") && !confirmSwitch)}
                   onClick={() => void handleConnectCloud()}
                 >
                   {busy ? <SpinnerGap size={14} className="spin" /> : <CheckCircle size={14} />}
-                  <span>{busy ? t("Verifying API Key...", "正在测试 Key 并检测维度...") : t("Verify API Key & Activate", "测试 Key 并启用")}</span>
+                  <span>
+                    {busy
+                      ? t("Verifying API Key...", "正在测试 Key 并检测维度...")
+                      : t("Verify API Key & Activate", "测试 Key 并启用")}
+                  </span>
                 </button>
               </div>
             </section>
@@ -420,12 +464,16 @@ export default function FirstRunSetupGate() {
 
           {/* Tab 2: Self-Hosted Server (:8081) */}
           {tab === "remote" ? (
-            <section className="setup-option-card active" style={{ marginTop: 12 }}>
+            <section key="remote" className="rise setup-option-card md3-setup-surface active" style={{ marginTop: 12 }}>
               <div className="setup-option-top">
                 <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <span className="setup-option-icon"><Plug size={18} /></span>
+                  <span className="setup-option-icon md3-setup-icon">
+                    <Plug size={17} />
+                  </span>
                   <div>
-                    <h3 style={{ margin: 0 }}>{t("Connect Self-Hosted EmbeddingGemma 2 Server", "连接自建 EmbeddingGemma 2 编码服务")}</h3>
+                    <h3 style={{ margin: 0, fontFamily: "var(--font-serif)", fontSize: 18, fontWeight: 500 }}>
+                      {t("Connect Self-Hosted EmbeddingGemma 2 Server", "连接自建 EmbeddingGemma 2 编码服务")}
+                    </h3>
                     <p className="hint" style={{ margin: "2px 0 0" }}>
                       {t(
                         "Connect to your local or LAN GPU encoder service (default http://127.0.0.1:8081, 768d, 100+ languages, zero API cost).",
@@ -439,7 +487,7 @@ export default function FirstRunSetupGate() {
 
               <div className="setup-remote-fields">
                 <label className="field">
-                  <span>{t("Encoder Service URL", "自建编码服务地址")}</span>
+                  <span className="eyebrow">{t("Encoder Service URL", "自建编码服务地址")}</span>
                   <input
                     className="input"
                     value={remoteUrl}
@@ -453,7 +501,7 @@ export default function FirstRunSetupGate() {
               <div className="setup-option-foot">
                 <button
                   type="button"
-                  className="btn primary"
+                  className="btn primary state"
                   disabled={busy || !remoteUrl.trim() || (isLockedSwitch("remote_http") && !confirmSwitch)}
                   onClick={() => void handleConnectRemote()}
                 >
@@ -464,10 +512,12 @@ export default function FirstRunSetupGate() {
             </section>
           ) : null}
 
-          {/* Model 2: Independent Face Recognition Model Toggle */}
-          <div className="setup-face-card">
+          {/* Model 2: Independent Face Recognition Model Toggle (Md3Switch) */}
+          <div className="setup-face-card md3-setup-surface">
             <div className="setup-face-info">
-              <span className="setup-option-icon"><UserFocus size={18} /></span>
+              <span className="setup-option-icon md3-setup-icon">
+                <UserFocus size={17} />
+              </span>
               <div>
                 <strong>
                   {t(
@@ -483,15 +533,17 @@ export default function FirstRunSetupGate() {
                 </p>
               </div>
             </div>
-            <label className="check-row" style={{ flexShrink: 0, whiteSpace: "nowrap" }}>
-              <input
-                type="checkbox"
-                checked={faceEnabled}
-                onChange={(e) => setFaceEnabled(e.target.checked)}
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+              <span style={{ fontSize: 12, color: faceEnabled ? "var(--color-gold)" : "var(--color-faint)" }}>
+                {faceEnabled ? t("Enabled", "已开启") : t("Disabled", "暂不开启")}
+              </span>
+              <Md3Switch
+                on={faceEnabled}
+                onChange={setFaceEnabled}
                 disabled={busy}
+                label={t("Face recognition model", "人脸识别模型")}
               />
-              <span>{faceEnabled ? t("Enabled", "已开启") : t("Disabled", "暂不开启")}</span>
-            </label>
+            </div>
           </div>
 
           {mustBlock ? (
