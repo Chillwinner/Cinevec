@@ -7,31 +7,43 @@
 ### 自建家庭影音库多模态搜索引擎 · 3D 影院界面 · 可扩展插件市场
 
 **告别在 `VID_20240819_final_FINAL2.mp4` 里大海捞针。**  
-用自然语言描述画面（支持 100+ 种语言）、按 `Ctrl+V` 直接粘贴截图，或结合人物与视觉语义联合检索 —— **CineVec** 精准定位到视频里的**具体那一秒**，并在 WebGL 3D 影院放映室里一键跳帧播放。
+打一句话描述画面（中英日韩等 100+ 语言）、按 `Ctrl+V` 粘贴截图，或选定人物 —— 直接定位到视频里的**具体那一秒**并跳帧播放。
 
 🌐 [English](README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
 
-[![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=for-the-badge&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
-[![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
-[![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://ai.google.dev/)
-[![Milvus Lite / v2](https://img.shields.io/badge/Vector%20DB-Milvus%20Lite%20%2F%20v2-00A1EA?style=for-the-badge)](https://milvus.io/)
-[![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
-[![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+</div>
 
-<p align="center">
-  <a href="https://gundyr.com/cinevec/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-3D%20%E5%BD%B1%E9%99%A2%E5%8F%AA%E8%AF%BB%E6%BC%94%E7%A4%BA-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white" alt="在线体验 CineVec" height="36" /></a>
-  &nbsp;&nbsp;
-  <a href="https://github.com/Chillwinner/Cinevec/releases"><img src="https://img.shields.io/badge/Windows%20%E4%BE%BF%E6%90%BA%E7%89%88-%E4%B8%8B%E8%BD%BD%20CineVec.exe-1B1B1E?style=for-the-badge&logo=windows&logoColor=D4A853" alt="下载 Windows 便携版 CineVec.exe" height="36" /></a>
-</p>
-<sub>免部署只读演示（<b>EmbeddingGemma 2</b> + 开源/公有领域素材） · 其他桌面版：<a href="https://github.com/Chillwinner/Cinevec/releases">macOS (arm64)</a> · <a href="https://github.com/Chillwinner/Cinevec/releases">Linux (x64)</a> · <a href="#-30-秒快速部署">Docker 部署</a></sub>
+> ### ⚡ 上手只需两步（不用懂代码、不用装 Docker）
+>
+> **① 先看效果（免安装、手机电脑都能直接开）**  
+> 👉 打开在线演示站：**[https://gundyr.com/cinevec/](https://gundyr.com/cinevec/)**  
+> 打开就能体验 3D 影院、语义星海、搜画面、搜剧情、按人脸找图（只读演示，不用注册）。
+>
+> **② 下载到电脑自己用（推荐普通用户）**  
+> 1. 点开 [下载页面（GitHub Releases）](https://github.com/Chillwinner/Cinevec/releases)
+> 2. 在页面下方 **Assets** 里点击下载对应安装包：
+>    - **Windows 电脑**：`CineVec-Windows-Portable.zip`（解压后双击 **`CineVec.exe`**）
+>    - **Mac（M1/M2/M3/M4 芯片）**：`CineVec-macOS-arm64.dmg`（拖进应用程序）
+>    - **Linux（x64）**：`CineVec-Linux-x64-Portable.tar.gz`（解压后运行 `./launch.sh`）
+> 3. 首次打开按窗口提示填一个**云端 API Key**（免下大模型），拖入照片/视频即可开始搜索。  
+>    <sub>💡 若系统弹出安全提示：Windows 点「更多信息 → 仍要运行」，Mac 右键图标选择「打开」。</sub>
+>
+> <sub>NAS / 软路由 / 懂 Docker 的用户请看：[Docker 部署](#-30-秒快速部署) · [功能介绍](#-核心功能) · [界面预览](#️-界面预览) · [插件市场](#-可扩展插件市场) · [硬件需求](#️-实际内存占用与软路由n100耗时预估)</sub>
 
-[🚀 30 秒部署](#-30-秒快速部署) • [✨ 核心功能](#-核心功能) • [🖼️ 界面预览](#️-界面预览) • [🧩 插件市场](#-可扩展插件市场) • [🧱 系统架构](#-乐高积木式架构) • [⌨️ 快捷键](#️-常用快捷键) • [⚙️ 硬件需求](#️-推荐配置与-embeddinggemma-2)
-
-<br />
+<div align="center">
 
 <img src="docs/assets/demo.gif" alt="CineVec 3D 影院语义搜索与视频精准跳帧演示" width="100%" />
 
-<sub><i>真实界面录制：3D 影院自然语言检索、滑动浏览多个命中结果、视频精准定位至 <code>00:05</code> 帧并点击直接跳帧播放。</i></sub>
+<sub><i>真实界面录制：输入画面描述，滑动浏览命中结果，精准定位视频 <code>00:05</code> 处并点击直接跳帧播放。</i></sub>
+
+<br />
+
+[![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=flat-square&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
+[![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
+[![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=flat-square&logo=google&logoColor=white)](https://ai.google.dev/)
+[![Milvus Lite / v2](https://img.shields.io/badge/Vector%20DB-Milvus%20Lite%20%2F%20v2-00A1EA?style=flat-square)](https://milvus.io/)
+[![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=flat-square&logo=threedotjs&logoColor=white)](https://threejs.org/)
+[![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 
 </div>
 

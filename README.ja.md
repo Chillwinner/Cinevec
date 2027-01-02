@@ -11,27 +11,38 @@
 
 🌐 [English](README.md) · [简体中文](README.zh-CN.md) · **日本語** · [한국어](README.ko.md) · [Español](README.es.md)
 
-[![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=for-the-badge&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
-[![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
-[![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://ai.google.dev/)
-[![Milvus Lite / v2](https://img.shields.io/badge/Vector%20DB-Milvus%20Lite%20%2F%20v2-00A1EA?style=for-the-badge)](https://milvus.io/)
-[![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
-[![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+</div>
 
-<p align="center">
-  <a href="https://gundyr.com/cinevec/"><img src="https://img.shields.io/badge/%E3%82%AA%E3%83%B3%E3%83%A9%E3%82%A4%E3%83%B3%E3%83%87%E3%83%A2-3D%20%E3%82%B7%E3%83%8D%E3%83%9E%E3%82%92%E8%A9%A6%E3%81%99-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white" alt="オンラインデモを試す" height="36" /></a>
-  &nbsp;&nbsp;
-  <a href="https://github.com/Chillwinner/Cinevec/releases"><img src="https://img.shields.io/badge/Windows%20%E3%83%9D%E3%83%BC%E3%82%BF%E3%83%96%E3%83%AB-CineVec.exe-1B1B1E?style=for-the-badge&logo=windows&logoColor=D4A853" alt="Windows 版をダウンロード" height="36" /></a>
-</p>
-<sub>インストール不要の閲覧専用デモ（<b>EmbeddingGemma 2</b> + オープン素材） · その他：<a href="https://github.com/Chillwinner/Cinevec/releases">macOS (arm64)</a> · <a href="https://github.com/Chillwinner/Cinevec/releases">Linux (x64)</a> · <a href="#-30秒クイックデプロイ">Docker</a></sub>
+> ### ⚡ 2分で始める（Docker不要・コマンド不要）
+>
+> **① まずはブラウザで試す（インストール不要・スマホ/PC対応）**  
+> 👉 オンラインデモ：**[https://gundyr.com/cinevec/](https://gundyr.com/cinevec/)**  
+> 登録なしで 3D シネマ、セマンティック銀河、あらすじ検索、人物クラスタリングを体験できます。
+>
+> **② PC で自分の写真・動画を使う（一般ユーザー向け）**  
+> 1. [ダウンロードページ（GitHub Releases）](https://github.com/Chillwinner/Cinevec/releases) を開く
+> 2. **Assets** から OS に合うファイルをダウンロード：
+>    - **Windows**：`CineVec-Windows-Portable.zip`（解凍して **`CineVec.exe`** を起動）
+>    - **macOS（Apple Silicon）**：`CineVec-macOS-arm64.dmg`（アプリケーションへドラッグ）
+>    - **Linux（x64）**：`CineVec-Linux-x64-Portable.tar.gz`（展開して `./launch.sh`）
+> 3. 初回起動時の案内に従ってクラウド API キーを入力すればすぐに検索できます。
+>
+> <sub>NAS / Docker ユーザー：[Docker デプロイ](#-30秒クイックデプロイ) · [主な機能](#-主な機能) · [ギャラリー](#️-ビジュアルショーケース) · [プラグイン](#-拡張プラグインマーケットプレイス)</sub>
 
-[🚀 30秒デプロイ](#-30秒クイックデプロイ) • [✨ 主な機能](#-主な機能) • [🖼️ ギャラリー](#️-ビジュアルショーケース) • [🧩 プラグイン](#-拡張プラグインマーケットプレイス) • [⚙️ 推奨スペック](#️-推奨スペックと-embeddinggemma-2)
-
-<br />
+<div align="center">
 
 <img src="docs/assets/demo.gif" alt="CineVec 3D Cinema Demo" width="100%" />
 
 <sub><i>実機録画：3D シネマでのセマンティック検索、結果のスワイプ、動画フレーム <code>00:05</code> のピンポイント検出と即座のジャンプ再生。</i></sub>
+
+<br />
+
+[![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=flat-square&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
+[![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
+[![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=flat-square&logo=google&logoColor=white)](https://ai.google.dev/)
+[![Milvus Lite / v2](https://img.shields.io/badge/Vector%20DB-Milvus%20Lite%20%2F%20v2-00A1EA?style=flat-square)](https://milvus.io/)
+[![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=flat-square&logo=threedotjs&logoColor=white)](https://threejs.org/)
+[![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 
 </div>
 

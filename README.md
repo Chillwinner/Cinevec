@@ -7,31 +7,43 @@
 ### Self-Hosted Home Media Library Search Engine · 3D Cinema UI · Extensible Plugin Marketplace
 
 **Stop scrubbing through `VID_20240819_final_FINAL2.mp4` to find one five-second moment.**  
-Describe a scene in plain English (or 100+ languages), paste a screenshot with `Ctrl+V`, or combine faces with visual descriptions — **CineVec** pinpoints the exact video timestamp and jumps straight to that frame inside a WebGL 3D screening room.
+Describe a scene in plain English (or 100+ languages), paste a screenshot with `Ctrl+V`, or pick a person — **CineVec** jumps straight to that exact second inside a 3D cinema room.
 
 🌐 **English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
 
-[![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=for-the-badge&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
-[![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
-[![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://ai.google.dev/)
-[![Milvus Lite / v2](https://img.shields.io/badge/Vector%20DB-Milvus%20Lite%20%2F%20v2-00A1EA?style=for-the-badge)](https://milvus.io/)
-[![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
-[![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+</div>
 
-<p align="center">
-  <a href="https://gundyr.com/cinevec/"><img src="https://img.shields.io/badge/Live%20Demo-Try%203D%20Cinema%20Online-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Try CineVec Live Demo" height="36" /></a>
-  &nbsp;&nbsp;
-  <a href="https://github.com/Chillwinner/Cinevec/releases"><img src="https://img.shields.io/badge/Windows%20Portable-Download%20CineVec.exe-1B1B1E?style=for-the-badge&logo=windows&logoColor=D4A853" alt="Download Windows Portable CineVec.exe" height="36" /></a>
-</p>
-<sub>Read-only demo powered by <b>EmbeddingGemma 2</b> + CC-BY / Public Domain media · Also available: <a href="https://github.com/Chillwinner/Cinevec/releases">macOS (arm64)</a> · <a href="https://github.com/Chillwinner/Cinevec/releases">Linux (x64)</a> · <a href="#-quick-deployment-30-seconds">Docker</a></sub>
+> ### ⚡ Start in 2 Minutes (No Coding, No Docker Required)
+>
+> **① Try it online first (no install, works on phone & desktop)**  
+> 👉 Open the Live Demo: **[https://gundyr.com/cinevec/](https://gundyr.com/cinevec/)**  
+> Read-only preview — try 3D Cinema, Semantic Galaxy, plot search, and face clustering with no sign-up.
+>
+> **② Run it on your computer (recommended for most users)**  
+> 1. Open the [Download Page (GitHub Releases)](https://github.com/Chillwinner/Cinevec/releases)
+> 2. Under **Assets**, download the file for your system:
+>    - **Windows**: `CineVec-Windows-Portable.zip` (unzip and double-click **`CineVec.exe`**)
+>    - **macOS (Apple Silicon)**: `CineVec-macOS-arm64.dmg` (drag **`CineVec.app`** to Applications)
+>    - **Linux (x64)**: `CineVec-Linux-x64-Portable.tar.gz` (extract and run `./launch.sh`)
+> 3. On first launch, follow the prompt to paste a **cloud API key** (no big model download), then drop in your photos or videos.  
+>    <sub>💡 Security prompt tip: on Windows click *More info → Run anyway*; on macOS right-click the app → *Open*.</sub>
+>
+> <sub>NAS / server / Docker users: [Docker Setup](#-quick-deployment-30-seconds) · [Features](#-key-features) · [Gallery](#️-visual-showcase) · [Plugins](#-extensible-plugin-marketplace) · [Specs](#️-realistic-memory-usage--intel-n100-estimates)</sub>
 
-[🚀 Quickstart](#-quick-deployment-30-seconds) • [✨ Features](#-key-features) • [🖼️ Gallery](#️-visual-showcase) • [🧩 Plugins](#-extensible-plugin-marketplace) • [🧱 Architecture](#-lego-block-architecture) • [⌨️ Shortcuts](#️-keyboard-shortcuts) • [⚙️ Specs](#️-hardware-specs--why-embeddinggemma-2)
-
-<br />
+<div align="center">
 
 <img src="docs/assets/demo.gif" alt="CineVec 3D Cinema Semantic Search & Frame-Accurate Jump Demo" width="100%" />
 
-<sub><i>Real-time recording: 3D Cinema semantic search, swiping matches in 3D, pinpointing video frame <code>00:05</code>, and jumping directly into theater playback.</i></sub>
+<sub><i>Real-time recording: type a description, swipe matches in 3D, pinpoint frame <code>00:05</code>, and jump straight into playback.</i></sub>
+
+<br />
+
+[![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=flat-square&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
+[![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
+[![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=flat-square&logo=google&logoColor=white)](https://ai.google.dev/)
+[![Milvus Lite / v2](https://img.shields.io/badge/Vector%20DB-Milvus%20Lite%20%2F%20v2-00A1EA?style=flat-square)](https://milvus.io/)
+[![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=flat-square&logo=threedotjs&logoColor=white)](https://threejs.org/)
+[![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 
 </div>
 

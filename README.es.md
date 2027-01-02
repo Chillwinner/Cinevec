@@ -11,27 +11,38 @@ Describe una escena en lenguaje natural (más de 100 idiomas), pega una captura 
 
 🌐 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Español**
 
-[![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=for-the-badge&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
-[![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
-[![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://ai.google.dev/)
-[![Milvus Lite / v2](https://img.shields.io/badge/Vector%20DB-Milvus%20Lite%20%2F%20v2-00A1EA?style=for-the-badge)](https://milvus.io/)
-[![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
-[![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+</div>
 
-<p align="center">
-  <a href="https://gundyr.com/cinevec/"><img src="https://img.shields.io/badge/Demo%20en%20Vivo-Probar%20Cine%203D-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Probar Demo en Vivo" height="36" /></a>
-  &nbsp;&nbsp;
-  <a href="https://github.com/Chillwinner/Cinevec/releases"><img src="https://img.shields.io/badge/Windows%20Port%C3%A1til-Descargar%20CineVec.exe-1B1B1E?style=for-the-badge&logo=windows&logoColor=D4A853" alt="Descargar CineVec.exe" height="36" /></a>
-</p>
-<sub>Demo de solo lectura impulsada por <b>EmbeddingGemma 2</b> + multimedia libre · También disponible: <a href="https://github.com/Chillwinner/Cinevec/releases">macOS (arm64)</a> · <a href="https://github.com/Chillwinner/Cinevec/releases">Linux (x64)</a> · <a href="#-despliegue-rápido-en-30-segundos">Docker</a></sub>
+> ### ⚡ Empieza en 2 Minutos (Sin Docker, Sin Comandos)
+>
+> **① Pruébalo online primero (sin instalar, móvil y PC)**  
+> 👉 Abre la Demo en Vivo: **[https://gundyr.com/cinevec/](https://gundyr.com/cinevec/)**  
+> Vista previa de solo lectura — explora Cine 3D, Galaxia Semántica, búsqueda por trama y rostros sin registrarte.
+>
+> **② Úsalo en tu ordenador (recomendado)**  
+> 1. Abre la [página de descarga (GitHub Releases)](https://github.com/Chillwinner/Cinevec/releases)
+> 2. En **Assets**, descarga el archivo de tu sistema:
+>    - **Windows**: `CineVec-Windows-Portable.zip` (descomprime y abre **`CineVec.exe`**)
+>    - **macOS (Apple Silicon)**: `CineVec-macOS-arm64.dmg` (arrastra a Aplicaciones)
+>    - **Linux (x64)**: `CineVec-Linux-x64-Portable.tar.gz` (extrae y ejecuta `./launch.sh`)
+> 3. En el primer inicio pega tu clave API en la nube y arrastra tus fotos o vídeos.
+>
+> <sub>Usuarios de NAS / Docker: [Despliegue Docker](#-despliegue-rápido-en-30-segundos) · [Funciones](#-características-principales) · [Galería](#️-galería-visual) · [Plugins](#-marketplace-de-plugins-extensible)</sub>
 
-[🚀 Despliegue en 30s](#-despliegue-rápido-en-30-segundos) • [✨ Funciones](#-características-principales) • [🖼️ Galería](#️-galería-visual) • [🧩 Plugins](#-marketplace-de-plugins-extensible) • [⚙️ Requisitos](#️-especificaciones-y-embeddinggemma-2)
-
-<br />
+<div align="center">
 
 <img src="docs/assets/demo.gif" alt="CineVec 3D Cinema Demo" width="100%" />
 
 <sub><i>Grabación real: búsqueda semántica en Cine 3D, desplazamiento entre coincidencias, detección exacta del fotograma <code>00:05</code> y salto directo a reproducción.</i></sub>
+
+<br />
+
+[![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=flat-square&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
+[![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=flat-square&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
+[![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=flat-square&logo=google&logoColor=white)](https://ai.google.dev/)
+[![Milvus Lite / v2](https://img.shields.io/badge/Vector%20DB-Milvus%20Lite%20%2F%20v2-00A1EA?style=flat-square)](https://milvus.io/)
+[![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=flat-square&logo=threedotjs&logoColor=white)](https://threejs.org/)
+[![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 
 </div>
 
