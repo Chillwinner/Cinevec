@@ -3,6 +3,7 @@ import * as THREE from "three";
 import gsap from "gsap";
 import { createSlideMaterial } from "./cylinderShader";
 import { authorizedMediaUrl } from "../api";
+import type { Box } from "../motion";
 
 export type CinemaSlideItem = {
   id: string;
@@ -22,13 +23,14 @@ export type CinemaSlideItem = {
 export type CinemaCarouselHandle = {
   scrollTo: (index: number) => void;
   step: (delta: number) => void;
+  getActiveBox: () => Box | null;
 };
 
 type Props = {
   items: CinemaSlideItem[];
   paused?: boolean;
   onActiveChange?: (index: number, floatIndex: number) => void;
-  onSelect?: (item: CinemaSlideItem, index: number) => void;
+  onSelect?: (item: CinemaSlideItem, index: number, fromBox?: Box) => void;
 };
 
 const ASPECT = 0.5625; // 16:9 宽银幕画幅比例，与 webtemp 保持一致
@@ -76,6 +78,7 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
     n: number;
     jumpTo: (idx: number) => void;
     stepBy: (delta: number) => void;
+    getActiveBox: () => Box | null;
   }>({
     pos: 0,
     target: 0,
@@ -83,11 +86,13 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
     n: 0,
     jumpTo: () => undefined,
     stepBy: () => undefined,
+    getActiveBox: () => null,
   });
 
   useImperativeHandle(ref, () => ({
     scrollTo: (index: number) => stateRef.current.jumpTo(index),
     step: (delta: number) => stateRef.current.stepBy(delta),
+    getActiveBox: () => stateRef.current.getActiveBox(),
   }));
 
   useEffect(() => {
@@ -325,6 +330,7 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
       target,
       spacing: layout.spacing,
       n,
+      getActiveBox: () => null,
       jumpTo: (idx: number) => {
         const clamped = ((idx % n) + n) % n;
         target = nearestTargetFor(clamped);
@@ -411,6 +417,47 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
       }, 180);
     };
 
+    const projectMeshBox = (mesh: THREE.Mesh): Box => {
+      const rect = host.getBoundingClientRect();
+      mesh.updateWorldMatrix(true, false);
+      const box3 = new THREE.Box3().setFromObject(mesh);
+      const corners = [
+        new THREE.Vector3(box3.min.x, box3.min.y, box3.min.z),
+        new THREE.Vector3(box3.min.x, box3.min.y, box3.max.z),
+        new THREE.Vector3(box3.min.x, box3.max.y, box3.min.z),
+        new THREE.Vector3(box3.min.x, box3.max.y, box3.max.z),
+        new THREE.Vector3(box3.max.x, box3.min.y, box3.min.z),
+        new THREE.Vector3(box3.max.x, box3.min.y, box3.max.z),
+        new THREE.Vector3(box3.max.x, box3.max.y, box3.min.z),
+        new THREE.Vector3(box3.max.x, box3.max.y, box3.max.z),
+      ];
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const v of corners) {
+        v.project(camera);
+        const sx = rect.left + ((v.x + 1) / 2) * rect.width;
+        const sy = rect.top + ((1 - v.y) / 2) * rect.height;
+        if (sx < minX) minX = sx;
+        if (sy < minY) minY = sy;
+        if (sx > maxX) maxX = sx;
+        if (sy > maxY) maxY = sy;
+      }
+      return {
+        left: Math.max(0, minX),
+        top: Math.max(0, minY),
+        width: Math.max(40, maxX - minX),
+        height: Math.max(40, maxY - minY),
+      };
+    };
+
+    stateRef.current.getActiveBox = () => {
+      const curCenterIdx = ((Math.round(-pos / layout.spacing) % n) + n) % n;
+      const m = meshes[curCenterIdx];
+      return m ? projectMeshBox(m) : null;
+    };
+
     const onClick = (e: MouseEvent) => {
       if (suppressClick || pausedRef.current) return;
       const rect = host.getBoundingClientRect();
@@ -424,7 +471,7 @@ const CinemaCarousel = forwardRef<CinemaCarouselHandle, Props>(function CinemaCa
       const item = hitMesh.userData.item as CinemaSlideItem;
       const curCenterIdx = ((Math.round(-pos / layout.spacing) % n) + n) % n;
       if (idx === curCenterIdx) {
-        callbacksRef.current.onSelect?.(item, idx);
+        callbacksRef.current.onSelect?.(item, idx, projectMeshBox(hitMesh));
       } else {
         target = nearestTargetFor(idx);
       }

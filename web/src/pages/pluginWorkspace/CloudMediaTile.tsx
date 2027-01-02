@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { Check, FilmStrip, ImageSquare } from "@phosphor-icons/react";
 import { formatDuration } from "../../utils/formatDuration";
+import { useCardTilt } from "../../motion";
 import { fmtBytes } from "./cloudUtils";
 import type { CloudMediaTileProps } from "./types";
 
@@ -20,6 +21,7 @@ export const CloudMediaTile = memo(function CloudMediaTile({
   const showImg = Boolean(resolvedThumb) && !broken;
   const isWaitingProxy = Boolean(item.thumb_is_proxy && item.thumb_url && !resolvedThumb && !broken);
   const sizeText = fmtBytes(item.size_bytes);
+  const tilt = useCardTilt(5);
 
   useEffect(() => {
     const el = imgRef.current;
@@ -36,7 +38,10 @@ export const CloudMediaTile = memo(function CloudMediaTile({
       aria-checked={picked}
       aria-label={item.name}
       tabIndex={0}
-      className={`lib-tile cloud-media-tile${picked ? " is-checked checked" : ""}${item.already_imported ? " is-imported" : ""}`}
+      className={`lib-tile cloud-media-tile tilt-card rise${picked ? " is-checked checked" : ""}${item.already_imported ? " is-imported" : ""}`}
+      style={{ ["--i" as string]: Math.min(idx, 18) }}
+      onMouseMove={tilt.onMouseMove}
+      onMouseLeave={tilt.onMouseLeave}
       onKeyDown={(e) => {
         if (e.key === " " || e.key === "Enter") {
           e.preventDefault();

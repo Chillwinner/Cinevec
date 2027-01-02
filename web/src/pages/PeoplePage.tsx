@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from "motion/react";
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -23,7 +23,7 @@ import ScreeningRoom, { type ScreeningTarget } from "../cinema/ScreeningRoom";
 import CinemaSelect from "../components/CinemaSelect";
 import { Banner, Empty, PageHead, Pill } from "../components/ui";
 import { useI18n } from "../i18n";
-import { EASE } from "../motion";
+import { boxOf, EASE, MD3_EASE, morphFrames, useCardTilt, type Box } from "../motion";
 import type { FaceStatus, PersonAssetItem, PersonAssetsResponse, PersonSummary } from "../types";
 
 function personItemToTarget(item: PersonAssetItem): ScreeningTarget {
@@ -50,6 +50,22 @@ function personItemToTarget(item: PersonAssetItem): ScreeningTarget {
       },
     ],
   };
+}
+
+let avatarOrigin: { id: string; box: Box; round: number } | null = null;
+
+function useAvatarMorph(ref: React.RefObject<HTMLElement | null>, active: boolean) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!active || !el || !avatarOrigin) return;
+    const to = boxOf(el);
+    const a = el.animate(morphFrames(avatarOrigin.box, to, avatarOrigin.round, to.width / 2), {
+      duration: 500,
+      easing: MD3_EASE.in,
+    });
+    avatarOrigin = null;
+    return () => a.cancel();
+  }, [ref, active]);
 }
 
 export default function PeoplePage() {
@@ -79,6 +95,9 @@ export default function PeoplePage() {
   const [screening, setScreening] = useState<ScreeningTarget | null>(null);
   const [offset, setOffset] = useState(0);
   const [unnamedOnly, setUnnamedOnly] = useState(false);
+  const detailAvatarRef = useRef<HTMLDivElement | null>(null);
+  const tilt = useCardTilt(5);
+  useAvatarMorph(detailAvatarRef, Boolean(selectedId && detail && avatarOrigin?.id === detail.person.id));
 
   const loadList = useCallback(async (nextOffset = 0, append = false) => {
     setLoading(true);
@@ -354,8 +373,15 @@ export default function PeoplePage() {
           <div className="people-detail-bar">
             <button
               type="button"
-              className="btn"
+              className="btn ghost state"
               onClick={() => {
+                if (detailAvatarRef.current) {
+                  avatarOrigin = {
+                    id: detail.person.id,
+                    box: boxOf(detailAvatarRef.current),
+                    round: detailAvatarRef.current.offsetWidth / 2,
+                  };
+                }
                 setParams({});
               }}
             >
@@ -370,7 +396,7 @@ export default function PeoplePage() {
           </div>
 
           <div className="person-detail-head">
-            <div className="person-avatar lg">
+            <div ref={detailAvatarRef} className="person-avatar lg">
               {detail.person.avatar_url ? (
                 <img src={authorizedMediaUrl(detail.person.avatar_url)} alt={detail.person.display_name} />
               ) : (
@@ -412,15 +438,22 @@ export default function PeoplePage() {
             </Empty>
           ) : (
             <div className="hit-grid">
-              {detail.items.map((item) => {
+              {detail.items.map((item, idx) => {
                 const thumb = item.preview_locator || item.cover_locator || `/api/previews/${item.asset_id}/frames/0`;
                 const otherPeople = people.filter((p) => p.id !== detail.person.id);
                 return (
-                  <article className="hit-card" key={item.asset_id}>
+                  <article
+                    className="hit-card tilt-card rise"
+                    key={item.asset_id}
+                    style={{ ["--i" as string]: Math.min(idx, 18) }}
+                    onMouseMove={tilt.onMouseMove}
+                    onMouseLeave={tilt.onMouseLeave}
+                  >
                     <button
                       type="button"
-                      className="hit-media"
-                      onClick={() => setScreening(personItemToTarget(item))}
+                      data-morph={item.asset_id}
+                      className="hit-media state"
+                      onClick={(e) => setScreening({ ...personItemToTarget(item), fromBox: boxOf(e.currentTarget) })}
                     >
                       <img src={authorizedMediaUrl(thumb)} alt="" loading="lazy" />
                       <span className="hit-kind">
@@ -641,16 +674,32 @@ export default function PeoplePage() {
                     initial={{ opacity: 0, y: 12 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.35, ease: EASE, delay: Math.min(index * 0.025, 0.25) }}
-                    onClick={() => {
+                    onClick={(e) => {
                       if (isEditing) return;
                       if (mergeMode) {
                         toggleMergeCard(person.id);
                       } else {
+                        const av = e.currentTarget.querySelector(".person-avatar");
+                        if (av) {
+                          avatarOrigin = { id: person.id, box: boxOf(av), round: (av as HTMLElement).offsetWidth / 2 };
+                        }
                         setParams({ id: person.id });
                       }
                     }}
                   >
-                    <div className="person-avatar">
+                    <div
+                      className="person-avatar"
+                      ref={(el) => {
+                        if (el && avatarOrigin?.id === person.id && !selectedId) {
+                          const to = boxOf(el);
+                          el.animate(morphFrames(avatarOrigin.box, to, avatarOrigin.round, to.width / 2), {
+                            duration: 500,
+                            easing: MD3_EASE.in,
+                          });
+                          avatarOrigin = null;
+                        }
+                      }}
+                    >
                       {person.avatar_url ? (
                         <img src={authorizedMediaUrl(person.avatar_url)} alt={person.display_name} loading="lazy" />
                       ) : (

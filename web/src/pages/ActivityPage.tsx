@@ -3,7 +3,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Link } from "react-router-dom";
 import { ArrowsClockwise, CaretDown, CaretUp, Cpu, GraphicsCard, Memory, X } from "@phosphor-icons/react";
 import { api } from "../api";
-import { AnimatedNumber, Banner, PageHead, Pill } from "../components/ui";
+import { AnimatedNumber, Banner, Collapse, Md3Bar, PageHead, Pill } from "../components/ui";
 import { translate, useI18n, type Lang } from "../i18n";
 import { EASE, spring } from "../motion";
 import type { DashboardResponse, DashboardStage, JobCard, ResourceBlock } from "../types";
@@ -16,45 +16,6 @@ const COLUMNS = [
 ] as const;
 
 type StageId = (typeof COLUMNS)[number]["id"];
-
-function StageWireIcon({ id }: { id: StageId }) {
-  if (id === "register") {
-    return (
-      <svg viewBox="0 0 64 64" className="topology-svg" aria-hidden="true">
-        <circle cx="32" cy="32" r="22" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        <ellipse cx="32" cy="32" rx="10" ry="22" fill="none" stroke="currentColor" strokeWidth="1.3" />
-        <path d="M11 26h42M11 38h42M32 10v44" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      </svg>
-    );
-  }
-  if (id === "preprocess") {
-    return (
-      <svg viewBox="0 0 64 64" className="topology-svg" aria-hidden="true">
-        <rect x="11" y="15" width="42" height="34" rx="4" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M18 15v34M46 15v34M11 24h7M11 32h7M11 40h7M46 24h7M46 32h7M46 40h7" fill="none" stroke="currentColor" strokeWidth="1.3" />
-        <polygon points="28,25 28,39 39,32" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-      </svg>
-    );
-  }
-  if (id === "encode") {
-    return (
-      <svg viewBox="0 0 64 64" className="topology-svg" aria-hidden="true">
-        <rect x="21" y="10" width="22" height="44" rx="11" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        <ellipse cx="32" cy="18" rx="7" ry="2.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
-        <circle cx="32" cy="43" r="3" fill="none" stroke="currentColor" strokeWidth="1.3" />
-        <path d="M27 29h10M29 34h6" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox="0 0 64 64" className="topology-svg" aria-hidden="true">
-      <ellipse cx="32" cy="17" rx="17" ry="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M15 17v15c0 3.3 7.6 6 17 6s17-2.7 17-6V17" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M15 32v14c0 3.3 7.6 6 17 6s17-2.7 17-6V32" fill="none" stroke="currentColor" strokeWidth="1.5" />
-      <path d="M26 25l4 4 8-8" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
 
 function stageCounts(stage?: DashboardStage) {
   const counts = stage?.counts ?? {};
@@ -70,13 +31,6 @@ function stageCounts(stage?: DashboardStage) {
   const failed = countStatus("failed");
   const total = stage?.total ?? jobs.length;
   return { running, waiting, waitingOnly, paused, blocked, completed, failed, total };
-}
-
-function stageTrafficLevel(counts: ReturnType<typeof stageCounts>): "clear" | "busy" | "congested" {
-  const active = counts.running + counts.waiting;
-  if (active >= 5 || counts.blocked > 0) return "congested";
-  if (active >= 1) return "busy";
-  return "clear";
 }
 
 function JobCardView({ job, onRetry }: { job: JobCard; onRetry: (id: string) => void }) {
@@ -215,66 +169,49 @@ function Gauge({
   label,
   percent,
   sub,
-  icon,
-  delay,
+  history,
+  isGold,
+  index = 0,
 }: {
   label: string;
   percent: number | null;
   sub?: string;
   icon: ReactNode;
   delay: number;
+  history?: number[];
+  isGold?: boolean;
+  index?: number;
 }) {
   const { t } = useI18n();
   const known = percent != null && !Number.isNaN(percent);
   const value = known ? Math.max(0, Math.min(100, percent)) : 0;
-  const tone = value > 85 ? "#e05a5a" : value > 60 ? "#e06a3e" : "#d4a853";
+  const pts = history && history.length >= 2 ? history : Array.from({ length: 40 }, () => value);
+  const path = pts
+    .map((y, i) => `${i ? "L" : "M"}${((i / Math.max(1, pts.length - 1)) * 100).toFixed(2)},${(30 - (Math.max(0, Math.min(100, y)) / 100) * 28).toFixed(2)}`)
+    .join("");
   return (
-    <motion.div
-      className="gauge-card"
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.6, ease: EASE, delay }}
-    >
-      <div className="gauge-top">
-        <span className="gauge-label">
-          {icon}
-          {label}
+    <div className="md3-telemetry-cell rise" style={{ ["--i" as string]: index * 2 }}>
+      <div className="md3-telemetry-head">
+        <span className="eyebrow">{label}</span>
+        <span className="tc" style={{ fontSize: 11, color: "var(--color-faint)" }}>
+          {sub || (known ? t("Live", "实时") : t("N/A", "暂无"))}
         </span>
-        <span className={`gauge-state${known ? " on" : ""}`}>{known ? t("Live", "实时") : t("N/A", "暂无")}</span>
       </div>
-
-      <div className="gauge-dial">
-        <svg viewBox="0 0 120 64" className="gauge-arc" aria-hidden="true">
-          {/* 圆心 (60,56) 半径 46：弧顶留出 stroke 空间，避免被卡片 overflow 裁切 */}
-          <path d="M14 56 A46 46 0 0 1 106 56" fill="none" stroke="rgba(247, 247, 247, 0.14)" strokeWidth="6" strokeLinecap="round" />
-          {known ? (
-            <motion.path
-              d="M14 56 A46 46 0 0 1 106 56"
-              fill="none"
-              stroke={tone}
-              strokeWidth="6"
-              strokeLinecap="round"
-              initial={{ pathLength: 0 }}
-              animate={{ pathLength: value / 100 }}
-              transition={{ duration: 1.1, ease: EASE }}
-            />
-          ) : null}
-        </svg>
-
-        <div className="gauge-value">
-          {known ? (
-            <>
-              <AnimatedNumber value={value} format={(latest) => Math.round(latest).toString()} />
-              <span className="gauge-unit">%</span>
-            </>
-          ) : (
-            <span className="gauge-unknown">—</span>
-          )}
-        </div>
-      </div>
-
-      <p className="gauge-sub">{known ? sub : sub || t("No telemetry available on this host", "暂无监控数据")}</p>
-    </motion.div>
+      <p className="md3-telemetry-val">
+        {known ? <AnimatedNumber value={Math.round(value)} /> : "—"}
+        {known ? <span className="md3-telemetry-unit">%</span> : null}
+      </p>
+      <svg viewBox="0 0 100 30" preserveAspectRatio="none" className="md3-telemetry-spark" aria-hidden="true">
+        <path
+          d={path}
+          fill="none"
+          stroke={isGold ? "#D4A853" : "#9A9AA3"}
+          strokeWidth="1.2"
+          vectorEffect="non-scaling-stroke"
+        />
+      </svg>
+      <Md3Bar value={value / 100} className="mt-2" />
+    </div>
   );
 }
 
@@ -433,6 +370,20 @@ export default function ActivityPage() {
   const colLabel = (col: (typeof COLUMNS)[number]) => translate(lang, col.labelEn, col.labelZh);
 
   const [lowPower, setLowPower] = useState(false);
+  const [telemetryHist, setTelemetryHist] = useState<{ cpu: number[]; ram: number[]; gpu: number[] }>({
+    cpu: Array.from({ length: 40 }, () => 0),
+    ram: Array.from({ length: 40 }, () => 0),
+    gpu: Array.from({ length: 40 }, () => 0),
+  });
+
+  useEffect(() => {
+    if (!dash) return;
+    setTelemetryHist((prev) => ({
+      cpu: [...prev.cpu.slice(1), cpuPercent ?? prev.cpu[prev.cpu.length - 1] ?? 0],
+      ram: [...prev.ram.slice(1), ramPercent ?? prev.ram[prev.ram.length - 1] ?? 0],
+      gpu: [...prev.gpu.slice(1), gpuPercent ?? prev.gpu[prev.gpu.length - 1] ?? 0],
+    }));
+  }, [dash, cpuPercent, ramPercent, gpuPercent]);
 
   useEffect(() => {
     void api.lowPower().then((r) => setLowPower(r.enabled)).catch(() => undefined);
@@ -492,12 +443,14 @@ export default function ActivityPage() {
         <ActivitySkeleton />
       ) : (
         <>
-          <div className="gauges">
+          <div className="md3-telemetry-strip">
             <Gauge
               label="CPU"
               icon={<Cpu size={15} />}
               percent={cpuPercent}
               delay={0}
+              index={0}
+              history={telemetryHist.cpu}
               sub={cpuSub}
             />
             <Gauge
@@ -505,6 +458,8 @@ export default function ActivityPage() {
               icon={<Memory size={15} />}
               percent={ramPercent}
               delay={0.06}
+              index={1}
+              history={telemetryHist.ram}
               sub={ramSub}
             />
             <Gauge
@@ -512,6 +467,9 @@ export default function ActivityPage() {
               icon={<GraphicsCard size={15} />}
               percent={gpuPercent}
               delay={0.12}
+              index={2}
+              isGold
+              history={telemetryHist.gpu}
               sub={gpuSub}
             />
           </div>
@@ -564,99 +522,63 @@ export default function ActivityPage() {
               </div>
             </div>
 
-            <div className="topology-track" role="region" aria-label={t("Four-stage pipeline topology", "处理流程总览")}>
+            <div className="md3-pipeline-grid" role="region" aria-label={t("Four-stage pipeline topology", "处理流程总览")}>
               {COLUMNS.map((col, idx) => {
                 const label = colLabel(col);
                 const counts = stageCounts(stageById[col.id]);
                 const isSelected = !expandAll && selectedStageId === col.id;
-                const traffic = stageTrafficLevel(counts);
+                const activeCount = counts.running + counts.waiting;
+                const ratio = counts.total > 0 ? counts.completed / counts.total : counts.running > 0 ? 0.45 : 0;
                 return (
-                  <div className="topology-segment" key={col.id}>
-                    <button
-                      type="button"
-                      className={`topology-node traffic-${traffic}${isSelected ? " is-selected" : ""}`}
-                      onClick={() => toggleStage(col.id)}
-                      aria-expanded={isSelected || expandAll}
-                      title={t(`${label} (click for full details)`, `${label}（点击查看完整信息）`)}
+                  <button
+                    key={col.id}
+                    type="button"
+                    aria-expanded={isSelected || expandAll}
+                    onClick={() => toggleStage(col.id)}
+                    className={`md3-pipeline-node state rise${isSelected ? " is-active" : ""}`}
+                    style={{ ["--i" as string]: idx + 5 }}
+                    title={t(`${label} (click for full details)`, `${label}（点击查看完整信息）`)}
+                  >
+                    <div className="md3-pipeline-top">
+                      <span className="md3-pipeline-num tc">{String(idx + 1).padStart(2, "0")}</span>
+                      <span className="md3-pipeline-wire" aria-hidden="true">
+                        {activeCount > 0 ? (
+                          <span
+                            className="md3-pipeline-beam flow"
+                            style={{ animationDelay: `${idx * 0.35}s` }}
+                          />
+                        ) : null}
+                      </span>
+                    </div>
+                    <p
+                      style={{
+                        margin: "12px 0 2px",
+                        fontSize: 13,
+                        color: isSelected ? "var(--color-ink)" : "var(--color-mute)",
+                        transition: "color .25s var(--ease-std)",
+                      }}
                     >
-                      <span className="topology-icon-wrap">
-                        <StageWireIcon id={col.id} />
-                      </span>
-                      <span className="topology-node-label">
-                        <span className="topology-index">{String(idx + 1).padStart(2, "0")}</span>
-                        {label}
-                      </span>
-                      <span className="topology-node-sub">
-                        {counts.failed > 0
+                      {label}
+                    </p>
+                    <p className="tc" style={{ margin: 0, fontSize: 11, color: "var(--color-faint)" }}>
+                      {counts.running > 0
+                        ? t(`${counts.running} running · ${counts.waiting} waiting`, `${counts.running} 执行中 · ${counts.waiting} 排队`)
+                        : counts.failed > 0
                           ? t(`Failed ${counts.failed} · Done ${counts.completed}`, `失败 ${counts.failed} · 完成 ${counts.completed}`)
-                          : t(`Done ${counts.completed}`, `完成 ${counts.completed}`)}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className={`topology-connector traffic-${traffic}${isSelected ? " is-selected" : ""}${counts.running > 0 ? " has-running" : ""}${counts.waiting > 0 ? " has-waiting" : ""}`}
-                      onClick={() => toggleStage(col.id)}
-                      aria-label={t(`${label}: ${counts.running} running, ${counts.waiting} waiting`, `${label}阶段：${counts.running} 正在执行，${counts.waiting} 正在等待`)}
-                      aria-expanded={isSelected || expandAll}
-                    >
-                      <span className="topology-metric up">
-                        <span className="topology-arrow" aria-hidden="true">↑</span>
-                        <span className="topology-num">{counts.running}</span>
-                        <span className="topology-unit">{t("Running", "正在执行")}</span>
-                      </span>
-
-                      <span className="topology-rail" aria-hidden="true">
-                        <span className="topology-dots" />
-                        <span className="topology-line">
-                          <span className="topology-stage-tag">{label}</span>
-                        </span>
-                        <span className="topology-dots" />
-                      </span>
-
-                      <span className="topology-metric down">
-                        <span className="topology-arrow" aria-hidden="true">↓</span>
-                        <span className="topology-num">{counts.waiting}</span>
-                        <span className="topology-unit">{t("Waiting", "正在等待")}</span>
-                      </span>
-                    </button>
-                  </div>
+                          : t(`Done ${counts.completed} · Ready ${readyCount}`, `已完成 ${counts.completed} · 就绪 ${readyCount}`)}
+                    </p>
+                    <div style={{ marginTop: 8, marginRight: 20 }}>
+                      <Md3Bar value={ratio} />
+                    </div>
+                  </button>
                 );
               })}
-
-              <button
-                type="button"
-                className={`topology-node topology-terminal${!expandAll && selectedStageId === "index_write" ? " is-selected" : ""}`}
-                onClick={() => toggleStage("index_write")}
-                aria-expanded={(!expandAll && selectedStageId === "index_write") || expandAll}
-                title={t("Total ready items (click to inspect Index stage)", "检索就绪总数（点击查看写入索引明细）")}
-              >
-                <span className="topology-monitor-frame">
-                  <svg viewBox="0 0 100 68" className="topology-monitor-svg" aria-hidden="true">
-                    <rect x="5" y="6" width="90" height="46" rx="5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-                    <path d="M41 52v6M59 52v6M33 58h34" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                  </svg>
-                  <span className="topology-monitor-value">
-                    <strong>{readyCount}</strong>
-                    <small>{t("items", "项")}</small>
-                  </span>
-                </span>
-                <span className="topology-node-label">{t("Ready", "检索就绪")}</span>
-                <span className="topology-node-sub">{t("Searchable / Done", "可搜 / 已完成")}</span>
-              </button>
             </div>
           </motion.section>
 
-          <AnimatePresence initial={false}>
-            {!expandAll && selectedStageCol ? (
-              <motion.section
-                key={`detail-${selectedStageCol.id}`}
-                className="topology-detail-panel"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.24, ease: EASE }}
-              >
+          <Collapse open={!expandAll && Boolean(selectedStageCol)}>
+            {selectedStageCol ? (
+              <section key={`detail-${selectedStageCol.id}`} className="topology-detail-panel rise">
                 <header className="topology-detail-head">
                   <div className="topology-detail-title">
                     <span className="queue-index">{String(selectedStageIdx + 1).padStart(2, "0")}</span>
@@ -711,9 +633,11 @@ export default function ActivityPage() {
                     </AnimatePresence>
                   </div>
                 )}
-              </motion.section>
+              </section>
             ) : null}
+          </Collapse>
 
+          <AnimatePresence initial={false}>
             {expandAll ? (
               <motion.div
                 key="expand-all-board"

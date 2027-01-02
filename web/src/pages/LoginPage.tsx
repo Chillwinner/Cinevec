@@ -1,11 +1,8 @@
-import { motion } from "motion/react";
 import { FormEvent, useState } from "react";
-import { ArrowRight, SpinnerGap } from "@phosphor-icons/react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../AuthContext";
-import { Banner } from "../components/ui";
+import { Banner, Collapse, Md3Logo } from "../components/ui";
 import { useI18n } from "../i18n";
-import { EASE } from "../motion";
 
 export default function LoginPage() {
   const { login, auth } = useAuth();
@@ -19,6 +16,10 @@ export default function LoginPage() {
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    if (!username.trim() || !password) {
+      setError(t("Please enter username and password", "请输入用户名和密码"));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -38,60 +39,84 @@ export default function LoginPage() {
       <div className="login-ambient" aria-hidden="true">
         <span className="login-orb one" />
         <span className="login-orb two" />
-        <span className="login-grid" />
       </div>
 
-      <motion.div
-        className="login-panel"
-        initial={{ opacity: 0, y: 22, scale: 0.985 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        transition={{ duration: 0.7, ease: EASE }}
-      >
-        <div className="login-brand">
-          <img src="/logo-mark.png" alt="CineVec" className="login-mark-img" width={36} height={36} />
-          <span className="eyebrow">{t("CINEVEC · MULTIMODAL ARCHIVE", "CINEVEC · 家庭图文检索")}</span>
+      <form className="rise glass login-panel" onSubmit={onSubmit}>
+        <div
+          className="login-brand"
+          style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 12, marginBottom: 8 }}
+        >
+          <Md3Logo size={24} />
+          <span style={{ fontSize: 14, fontWeight: 600, letterSpacing: "0.34em", color: "var(--color-ink)" }}>
+            CINEVEC
+          </span>
         </div>
 
-        <h1 className="login-title">{t("Back to your archive.", "登录你的媒体库")}</h1>
-        <p className="login-lede">
-          {t(
-            "Sign in with your instance credentials to obtain a local access token. Tokens stay in this browser only; secrets are never exposed.",
-            "使用平台统一账号换取访问令牌。令牌只保存在本机浏览器，页面不会显示签名密钥或已存密码。",
-          )}
+        <h1 className="login-title" style={{ marginTop: 10, marginBottom: 6 }}>
+          {t("Find that exact second.", "找回记忆里的那一秒")}
+        </h1>
+        <p className="login-lede" style={{ marginBottom: 24 }}>
+          {t("Self-hosted multimodal cinema archive", "本机部署 · 多模态影音语义检索")}
         </p>
 
         {auth?.enabled ? null : (
-          <Banner kind="info" title={t("Authentication disabled", "登录验证已关闭")}>
-            {t("No sign-in required right now. You can enable it anytime in Settings.", "当前不必登录即可使用。可在设置中手动开启。")}
-          </Banner>
+          <div style={{ marginBottom: 14 }}>
+            <Banner kind="info" title={t("Authentication disabled", "登录验证已关闭")}>
+              {t("No sign-in required right now. You can enable it anytime in Settings.", "当前不必登录即可使用。可在设置中手动开启。")}
+            </Banner>
+          </div>
         )}
-        {error ? <Banner kind="danger" title={t("Unable to sign in", "无法登录")}>{error}</Banner> : null}
 
-        <form className="form" onSubmit={onSubmit}>
-          <label className="field">
-            <span>{t("Username", "账号")}</span>
-            <input className="input" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} />
-          </label>
-          <label className="field">
-            <span>{t("Password", "密码")}</span>
-            <input className="input" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} />
-          </label>
-          <button type="submit" className="btn primary login-submit" disabled={busy || !username || !password}>
-            {busy ? <SpinnerGap size={16} className="spin" /> : null}
-            {busy ? t("Signing in…", "登录中…") : t("Sign in", "登录")}
-            {busy ? null : <ArrowRight size={15} weight="bold" />}
+        <div className="form" style={{ gap: 6 }}>
+          <input
+            className="input"
+            autoComplete="username"
+            aria-label={t("Username", "用户名")}
+            placeholder={t("Username", "用户名")}
+            value={username}
+            onChange={(event) => {
+              setUsername(event.target.value);
+              setError(null);
+            }}
+            style={{ padding: "12px 2px" }}
+          />
+          <input
+            className="input"
+            type="password"
+            autoFocus
+            autoComplete="current-password"
+            aria-label={t("Password", "密码")}
+            placeholder={t("Password", "密码")}
+            value={password}
+            onChange={(event) => {
+              setPassword(event.target.value);
+              setError(null);
+            }}
+            style={{ padding: "12px 2px" }}
+          />
+
+          <Collapse open={Boolean(error)}>
+            <p style={{ margin: "8px 0 0", fontSize: 11, color: "#fca5a5" }}>{error}</p>
+          </Collapse>
+
+          <button
+            type="submit"
+            className="btn primary state login-submit"
+            disabled={busy || !username || !password}
+            style={{ marginTop: 22 }}
+          >
+            {busy ? t("Verifying…", "正在验证…") : t("Enter Cinema", "进入影院")}
           </button>
-        </form>
-      </motion.div>
 
-      <motion.p
-        className="login-foot"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ delay: 0.5, duration: 0.6 }}
-      >
+          <div className="login-flow-track" aria-hidden="true">
+            {busy ? <div className="flow login-flow-bar" /> : null}
+          </div>
+        </div>
+      </form>
+
+      <p className="login-foot fade" style={{ ["--i" as string]: 4 }}>
         {t("Self-hosted · Private instance", "本机部署 · 不对外公开")}
-      </motion.p>
+      </p>
     </div>
   );
 }

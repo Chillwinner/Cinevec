@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "motion/react";
 import {
@@ -7,13 +7,13 @@ import {
   ArrowUpRight,
   BookmarkSimple,
   Camera,
+  CaretDown,
   CaretLeft,
   CaretRight,
   Copy,
   CornersOut,
   DotsThree,
   FilmStrip,
-  FolderSimplePlus,
   ImageSquare,
   Lock,
   LockOpen,
@@ -32,17 +32,15 @@ import {
   SpeakerSlash,
   SpinnerGap,
   Star,
-  Subtitles,
-  Tag,
   Trash,
   Users,
   X,
 } from "@phosphor-icons/react";
 import { api, authorizedMediaUrl } from "../api";
 import { usePrivacy } from "../PrivacyContext";
-import { Portal } from "../components/ui";
+import { Collapse, Md3Bar, Portal } from "../components/ui";
 import { useI18n } from "../i18n";
-import { EASE } from "../motion";
+import { boxOf, clipToBox, EASE, MD3_EASE, morphFrames, type Box } from "../motion";
 import { formatDuration } from "../utils/formatDuration";
 import type { Asset, AssetBookmark, AssetFacesResponse, Association, FrameRecord, MediaCollection, PopularTag } from "../types";
 
@@ -78,6 +76,7 @@ export type ScreeningTarget = {
   indexState?: string;
   durationSeconds?: number | null;
   lastPositionSeconds?: number | null;
+  fromBox?: Box | null;
   previews?: {
     frame_index: number;
     time_seconds: number | null;
@@ -138,6 +137,34 @@ function assetToQuickTarget(a: Asset): ScreeningTarget {
   };
 }
 
+function DrawerGroup({
+  title,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="md3-drawer-group">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="state md3-drawer-group-btn"
+      >
+        <span>{title}</span>
+        <CaretDown size={13} className={`md3-drawer-chev${open ? " is-open" : ""}`} />
+      </button>
+      <Collapse open={open}>
+        <div className="md3-drawer-group-body">{children}</div>
+      </Collapse>
+    </div>
+  );
+}
+
 export default function ScreeningRoom({
   target: initialTarget,
   items,
@@ -162,12 +189,117 @@ export default function ScreeningRoom({
   const [autoNext, setAutoNext] = useState(false);
   const [contactSheetOpen, setContactSheetOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const [inspectorTab, setInspectorTab] = useState<"basic" | "more">("basic");
+  const [plotEditing, setPlotEditing] = useState(false);
   const [bmDrawerOpen, setBmDrawerOpen] = useState(false);
   const [showPopularTags, setShowPopularTags] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const scrubberRef = useRef<HTMLDivElement | null>(null);
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const ghostRef = useRef<HTMLImageElement | null>(null);
+  const stagePrevRectRef = useRef<DOMRect | null>(null);
+  const closingRef = useRef(false);
   const target = overrideTarget ?? initialTarget;
+  const ghostPosterUrl =
+    initialTarget.coverLocator || initialTarget.videoCoverLocator || initialTarget.previews?.[0]?.locator || null;
+
+  /* MD3 Container transform: enter from clicked card rect + ghost poster morph */
+  useLayoutEffect(() => {
+    const shell = shellRef.current;
+    const ghost = ghostRef.current;
+    const from = initialTarget.fromBox;
+    if (!shell) return;
+    const anims: Animation[] = [];
+    if (from) {
+      anims.push(
+        shell.animate(
+          [{ clipPath: clipToBox(from) }, { clipPath: "inset(0px 0px 0px 0px round 0px)" }],
+          { duration: 500, easing: MD3_EASE.in },
+        ),
+      );
+      if (ghost) {
+        anims.push(
+          ghost.animate(morphFrames(from, boxOf(ghost)), {
+            duration: 500,
+            easing: MD3_EASE.in,
+            fill: "both",
+          }),
+        );
+      }
+    } else {
+      anims.push(
+        shell.animate(
+          [
+            { opacity: 0, transform: "scale(0.97)" },
+            { opacity: 1, transform: "none" },
+          ],
+          { duration: 450, easing: MD3_EASE.in },
+        ),
+      );
+    }
+    if (ghost) {
+      anims.push(
+        ghost.animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: 300,
+          delay: from ? 520 : 0,
+          fill: "forwards",
+        }),
+      );
+    }
+    return () => anims.forEach((a) => a.cancel());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* MD3 Container transform: reverse morph ghost + shell on close */
+  const handleClose = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    const shell = shellRef.current;
+    const ghost = ghostRef.current;
+    const morphEl = document.querySelector(`[data-morph="${CSS.escape(target.assetId)}"]`);
+    const b = morphEl
+      ? boxOf(morphEl)
+      : target.assetId === initialTarget.assetId
+        ? initialTarget.fromBox ?? null
+        : null;
+    const visible =
+      b &&
+      b.width > 10 &&
+      b.left < window.innerWidth &&
+      b.left + b.width > 0 &&
+      b.top < window.innerHeight &&
+      b.top + b.height > 0;
+    if (shell && b && visible) {
+      if (ghost) {
+        ghost.getAnimations().forEach((a) => a.cancel());
+        const frames = morphFrames(b, boxOf(ghost));
+        ghost.animate([frames[1], frames[0]], {
+          duration: 250,
+          easing: MD3_EASE.std,
+          fill: "forwards",
+        });
+      }
+      const anim = shell.animate(
+        [
+          { clipPath: "inset(0px 0px 0px 0px round 0px)", opacity: 1 },
+          { clipPath: clipToBox(b), opacity: 1, offset: 0.85 },
+          { clipPath: clipToBox(b), opacity: 0 },
+        ],
+        { duration: 290, easing: MD3_EASE.std, fill: "forwards" },
+      );
+      anim.onfinish = () => onClose();
+    } else if (shell) {
+      const anim = shell.animate(
+        [
+          { opacity: 1, transform: "none" },
+          { opacity: 0, transform: "scale(0.97)" },
+        ],
+        { duration: 220, easing: MD3_EASE.out, fill: "forwards" },
+      );
+      anim.onfinish = () => onClose();
+    } else {
+      onClose();
+    }
+  }, [onClose, target.assetId]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -285,6 +417,9 @@ export default function ScreeningRoom({
   }
 
   function toggleInspector() {
+    if (stageRef.current) {
+      stagePrevRectRef.current = stageRef.current.getBoundingClientRect();
+    }
     setInspectorOpen((cur) => {
       const next = !cur;
       try {
@@ -301,11 +436,33 @@ export default function ScreeningRoom({
     });
   }
 
+  /* MD3 Drawer toggle FLIP animation on stage */
+  useLayoutEffect(() => {
+    const prevRect = stagePrevRectRef.current;
+    const el = stageRef.current;
+    if (!prevRect || !el) return;
+    const nextRect = el.getBoundingClientRect();
+    stagePrevRectRef.current = null;
+    if (!nextRect.width) return;
+    const dx = prevRect.left + prevRect.width / 2 - (nextRect.left + nextRect.width / 2);
+    const sx = prevRect.width / nextRect.width;
+    if (Math.abs(dx) < 1 && Math.abs(sx - 1) < 0.005) return;
+    const anim = el.animate(
+      [{ transform: `translate(${dx}px, 0) scale(${sx})` }, { transform: "none" }],
+      { duration: 460, easing: MD3_EASE.in },
+    );
+    return () => anim.cancel();
+  }, [inspectorOpen]);
+
   // Sync overrideTarget when parent switches initialTarget
   useEffect(() => {
     setOverrideTarget(null);
     setHistoryStack([]);
   }, [initialTarget.assetId]);
+
+  useEffect(() => {
+    setPlotEditing(false);
+  }, [target.assetId]);
 
   // Preload adjacent 1 cover image for instant Prev/Next
   useEffect(() => {
@@ -588,7 +745,7 @@ export default function ScreeningRoom({
     handleQuickBookmark: (sec?: number) => void handleQuickBookmark(sec),
     jumpToTime,
     showToast,
-    onClose,
+    onClose: handleClose,
     toggleInspector,
     toggleFullscreen,
     stepRate,
@@ -610,7 +767,7 @@ export default function ScreeningRoom({
     handleQuickBookmark: (sec?: number) => void handleQuickBookmark(sec),
     jumpToTime,
     showToast,
-    onClose,
+    onClose: handleClose,
     toggleInspector,
     toggleFullscreen,
     stepRate,
@@ -881,7 +1038,7 @@ export default function ScreeningRoom({
     try {
       await api.deleteAsset(target.assetId);
       onAssetChanged?.();
-      onClose();
+      handleClose();
     } finally {
       setActionBusy(false);
     }
@@ -1366,18 +1523,15 @@ export default function ScreeningRoom({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        transition={{ duration: 0.22, ease: EASE }}
-        onClick={onClose}
+        transition={{ duration: 0.24, ease: EASE }}
+        onClick={handleClose}
       >
-        <motion.div
+        <div
+          ref={shellRef}
           role="dialog"
           aria-modal="true"
           aria-label={target.title}
           className={`screening-shell${inspectorOpen ? " inspector-open" : " inspector-closed"}${theaterMode ? " is-theater" : ""}`}
-          initial={{ opacity: 0, scale: 0.97, y: 12 }}
-          animate={{ opacity: 1, scale: 1, y: 0 }}
-          exit={{ opacity: 0, scale: 0.98, y: 8 }}
-          transition={{ duration: 0.28, ease: EASE }}
           onClick={(e) => e.stopPropagation()}
         >
           {/* 顶部导演栏（剧场模式下悬停顶部自动浮出） */}
@@ -1713,7 +1867,7 @@ export default function ScreeningRoom({
                   </div>
                 ) : null}
               </div>
-              <button type="button" className="screening-close-btn" onClick={onClose} aria-label={t("Close Screening Room", "关闭")}>
+              <button type="button" className="screening-close-btn state" onClick={handleClose} aria-label={t("Close Screening Room", "关闭")}>
                 <X size={16} weight="bold" />
               </button>
             </div>
@@ -1738,6 +1892,25 @@ export default function ScreeningRoom({
                   }
                 }}
               >
+                {ghostPosterUrl && target.assetId === initialTarget.assetId ? (
+                  <img
+                    ref={ghostRef}
+                    src={authorizedMediaUrl(ghostPosterUrl)}
+                    alt=""
+                    aria-hidden="true"
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      width: "100%",
+                      height: "100%",
+                      objectFit: "cover",
+                      borderRadius: 14,
+                      pointerEvents: "none",
+                      zIndex: 12,
+                      opacity: initialTarget.fromBox ? 1 : 0,
+                    }}
+                  />
+                ) : null}
                 {/* 左右无缝切换按钮 */}
                 {canPrev && onSelectIndex && activeIndex != null ? (
                   <button
@@ -2290,511 +2463,572 @@ export default function ScreeningRoom({
               ) : null}
             </div>
 
-            {/* 可折叠右侧检视信息面板（分基础/更多两档） */}
+            {/* MD3 1:1 右侧详情抽屉（复刻 md3-demo/src/pages/ScreeningRoom.tsx） */}
             <aside ref={inspectorRef} className="screening-inspector" aria-hidden={!inspectorOpen}>
-              <div className="screening-inspector-head">
-                <div className="inspector-tabs" role="tablist">
+              {/* 1. 眉标 + 可编辑衬线标题 + 五星评分 */}
+              <div className="rise" style={{ ["--i" as string]: 7 }}>
+                <div className="md3-drawer-top">
+                  <p className="eyebrow" style={{ margin: 0 }}>
+                    {target.storeOriginal === false ? t("External", "外部来源") : t("Archive", "资料库")} ·{" "}
+                    {target.kind === "video" ? t("Film", "影片") : t("Still", "剧照")}
+                  </p>
                   <button
                     type="button"
-                    role="tab"
-                    aria-selected={inspectorTab === "basic"}
-                    className={`inspector-tab-btn${inspectorTab === "basic" ? " active" : ""}`}
-                    onClick={() => setInspectorTab("basic")}
+                    className="screening-inspector-close state"
+                    onClick={toggleInspector}
+                    aria-label={t("Close inspector", "收起详情")}
                   >
-                    {t("Basic", "基础")}
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={inspectorTab === "more"}
-                    className={`inspector-tab-btn${inspectorTab === "more" ? " active" : ""}`}
-                    onClick={() => setInspectorTab("more")}
-                  >
-                    {t("More", "更多")}
+                    <X size={13} />
                   </button>
                 </div>
-                <button
-                  type="button"
-                  className="screening-inspector-close"
-                  onClick={() => setInspectorOpen(false)}
-                  aria-label={t("Close inspector", "收起详情")}
-                >
-                  <X size={13} />
-                </button>
+
+                <input
+                  value={titleDraft}
+                  aria-label={t("Title", "标题")}
+                  onChange={(e) => setTitleDraft(e.target.value)}
+                  onBlur={() => void handleSaveTitle()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  className="md3-drawer-title"
+                />
+
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                  <div className="md3-drawer-stars" role="group" aria-label={t("Star rating", "星级评分")}>
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        aria-label={`${n} ★`}
+                        className={`state md3-drawer-star${rating >= n ? " is-on" : ""}`}
+                        onClick={() => void handleSetRating(n)}
+                      >
+                        <Star size={14} weight={rating >= n ? "fill" : "regular"} />
+                      </button>
+                    ))}
+                  </div>
+                  {lastCopiedMeta && (lastCopiedMeta.series || (lastCopiedMeta.tags && lastCopiedMeta.tags.length > 0)) ? (
+                    <button
+                      type="button"
+                      className="inspector-mini-btn state"
+                      onClick={() => void handleApplyLastMeta()}
+                      title={t("Apply series & tags from previous item", "套用上一条的系列与标签")}
+                    >
+                      <span>{t("Copy Prev", "复用上一条")}</span>
+                    </button>
+                  ) : null}
+                </div>
+                {metaNotice ? (
+                  <p style={{ margin: "6px 0 0", fontSize: 11, color: "var(--color-gold)" }}>{metaNotice}</p>
+                ) : null}
               </div>
 
-              {inspectorTab === "basic" ? (
-                <>
-                  <div className="inspector-block">
-                    <div className="inspector-label-row">
-                      <span className="inspector-label">{t("RATING & SERIES", "评分与系列")}</span>
-                      <div className="inspector-mini-actions">
-                        {lastCopiedMeta && (lastCopiedMeta.series || (lastCopiedMeta.tags && lastCopiedMeta.tags.length > 0)) ? (
-                          <button
-                            type="button"
-                            className="inspector-mini-btn"
-                            onClick={() => void handleApplyLastMeta()}
-                            title={t("Apply series & tags from previous item", "套用上一条的系列与标签")}
-                          >
-                            <span>{t("Copy Prev", "复用上一条")}</span>
-                          </button>
-                        ) : null}
-                        {!seriesEditing ? (
-                          <button
-                            type="button"
-                            className="inspector-mini-btn"
-                            onClick={() => setSeriesEditing(true)}
-                            title={t("Edit series", "编辑系列")}
-                          >
-                            <PencilSimple size={11} />
-                            <span>{seriesDraft ? t("Series", "编辑系列") : t("+ Series", "+ 系列")}</span>
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>
-                      <div className="inspector-stars" role="group" aria-label={t("Star rating", "星级评分")}>
-                        {[1, 2, 3, 4, 5].map((n) => (
-                          <button
-                            key={n}
-                            type="button"
-                            className={`inspector-star-btn${rating >= n ? " on" : ""}`}
-                            onClick={() => void handleSetRating(n)}
-                            title={`${n}★`}
-                          >
-                            <Star size={15} weight={rating >= n ? "fill" : "regular"} />
-                          </button>
-                        ))}
-                      </div>
-                      {rating > 0 ? <span style={{ fontSize: 11, color: "#e5c17b" }}>{rating} / 5</span> : null}
-                    </div>
-
-                    {seriesEditing ? (
-                      <form className="inspector-tag-form" onSubmit={(e) => void handleSaveSeries(e)}>
-                        <input
-                          value={seriesDraft}
-                          onChange={(e) => setSeriesDraft(e.target.value)}
-                          placeholder={t("Series / franchise name...", "输入所属系列名称...")}
-                          disabled={seriesBusy}
-                          autoFocus
-                        />
-                        <button type="submit" disabled={seriesBusy} aria-label={t("Save series", "保存系列")}>
-                          <Plus size={13} weight="bold" />
-                        </button>
-                      </form>
-                    ) : seriesDraft ? (
-                      <div className="inspector-series-row">
-                        <Link
-                          to={`/library?series=${encodeURIComponent(seriesDraft)}`}
-                          onClick={onClose}
-                          className="inspector-series-pill"
-                          title={t(`Browse series: ${seriesDraft}`, `查看同系列：${seriesDraft}`)}
-                          style={{ textDecoration: "none" }}
-                        >
-                          <span className="series-prefix">SERIES</span>
-                          <span className="series-name">{seriesDraft}</span>
-                        </Link>
-                      </div>
-                    ) : null}
-                    {metaNotice ? <span className="inspector-saved">{metaNotice}</span> : null}
-                  </div>
-
-                  <div className="inspector-block">
-                    <div className="inspector-label-row">
-                      <span className="inspector-label">
-                        <Tag size={13} /> {t("Tags", "标签")}
-                      </span>
-                      {popularTags.length > 0 ? (
-                        <button
-                          type="button"
-                          className="inspector-mini-btn"
-                          onClick={() => setShowPopularTags((v) => !v)}
-                        >
-                          <span>{showPopularTags ? t("Hide Quick", "收起常用") : t("Quick Tags", "常用标签")}</span>
-                        </button>
-                      ) : null}
-                    </div>
-                    <div className="inspector-tags">
-                      {tags.length ? (
-                        tags.map((tag) => (
-                          <span className="inspector-tag" key={tag}>
-                            <span>{tag}</span>
-                            <button
-                              type="button"
-                              onClick={() => void handleRemoveTag(tag)}
-                              disabled={tagBusy}
-                              aria-label={t(`Remove tag ${tag}`, `移除标签 ${tag}`)}
-                            >
-                              <X size={10} />
-                            </button>
-                          </span>
-                        ))
-                      ) : (
-                        <span className="inspector-empty">{t("No tags", "暂无标签")}</span>
-                      )}
-                    </div>
-                    {showPopularTags && popularTags.length > 0 ? (
-                      <div className="inspector-quick-tags">
-                        {popularTags
-                          .filter((pt) => !tags.includes(pt.tag))
-                          .slice(0, 8)
-                          .map((pt) => (
-                            <button
-                              type="button"
-                              key={pt.tag}
-                              className="inspector-quick-pill"
-                              onClick={() => void handleAddTag(undefined, pt.tag)}
-                            >
-                              + {pt.tag}
-                            </button>
-                          ))}
-                      </div>
-                    ) : null}
-                    <form className="inspector-tag-form" onSubmit={(e) => void handleAddTag(e)}>
-                      <input
-                        list="cinevec-popular-tags"
-                        value={tagInput}
-                        onChange={(e) => setTagInput(e.target.value)}
-                        placeholder={t("Add tag (Enter)...", "添加标签（回车）...")}
-                        disabled={tagBusy}
-                      />
-                      <datalist id="cinevec-popular-tags">
-                        {popularTags.map((pt) => (
-                          <option key={pt.tag} value={pt.tag} />
-                        ))}
-                      </datalist>
-                      <button type="submit" disabled={tagBusy || !tagInput.trim()} aria-label={t("Add tag", "添加标签")}>
-                        <Plus size={13} weight="bold" />
-                      </button>
-                    </form>
-                  </div>
-
-                  <div className="inspector-block">
-                    <div className="inspector-label">{t("Synopsis", "剧情简介")}</div>
-                    {target.plotExcerpt ? (
-                      <blockquote className="inspector-quote">
-                        <span className="quote-badge">{t("Matched Plot Excerpt", "命中的剧情摘要")}</span>
-                        <p>“{target.plotExcerpt}”</p>
-                      </blockquote>
-                    ) : null}
+              {/* 2. 点击即编辑剧情简介 */}
+              <div className="rise" style={{ marginTop: 20, ["--i" as string]: 8 }}>
+                {target.plotExcerpt ? (
+                  <blockquote className="inspector-quote" style={{ marginBottom: 10 }}>
+                    <span className="quote-badge">{t("Matched Plot Excerpt", "命中的剧情摘要")}</span>
+                    <p>“{target.plotExcerpt}”</p>
+                  </blockquote>
+                ) : null}
+                {plotEditing ? (
+                  <div className="fade">
                     <textarea
-                      className="inspector-textarea"
-                      rows={3}
+                      autoFocus
+                      rows={4}
                       value={description}
-                      placeholder={t("Add plot synopsis (auto-saves on blur / Ctrl+Enter)", "补充剧情简介（失焦或 Ctrl+Enter 自动保存）")}
                       onChange={(e) => {
                         setDescription(e.target.value);
                         setDescDirty(true);
                         setDescNotice(null);
                       }}
-                      onBlur={() => {
-                        if (descDirty) void handleSaveDescription();
-                      }}
                       onKeyDown={(e) => {
                         if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
                           e.preventDefault();
+                          setPlotEditing(false);
                           void handleSaveDescription();
                         }
                       }}
+                      placeholder={t("Add plot synopsis…", "补充剧情或画面简介…")}
+                      className="md3-drawer-textarea"
                     />
-                    <div className="inspector-desc-actions">
+                    <div style={{ marginTop: 8, display: "flex", justifyContent: "flex-end", gap: 6 }}>
                       <button
                         type="button"
-                        className="inspector-save-btn"
-                        disabled={descBusy}
-                        onClick={() => void handleSaveDescription()}
+                        className="btn ghost"
+                        onClick={() => {
+                          setPlotEditing(false);
+                          setDescription(target.description ?? "");
+                          setDescDirty(false);
+                        }}
                       >
-                        {descBusy ? t("Saving…", "保存中…") : t("Save", "保存")}
+                        {t("Cancel", "取消")}
                       </button>
-                      {descNotice ? <span className="inspector-saved">{descNotice}</span> : null}
+                      <button
+                        type="button"
+                        className="btn primary"
+                        disabled={descBusy}
+                        onClick={() => {
+                          setPlotEditing(false);
+                          void handleSaveDescription();
+                        }}
+                      >
+                        {descBusy ? t("Saving…", "保存中…") : t("Save & Reindex", "保存并重建索引")}
+                      </button>
                     </div>
                   </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setPlotEditing(true)}
+                    title={t("Click to edit synopsis", "点击编辑简介")}
+                    className="state md3-drawer-plot-btn"
+                  >
+                    <span>
+                      {description.trim() || t("Click to add synopsis or director notes…", "点击补充剧情简介或拍摄备注…")}
+                    </span>
+                    <span className="md3-plot-edit-ic" aria-hidden="true">
+                      <PencilSimple size={12} />
+                    </span>
+                  </button>
+                )}
+                <Collapse open={descBusy}>
+                  <div style={{ paddingTop: 10 }}>
+                    <p style={{ margin: "0 0 6px", fontSize: 11, color: "var(--color-gold)" }}>
+                      {t("Updating semantic index…", "正在更新语义索引…")}
+                    </p>
+                    <Md3Bar value={0.65} />
+                  </div>
+                </Collapse>
+                {descNotice && !descBusy ? (
+                  <p style={{ margin: "6px 0 0", fontSize: 11, color: "var(--color-gold)" }}>{descNotice}</p>
+                ) : null}
+              </div>
 
-                  {assetPeople.length > 0 ? (
-                    <div className="inspector-block">
-                      <div className="inspector-label">
-                        <Users size={13} /> {t("People in Frame", "画面人物")} ({assetPeople.length})
-                      </div>
-                      <div className="inspector-people">
-                        {assetPeople.map((p) => (
-                          <Link
-                            key={p.id}
-                            to={`/people?id=${p.id}`}
-                            onClick={onClose}
-                            className="inspector-person-chip"
-                          >
-                            {p.avatar_url ? (
-                              <img src={authorizedMediaUrl(p.avatar_url)} alt={p.display_name} />
-                            ) : (
-                              <Users size={14} />
-                            )}
-                            <span>{p.display_name}</span>
-                          </Link>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
+              {/* 3. 极简细线标签行 + 行内 + 标签输入 */}
+              <div className="rise md3-drawer-tags" style={{ ["--i" as string]: 9 }}>
+                {tags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    disabled={tagBusy}
+                    title={t(`Remove tag ${tag}`, `移除标签 ${tag}`)}
+                    onClick={() => void handleRemoveTag(tag)}
+                    className="state md3-drawer-tag"
+                  >
+                    <span>{tag}</span>
+                    <span className="md3-drawer-tag-x">×</span>
+                  </button>
+                ))}
+                <form
+                  onSubmit={(e) => void handleAddTag(e)}
+                  style={{ display: "inline-flex", alignItems: "center" }}
+                >
+                  <input
+                    list="cinevec-popular-tags"
+                    value={tagInput}
+                    onChange={(e) => setTagInput(e.target.value)}
+                    placeholder={t("+ Tag", "+ 标签")}
+                    disabled={tagBusy}
+                    className="md3-drawer-tag-input"
+                  />
+                  <datalist id="cinevec-popular-tags">
+                    {popularTags.map((pt) => (
+                      <option key={pt.tag} value={pt.tag} />
+                    ))}
+                  </datalist>
+                </form>
+                {popularTags.length > 0 ? (
+                  <button
+                    type="button"
+                    className="inspector-mini-btn state"
+                    onClick={() => setShowPopularTags((v) => !v)}
+                    style={{ marginLeft: "auto" }}
+                  >
+                    {showPopularTags ? t("Hide", "收起") : t("Quick", "常用")}
+                  </button>
+                ) : null}
+              </div>
+              <Collapse open={showPopularTags && popularTags.length > 0}>
+                <div className="inspector-quick-tags" style={{ paddingTop: 8 }}>
+                  {popularTags
+                    .filter((pt) => !tags.includes(pt.tag))
+                    .slice(0, 8)
+                    .map((pt) => (
+                      <button
+                        type="button"
+                        key={pt.tag}
+                        className="state md3-drawer-tag"
+                        onClick={() => void handleAddTag(undefined, pt.tag)}
+                      >
+                        + {pt.tag}
+                      </button>
+                    ))}
+                </div>
+              </Collapse>
 
-                  {related.length > 0 ? (
-                    <details className="inspector-fold">
-                      <summary className="inspector-label" style={{ cursor: "pointer" }}>
-                        {t("Related / Up Next", "相关推荐")} ({related.length})
-                      </summary>
-                      <div className="inspector-related-grid" style={{ marginTop: 8 }}>
-                        {related.map((item) => {
-                          const thumb = item.video_cover_locator || item.cover_locator || `/api/previews/${item.id}/frames/0`;
-                          const dur = item.kind === "video" ? formatDuration(item.duration_seconds) : null;
-                          return (
-                            <button
-                              type="button"
-                              key={item.id}
-                              className="inspector-related-card"
-                              onClick={() => pushHistoryAndOpen(assetToQuickTarget(item))}
-                              title={item.display_name || item.object_key}
-                            >
-                              <img src={authorizedMediaUrl(thumb)} alt="" loading="lazy" />
-                              {dur ? <span className="duration-badge">{dur}</span> : null}
-                              <span className="inspector-related-name">
-                                {item.display_name || item.object_key.split("/").pop()}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </details>
-                  ) : null}
-                </>
-              ) : (
-                <>
-                  <div className="inspector-block">
-                    <div className="inspector-label">
-                      {target.kind === "video" ? t("Video Cover", "视频封面") : t("Asset Cover", "封面图")}
-                    </div>
-                    {videoCoverUrl ? (
-                      <div className="inspector-cover-wrap">
-                        <img className="inspector-cover-img" src={videoCoverUrl} alt={`${target.title} cover`} />
-                      </div>
-                    ) : (
-                      <span className="inspector-empty">{t("No cover image", "暂无封面图")}</span>
-                    )}
-                    <label className="inspector-upload-btn">
+              {/* 4. 系列 / 合集 极简两列定义列表 */}
+              <dl className="rise md3-drawer-dl" style={{ ["--i" as string]: 10 }}>
+                <dt>{t("Series", "系列")}</dt>
+                <dd>
+                  {seriesEditing ? (
+                    <form
+                      onSubmit={(e) => void handleSaveSeries(e)}
+                      style={{ display: "flex", alignItems: "center", gap: 6 }}
+                    >
                       <input
-                        type="file"
-                        accept="image/*"
-                        hidden
-                        disabled={coverBusy}
-                        onChange={(e) => void handleUploadCover(e)}
+                        value={seriesDraft}
+                        onChange={(e) => setSeriesDraft(e.target.value)}
+                        onBlur={() => void handleSaveSeries()}
+                        placeholder={t("Series name…", "输入系列名称…")}
+                        disabled={seriesBusy}
+                        autoFocus
+                        className="input"
+                        style={{ padding: "2px 0", fontSize: 13 }}
                       />
-                      <Plus size={12} />
-                      {coverBusy ? t("Uploading…", "上传中…") : t("Replace Cover", "更换封面")}
-                    </label>
-                  </div>
-
-                  <div className="inspector-block">
-                    <div className="inspector-label">
-                      <FolderSimplePlus size={13} /> {t("Collections", "所属合集")}
+                    </form>
+                  ) : (
+                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                      {seriesDraft ? (
+                        <Link
+                          to={`/library?series=${encodeURIComponent(seriesDraft)}`}
+                          onClick={handleClose}
+                          style={{ color: "var(--color-ink)", textDecoration: "none" }}
+                        >
+                          {seriesDraft}
+                        </Link>
+                      ) : (
+                        <span style={{ color: "var(--color-faint)" }}>—</span>
+                      )}
+                      <button
+                        type="button"
+                        className="inspector-mini-btn state"
+                        onClick={() => setSeriesEditing(true)}
+                        title={t("Edit series", "编辑系列")}
+                      >
+                        <PencilSimple size={11} />
+                      </button>
                     </div>
-                    <div className="inspector-tags">
-                      {collections.map((c) => {
-                        const active = assetColIds.includes(c.id);
-                        return (
+                  )}
+                </dd>
+
+                <dt>{t("Collection", "合集")}</dt>
+                <dd>
+                  {collections.filter((c) => assetColIds.includes(c.id)).length > 0 ? (
+                    <span>
+                      {collections
+                        .filter((c) => assetColIds.includes(c.id))
+                        .map((c) => c.name)
+                        .join(" · ")}
+                    </span>
+                  ) : (
+                    <span style={{ color: "var(--color-faint)" }}>—</span>
+                  )}
+                </dd>
+
+                {target.score != null ? (
+                  <>
+                    <dt>{t("Match", "匹配度")}</dt>
+                    <dd>
+                      <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+                        <span className="tc" style={{ color: "var(--color-gold)", fontSize: 12 }}>
+                          {target.score.toFixed(4)}
+                        </span>
+                        <span style={{ fontSize: 11, color: "var(--color-faint)" }}>
+                          {(hitMethodMap[target.hitSource || ""] &&
+                            t(hitMethodMap[target.hitSource || ""][0], hitMethodMap[target.hitSource || ""][1])) ||
+                            target.hitSource ||
+                            t("Vector", "向量")}
+                        </span>
+                      </div>
+                      <Md3Bar value={Math.max(0.04, Math.min(1, target.score))} className="mt-1" />
+                    </dd>
+                  </>
+                ) : null}
+              </dl>
+
+              {/* 5. 细线折叠手风琴分组（1:1 对齐 md3-demo Group） */}
+              <div className="rise" style={{ ["--i" as string]: 11 }}>
+                <DrawerGroup
+                  title={`${t("People", "出镜人物")} · ${assetPeople.length}`}
+                  defaultOpen={assetPeople.length > 0}
+                >
+                  <div className="media md3-drawer-people">
+                    {assetPeople.map((p) => (
+                      <Link
+                        key={p.id}
+                        to={`/people?id=${p.id}`}
+                        onClick={handleClose}
+                        className="state md3-drawer-person"
+                      >
+                        {p.avatar_url ? (
+                          <img src={authorizedMediaUrl(p.avatar_url)} alt={p.display_name} />
+                        ) : (
+                          <span className="md3-drawer-person-fallback">
+                            <Users size={16} />
+                          </span>
+                        )}
+                        <span>{p.display_name}</span>
+                      </Link>
+                    ))}
+                    {assetPeople.length === 0 ? (
+                      <p style={{ margin: 0, fontSize: 12, color: "var(--color-faint)" }}>
+                        {t("No faces detected", "未检测到人脸")}
+                      </p>
+                    ) : null}
+                  </div>
+                </DrawerGroup>
+
+                <DrawerGroup title={`${t("Collections", "所属合集")} · ${assetColIds.length}`}>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+                    {collections.map((c) => {
+                      const active = assetColIds.includes(c.id);
+                      return (
+                        <button
+                          type="button"
+                          key={c.id}
+                          className={`state md3-drawer-tag${active ? " is-active" : ""}`}
+                          style={
+                            active
+                              ? { borderColor: "rgba(212, 168, 83, 0.55)", color: "var(--color-gold)" }
+                              : undefined
+                          }
+                          onClick={() => void handleToggleCollection(c.id)}
+                        >
+                          {c.name} ({c.item_count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <form
+                    onSubmit={(e) => void handleCreateCollection(e)}
+                    style={{ display: "flex", alignItems: "center", gap: 8 }}
+                  >
+                    <input
+                      value={newColName}
+                      onChange={(e) => setNewColName(e.target.value)}
+                      placeholder={t("New collection name…", "新建合集名称…")}
+                      className="input"
+                      style={{ flex: 1, fontSize: 12, padding: "4px 0" }}
+                    />
+                    <button type="submit" className="btn ghost" disabled={!newColName.trim()} style={{ padding: "4px 10px" }}>
+                      <Plus size={12} /> {t("Add", "新建")}
+                    </button>
+                  </form>
+                </DrawerGroup>
+
+                <DrawerGroup title={t("Custom Attributes & Source", "自定义属性与来源")}>
+                  {Object.keys(attrsMap).length > 0 ? (
+                    <div style={{ marginBottom: 8 }}>
+                      {Object.entries(attrsMap).map(([k, v]) => (
+                        <div key={k} className="md3-drawer-attr-row">
+                          <span className="md3-drawer-attr-k" title={k}>{k}</span>
+                          <span className="md3-drawer-attr-v" title={v}>{v}</span>
                           <button
                             type="button"
-                            key={c.id}
-                            className={`inspector-quick-pill${active ? " active" : ""}`}
-                            onClick={() => void handleToggleCollection(c.id)}
+                            className="state"
+                            style={{ border: 0, background: "transparent", color: "var(--color-faint)", padding: 2 }}
+                            onClick={() => void handleRemoveAttribute(k)}
+                            disabled={attrsBusy}
+                            aria-label={t(`Remove ${k}`, `移除 ${k}`)}
                           >
-                            {c.name} ({c.item_count})
+                            <X size={11} />
                           </button>
-                        );
-                      })}
+                        </div>
+                      ))}
                     </div>
-                    <form className="inspector-tag-form" onSubmit={(e) => void handleCreateCollection(e)}>
-                      <input
-                        value={newColName}
-                        onChange={(e) => setNewColName(e.target.value)}
-                        placeholder={t("New collection name...", "新建合集名称...")}
-                      />
-                      <button type="submit" disabled={!newColName.trim()} aria-label={t("Create collection", "新建合集")}>
-                        <Plus size={13} weight="bold" />
-                      </button>
-                    </form>
-                  </div>
+                  ) : null}
 
-                  <div className="inspector-block">
-                    <div className="inspector-label-row">
-                      <span className="inspector-label">{t("Attributes & Source", "扩展信息与来源")}</span>
-                      <button
-                        type="button"
-                        className="inspector-mini-btn"
-                        onClick={() => setAttrAddOpen((v) => !v)}
-                      >
-                        <Plus size={11} />
-                        <span>{t("Attr", "属性")}</span>
-                      </button>
-                    </div>
-                    {Object.keys(attrsMap).length > 0 ? (
-                      <div className="inspector-attr-grid">
-                        {Object.entries(attrsMap).map(([k, v]) => (
-                          <div key={k} className="inspector-attr-pill">
-                            <span className="attr-k">{k}</span>
-                            <span className="attr-v" title={v}>{v}</span>
-                            <button
-                              type="button"
-                              onClick={() => void handleRemoveAttribute(k)}
-                              disabled={attrsBusy}
-                              aria-label={t(`Remove ${k}`, `移除 ${k}`)}
-                            >
-                              <X size={10} />
-                            </button>
-                          </div>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    style={{ padding: "4px 0", fontSize: 12 }}
+                    onClick={() => setAttrAddOpen((v) => !v)}
+                  >
+                    <Plus size={12} /> {t("Add attribute", "添加属性")}
+                  </button>
+
+                  <Collapse open={attrAddOpen}>
+                    <div style={{ display: "grid", gap: 8, paddingTop: 8 }}>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                        {["code", "studio", "year", "resolution", "note"].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            className="state md3-drawer-tag"
+                            onClick={() => setAttrKeyInput(preset)}
+                          >
+                            {preset}
+                          </button>
                         ))}
                       </div>
-                    ) : null}
-                    {attrAddOpen ? (
-                      <div style={{ display: "grid", gap: 6 }}>
-                        <div className="inspector-quick-tags">
-                          {["code", "studio", "year", "resolution", "note"].map((preset) => (
-                            <button
-                              key={preset}
-                              type="button"
-                              className="inspector-quick-pill"
-                              onClick={() => setAttrKeyInput(preset)}
-                            >
-                              {preset}
-                            </button>
-                          ))}
-                        </div>
-                        <form className="inspector-attr-form" onSubmit={(e) => void handleAddAttribute(e)}>
-                          <input
-                            value={attrKeyInput}
-                            onChange={(e) => setAttrKeyInput(e.target.value)}
-                            placeholder={t("Key (e.g. Code)", "键（如 编号/年份）")}
-                            disabled={attrsBusy}
-                          />
-                          <input
-                            value={attrValInput}
-                            onChange={(e) => setAttrValInput(e.target.value)}
-                            placeholder={t("Value", "值")}
-                            disabled={attrsBusy}
-                          />
-                          <button type="submit" disabled={attrsBusy || !attrKeyInput.trim() || !attrValInput.trim()} aria-label={t("Add attribute", "添加属性")}>
-                            <Plus size={13} weight="bold" />
-                          </button>
-                        </form>
-                      </div>
-                    ) : null}
-                    <div className="inspector-tag-form" style={{ marginTop: 8 }}>
-                      <input
-                        value={sourceUrlDraft}
-                        onChange={(e) => setSourceUrlDraft(e.target.value)}
-                        onBlur={() => void handleSaveSourceUrl()}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            void handleSaveSourceUrl();
-                          }
-                        }}
-                        placeholder={t("Source URL (Enter or blur to save)", "来源链接（回车或失焦保存）")}
-                      />
+                      <form
+                        onSubmit={(e) => void handleAddAttribute(e)}
+                        style={{ display: "flex", alignItems: "center", gap: 8 }}
+                      >
+                        <input
+                          value={attrKeyInput}
+                          onChange={(e) => setAttrKeyInput(e.target.value)}
+                          placeholder={t("Key", "属性名")}
+                          disabled={attrsBusy}
+                          className="input"
+                          style={{ width: 84, fontSize: 12, padding: "4px 0" }}
+                        />
+                        <input
+                          value={attrValInput}
+                          onChange={(e) => setAttrValInput(e.target.value)}
+                          placeholder={t("Value", "属性值")}
+                          disabled={attrsBusy}
+                          className="input"
+                          style={{ flex: 1, fontSize: 12, padding: "4px 0" }}
+                        />
+                        <button
+                          type="submit"
+                          className="btn ghost"
+                          disabled={attrsBusy || !attrKeyInput.trim() || !attrValInput.trim()}
+                          style={{ padding: "4px 8px" }}
+                          aria-label={t("Add attribute", "添加属性")}
+                        >
+                          <Plus size={12} />
+                        </button>
+                      </form>
                     </div>
+                  </Collapse>
+
+                  <div style={{ marginTop: 12 }}>
+                    <input
+                      value={sourceUrlDraft}
+                      onChange={(e) => setSourceUrlDraft(e.target.value)}
+                      onBlur={() => void handleSaveSourceUrl()}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleSaveSourceUrl();
+                        }
+                      }}
+                      placeholder={t("Source URL (Enter to save)", "来源链接（回车或失焦保存）")}
+                      className="input"
+                      style={{ width: "100%", fontSize: 12, padding: "6px 0" }}
+                    />
                     {sourceUrlDraft ? (
-                      <a className="inspector-source-link" href={sourceUrlDraft} target="_blank" rel="noreferrer">
-                        <span>{t("Open source", "打开原网页")}: {sourceUrlDraft}</span>
+                      <a
+                        className="inspector-source-link"
+                        href={sourceUrlDraft}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ marginTop: 6 }}
+                      >
+                        <span>{t("Open source", "打开原址")}: {sourceUrlDraft}</span>
                         <ArrowUpRight size={12} />
                       </a>
                     ) : null}
                   </div>
+                </DrawerGroup>
 
-                  {target.score != null ? (
-                    <div className="inspector-block">
-                      <div className="inspector-label">{t("Semantic Relevance", "匹配度")}</div>
-                      <div className="inspector-score-row">
-                        <strong>{target.score.toFixed(4)}</strong>
-                        <span>
-                          {(hitMethodMap[target.hitSource || ""] &&
-                            t(hitMethodMap[target.hitSource || ""][0], hitMethodMap[target.hitSource || ""][1])) ||
-                            target.hitSource ||
-                            t("Vector Search", "向量检索")}
-                        </span>
-                      </div>
-                      <div className="inspector-score-bar">
-                        <div
-                          className="inspector-score-fill"
-                          style={{ width: `${Math.max(4, Math.min(100, target.score * 100))}%` }}
-                        />
-                      </div>
+                <DrawerGroup title={t("Cover Image", "封面管理")}>
+                  {videoCoverUrl ? (
+                    <div className="inspector-cover-wrap" style={{ marginBottom: 10 }}>
+                      <img className="inspector-cover-img" src={videoCoverUrl} alt={`${target.title} cover`} />
                     </div>
-                  ) : null}
+                  ) : (
+                    <p style={{ margin: "0 0 8px", fontSize: 12, color: "var(--color-faint)" }}>
+                      {t("No cover image", "暂无封面图")}
+                    </p>
+                  )}
+                  <label className="btn state" style={{ display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      disabled={coverBusy}
+                      onChange={(e) => void handleUploadCover(e)}
+                    />
+                    <Plus size={12} />
+                    <span>{coverBusy ? t("Uploading…", "上传中…") : t("Replace Cover", "更换封面")}</span>
+                  </label>
+                </DrawerGroup>
 
-                  {target.subtitleExcerpt ? (
-                    <div className="inspector-block">
-                      <div className="inspector-label">
-                        <Subtitles size={13} /> {t("Matched Subtitle Cue", "命中的台词 / 字幕片段")}
-                      </div>
-                      <blockquote className="inspector-quote">“{target.subtitleExcerpt}”</blockquote>
-                    </div>
-                  ) : null}
+                <DrawerGroup title={t("File Parameters", "文件参数")}>
+                  <dl className="tc md3-drawer-specs">
+                    <dt>{t("Asset ID", "文件 ID")}</dt>
+                    <dd>{target.assetId.slice(0, 12)}</dd>
+                    <dt>{t("Duration", "时长")}</dt>
+                    <dd>{durLabel || "—"}</dd>
+                    {target.objectKey ? (
+                      <>
+                        <dt>{t("Path", "路径")}</dt>
+                        <dd>{target.objectKey}</dd>
+                      </>
+                    ) : null}
+                    {target.modelId ? (
+                      <>
+                        <dt>{t("Model", "模型")}</dt>
+                        <dd>{target.modelId}{target.dim ? ` (${target.dim}D)` : ""}</dd>
+                      </>
+                    ) : null}
+                    {target.collection ? (
+                      <>
+                        <dt>{t("Index", "索引集")}</dt>
+                        <dd>{target.collection}</dd>
+                      </>
+                    ) : null}
+                  </dl>
+                </DrawerGroup>
 
-                  <div className="inspector-block">
-                    <div className="inspector-label">{t("File & Index Info", "文件与索引信息")}</div>
-                    <dl className="inspector-meta-list">
-                      <div>
-                        <dt>{t("Asset ID", "文件 ID")}</dt>
-                        <dd className="mono">{target.assetId.slice(0, 12)}</dd>
-                      </div>
-                      {durLabel ? (
-                        <div>
-                          <dt>{t("Duration", "视频时长")}</dt>
-                          <dd className="mono">{durLabel}</dd>
-                        </div>
-                      ) : null}
-                      {target.objectKey ? (
-                        <div>
-                          <dt>{t("Object Key", "文件路径")}</dt>
-                          <dd className="mono break">{target.objectKey}</dd>
-                        </div>
-                      ) : null}
-                      {target.modelId ? (
-                        <div>
-                          <dt>{t("Vision Model", "视觉模型")}</dt>
-                          <dd>{target.modelId}{target.dim ? ` (${target.dim}D)` : ""}</dd>
-                        </div>
-                      ) : null}
-                      {target.collection ? (
-                        <div>
-                          <dt>{t("Milvus Collection", "Milvus 集合")}</dt>
-                          <dd className="mono break">{target.collection}</dd>
-                        </div>
-                      ) : null}
-                    </dl>
-                  </div>
-
-                  {subtitleCues.length > 0 ? (
-                    <div className="inspector-block">
-                      <div className="inspector-label">
-                        <Play size={13} /> {t("Subtitle Timeline", "字幕时间轴")} ({subtitleCues.length})
-                      </div>
+                {subtitleCues.length > 0 || target.subtitleExcerpt ? (
+                  <DrawerGroup title={`${t("Subtitles", "字幕时间轴")}${subtitleCues.length ? ` · ${subtitleCues.length}` : ""}`}>
+                    {target.subtitleExcerpt ? (
+                      <blockquote className="inspector-quote" style={{ marginBottom: 10 }}>
+                        “{target.subtitleExcerpt}”
+                      </blockquote>
+                    ) : null}
+                    {subtitleCues.length > 0 ? (
                       <div className="inspector-cues">
                         {subtitleCues.map((cue) => (
                           <button
                             type="button"
                             key={`${cue.index}-${cue.start}`}
-                            className="inspector-cue-item"
+                            className="inspector-cue-item state"
                             onClick={() => jumpToTime(cue.start)}
                           >
-                            <span className="cue-time">{fmtTime(cue.start)}</span>
+                            <span className="cue-time tc">{fmtTime(cue.start)}</span>
                             <span className="cue-text">{cue.text}</span>
                           </button>
                         ))}
                       </div>
+                    ) : null}
+                  </DrawerGroup>
+                ) : null}
+
+                {related.length > 0 ? (
+                  <DrawerGroup title={`${t("Similar & Related", "相似推荐")} · ${related.length}`}>
+                    <div className="md3-drawer-related">
+                      {related.map((item) => {
+                        const thumb = item.video_cover_locator || item.cover_locator || `/api/previews/${item.id}/frames/0`;
+                        return (
+                          <button
+                            type="button"
+                            key={item.id}
+                            className="state md3-drawer-rel-card"
+                            onClick={() => pushHistoryAndOpen(assetToQuickTarget(item))}
+                            title={item.display_name || item.object_key}
+                          >
+                            <div className="md3-drawer-rel-thumb">
+                              <img src={authorizedMediaUrl(thumb)} alt="" loading="lazy" />
+                            </div>
+                            <p className="md3-drawer-rel-title">
+                              {item.display_name || item.object_key.split("/").pop()}
+                            </p>
+                          </button>
+                        );
+                      })}
                     </div>
-                  ) : null}
-                </>
-              )}
+                  </DrawerGroup>
+                ) : null}
+              </div>
             </aside>
           </div>
-        </motion.div>
+        </div>
       </motion.div>
     </Portal>
   );

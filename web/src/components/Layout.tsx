@@ -1,6 +1,5 @@
-import { useEffect, useState } from "react";
-import { NavLink, useLocation, useOutlet } from "react-router-dom";
-import { motion } from "motion/react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { NavLink, useLocation, useNavigate, useOutlet } from "react-router-dom";
 import {
   BookOpen,
   Compass,
@@ -10,6 +9,7 @@ import {
   EyeSlash,
   FilmSlate,
   GearSix,
+  Globe,
   Info,
   Lock,
   LockOpen,
@@ -18,6 +18,7 @@ import {
   Question,
   ShieldCheck,
   SignOut,
+  SlidersHorizontal,
   Users,
   X,
 } from "@phosphor-icons/react";
@@ -25,31 +26,54 @@ import { useAuth } from "../AuthContext";
 import { usePrivacy } from "../PrivacyContext";
 import { api } from "../api";
 import { SUPPORTED_LANGS, useI18n, type Lang } from "../i18n";
-import { EASE } from "../motion";
 import AboutSystemDrawer from "../cinema/AboutSystemDrawer";
 import Preloader from "../cinema/Preloader";
-import CinemaSelect from "./CinemaSelect";
 import CommandPalette from "./CommandPalette";
 import FirstRunSetupGate from "./FirstRunSetupGate";
 import OnboardingTour, { ONBOARDING_STORAGE_KEY } from "./OnboardingTour";
 import RebuildFab from "./RebuildFab";
-import { Portal } from "./ui";
+import { Md3IconBtn, Md3Logo, Md3Menu, Md3MenuItem, Portal, usePresence } from "./ui";
 import type { PluginNavPage, SystemStatus } from "../types";
+
+function navIndexOf(pathname: string): number {
+  if (pathname === "/" || pathname.startsWith("/search")) return 0;
+  if (pathname.startsWith("/library")) return 1;
+  if (pathname.startsWith("/people")) return 2;
+  if (pathname.startsWith("/activity")) return 3;
+  if (pathname.startsWith("/plugins")) return 4;
+  if (pathname.startsWith("/settings")) return 5;
+  return 0;
+}
 
 export default function Layout() {
   const outlet = useOutlet();
   const location = useLocation();
+  const navigate = useNavigate();
   const { auth, username, ready: authReady, logout } = useAuth();
-  const { blurEnabled, toggleBlur, incognito, toggleIncognito, enterBossMode, pinConfigured, vaultUnlocked, unlockVault, setVaultPin, lockVault } = usePrivacy();
+  const {
+    blurEnabled,
+    toggleBlur,
+    incognito,
+    toggleIncognito,
+    enterBossMode,
+    pinConfigured,
+    vaultUnlocked,
+    unlockVault,
+    setVaultPin,
+    lockVault,
+  } = usePrivacy();
   const { lang, setLang, t } = useI18n();
 
-  const links = [
-    { to: "/", label: t("Explore", "首页"), end: true, tour: "nav-explore", icon: <Compass size={20} /> },
-    { to: "/library", label: t("Library", "资料库"), end: false, tour: "nav-library", icon: <FilmSlate size={20} /> },
-    { to: "/people", label: t("People", "人物"), end: false, tour: "nav-people", icon: <Users size={20} /> },
-    { to: "/activity", label: t("Activity", "任务"), end: false, tour: "nav-activity", icon: <Pulse size={20} /> },
-    { to: "/settings", label: t("Settings", "设置"), end: false, tour: "nav-settings", icon: <GearSix size={20} /> },
-  ];
+  const links = useMemo(
+    () => [
+      { to: "/", label: t("Explore", "探索"), end: true, tour: "nav-explore", icon: <Compass size={20} /> },
+      { to: "/library", label: t("Library", "资料库"), end: false, tour: "nav-library", icon: <FilmSlate size={20} /> },
+      { to: "/people", label: t("People", "人物"), end: false, tour: "nav-people", icon: <Users size={20} /> },
+      { to: "/activity", label: t("Activity", "活动"), end: false, tour: "nav-activity", icon: <Pulse size={20} /> },
+      { to: "/settings", label: t("Settings", "设置"), end: false, tour: "nav-settings", icon: <GearSix size={20} /> },
+    ],
+    [t],
+  );
 
   const [aboutOpen, setAboutOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
@@ -63,6 +87,60 @@ export default function Layout() {
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [assetTotal, setAssetTotal] = useState<number | null>(null);
   const [systemReady, setSystemReady] = useState(false);
+
+  // MD3 2-phase shared-axis page transition (exit 190ms -> swap -> enter), direction computed synchronously
+  const [shownPath, setShownPath] = useState(location.pathname);
+  const [shownOutlet, setShownOutlet] = useState(outlet);
+  const [axisPhase, setAxisPhase] = useState<"in" | "out">("in");
+  const axisDirRef = useRef<"r" | "l">("r");
+
+  if (location.pathname !== shownPath) {
+    axisDirRef.current = navIndexOf(location.pathname) >= navIndexOf(shownPath) ? "r" : "l";
+  }
+
+  useEffect(() => {
+    if (location.pathname === shownPath) {
+      setShownOutlet(outlet);
+      setAxisPhase("in");
+      return;
+    }
+    setAxisPhase("out");
+    const timer = window.setTimeout(() => {
+      setShownPath(location.pathname);
+      setShownOutlet(outlet);
+      setAxisPhase("in");
+    }, 190);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.pathname, outlet]);
+
+  // MD3 morphing clip-path pill indicator for TopBar nav
+  const navRef = useRef<HTMLElement>(null);
+  const [navClip, setNavClip] = useState("inset(0 100% 0 0)");
+  const [navReady, setNavReady] = useState(false);
+  useLayoutEffect(() => {
+    const root = navRef.current;
+    if (!root) return;
+    const measure = () => {
+      const el = root.querySelector<HTMLElement>("a.active");
+      if (!el) {
+        setNavClip("inset(0 100% 0 0)");
+        return;
+      }
+      const r = root.scrollWidth - el.offsetLeft - el.offsetWidth;
+      const b = root.scrollHeight - el.offsetTop - el.offsetHeight;
+      setNavClip(`inset(${el.offsetTop}px ${r}px ${b}px ${el.offsetLeft}px round 99px)`);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(root);
+    root.querySelectorAll("a").forEach((a) => ro.observe(a));
+    const timer = window.setTimeout(() => setNavReady(true), 50);
+    return () => {
+      ro.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [location.pathname, pluginPages.length, lang]);
 
   const closeTour = (markDone: boolean) => {
     setTourOpen(false);
@@ -116,11 +194,17 @@ export default function Layout() {
     };
     void loadMeta();
     const onPluginsChanged = () => {
-      void api.pluginNavPages().then((res) => active && setPluginPages(res.items || [])).catch(() => undefined);
+      void api
+        .pluginNavPages()
+        .then((res) => active && setPluginPages(res.items || []))
+        .catch(() => undefined);
     };
     window.addEventListener("cinevec:plugins-changed", onPluginsChanged);
     const timer = window.setInterval(() => {
-      void api.status().then((st) => active && setStatus(st)).catch(() => undefined);
+      void api
+        .status()
+        .then((st) => active && setStatus(st))
+        .catch(() => undefined);
     }, 15000);
     return () => {
       active = false;
@@ -150,31 +234,41 @@ export default function Layout() {
     Boolean(status?.embedding_model.inference_ready);
   const engineOnline = milvusReady && modelReady;
 
+  const shortcutsPresence = usePresence(shortcutsOpen, 220);
+  const pinPresence = usePresence(pinOpen, 220);
+  const mobilePresence = usePresence(mobileMenuOpen, 220);
+
+  const initials = username ? username.slice(0, 2).toUpperCase() : "CV";
+
   return (
     <div
       className={`cinema-shell${isCinemaHome ? " is-home" : " is-console"}${vaultUnlocked ? " vault-unlocked" : ""}`}
     >
       <Preloader ready={authReady && systemReady} />
 
-      {/* 浮动极简影院顶部导航栏 */}
+      {/* MD3 TopBar with centered clip-path morphing nav pill */}
       <header className="cinema-hud-bar">
-        <NavLink to="/" className="cinema-brand" end>
+        <NavLink to="/" className="cinema-brand state" end>
           <span className="cinema-brand-icon-wrap">
-            <img src="/logo-mark.png" alt="" className="cinema-brand-logo" width={24} height={24} />
+            <Md3Logo size={22} />
             <span className={`cinema-brand-dot${engineOnline ? " online" : ""}`} />
           </span>
           <span className="cinema-brand-name">CINEVEC</span>
-          <span className="cinema-brand-sub">CINEMA ARCHIVE</span>
         </NavLink>
 
-        <nav className="cinema-nav" aria-label={t("Main navigation", "主导航")}>
-          {links.map((item) => (
+        <nav ref={navRef} className="cinema-nav" aria-label={t("Main navigation", "主导航")}>
+          <span
+            aria-hidden="true"
+            className="cinema-nav-pill"
+            style={{ clipPath: navClip, transition: navReady ? "clip-path .38s var(--ease-std)" : "none" }}
+          />
+          {links.slice(0, 4).map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               end={item.end}
               data-tour={item.tour}
-              className={({ isActive }) => `cinema-nav-link${isActive ? " active" : ""}`}
+              className={({ isActive }) => `cinema-nav-link state${isActive ? " active" : ""}`}
             >
               <span className="cinema-nav-icon" aria-hidden="true">{item.icon}</span>
               <span className="cinema-nav-label">{item.label}</span>
@@ -184,124 +278,177 @@ export default function Layout() {
             <NavLink
               key={pg.id}
               to={`/plugins/${pg.id}`}
-              className={({ isActive }) => `cinema-nav-link plugin-nav-link${isActive ? " active" : ""}`}
+              className={({ isActive }) => `cinema-nav-link plugin-nav-link state${isActive ? " active" : ""}`}
               title={pg.name}
             >
               <span className="cinema-nav-icon" aria-hidden="true"><Plug size={20} /></span>
               <span className="cinema-nav-label">{pg.label}</span>
             </NavLink>
           ))}
+          {links.slice(4).map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              data-tour={item.tour}
+              className={({ isActive }) => `cinema-nav-link state${isActive ? " active" : ""}`}
+            >
+              <span className="cinema-nav-icon" aria-hidden="true">{item.icon}</span>
+              <span className="cinema-nav-label">{item.label}</span>
+            </NavLink>
+          ))}
         </nav>
 
         <div className="cinema-hud-right">
-          {auth?.enabled && username ? (
-            <button
-              type="button"
-              className="cinema-hud-user hud-desktop-only"
-              onClick={logout}
-              title={t(`Signed in as: ${username} (click to sign out)`, `当前账户: ${username}（点击退出）`)}
+          <div className="hud-desktop-only" style={{ display: "inline-flex", alignItems: "center", gap: 2 }}>
+            <Md3Menu
+              width={168}
+              trigger={(open, toggle) => (
+                <Md3IconBtn label={t("Switch language", "切换语言")} active={open} ariaExpanded={open} onClick={toggle}>
+                  <Globe size={16} />
+                </Md3IconBtn>
+              )}
             >
-              <span>{username}</span>
-              <SignOut size={13} />
-            </button>
-          ) : null}
-
-          <CinemaSelect
-            compact
-            className="cinema-lang-cselect"
-            value={lang}
-            options={SUPPORTED_LANGS.map((item) => ({ value: item.code, label: item.label }))}
-            onChange={(val) => setLang(val as Lang)}
-            ariaLabel={t("Switch language", "切换语言")}
-            title={t("Switch language", "切换语言")}
-          />
-
-          <button
-            type="button"
-            className={`cinema-about-btn hud-desktop-only${blurEnabled ? " active" : ""}`}
-            onClick={toggleBlur}
-            title={t("Privacy Safe Blur (Alt+B · Hover card to peek)", "防窥模糊 (Alt+B · 悬停单卡临时清晰)")}
-            aria-label={t("Privacy Safe Blur", "防窥模糊")}
-            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
-          >
-            {blurEnabled ? <EyeSlash size={13} /> : <Eye size={13} />}
-            <span>{blurEnabled ? t("BLUR", "防窥开") : t("SAFE", "防窥")}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`cinema-about-btn hud-desktop-only${incognito ? " active" : ""}`}
-            onClick={toggleIncognito}
-            title={t("Incognito mode (don't save search history)", "无痕模式（不记录搜索历史）")}
-            aria-label={t("Incognito mode", "无痕模式")}
-            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
-          >
-            <Detective size={13} />
-          </button>
-
-          <button
-            type="button"
-            className="cinema-about-btn hud-desktop-only"
-            onClick={enterBossMode}
-            title={t("Boss Key / Instant Decoy Screen (Alt+P)", "老板键（一键伪装）(Alt+P)")}
-            aria-label={t("Boss Key", "老板键")}
-            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
-          >
-            <ShieldCheck size={13} />
-          </button>
-
-          <button
-            type="button"
-            className={`cinema-about-btn hud-desktop-only${vaultUnlocked ? " active" : ""}`}
-            onClick={() => {
-              if (vaultUnlocked) {
-                void lockVault();
-              } else {
-                setPinErr(null);
-                setPinInput("");
-                setPinOpen(true);
+              {(close) =>
+                SUPPORTED_LANGS.map((item) => (
+                  <Md3MenuItem
+                    key={item.code}
+                    checked={lang === item.code}
+                    onClick={() => {
+                      setLang(item.code as Lang);
+                      close();
+                    }}
+                  >
+                    {item.label}
+                  </Md3MenuItem>
+                ))
               }
-            }}
-            title={
-              vaultUnlocked
-                ? t("Protected Space Unlocked (click to lock)", "私密空间已解锁（点击立即上锁）")
-                : t("Protected Space PIN", "私密空间 PIN 锁")
-            }
-            aria-label={t("Protected Space", "私密空间")}
-            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+            </Md3Menu>
+
+            <Md3IconBtn
+              label={t("Privacy Safe Blur (Alt+B)", "隐私模糊 (Alt+B)")}
+              active={blurEnabled}
+              onClick={toggleBlur}
+            >
+              {blurEnabled ? <EyeSlash size={16} /> : <Eye size={16} />}
+            </Md3IconBtn>
+
+            <Md3IconBtn
+              label={t("Incognito mode", "无痕模式")}
+              active={incognito}
+              onClick={toggleIncognito}
+            >
+              <Detective size={16} />
+            </Md3IconBtn>
+
+            <Md3IconBtn
+              label={t("Boss Key (Alt+P)", "老板键 (Alt+P)")}
+              onClick={enterBossMode}
+            >
+              <ShieldCheck size={16} />
+            </Md3IconBtn>
+
+            <Md3IconBtn
+              label={
+                vaultUnlocked
+                  ? t("Protected Space Unlocked (click to lock)", "私密空间已解锁（点击上锁）")
+                  : t("Protected Space PIN", "私密空间 PIN 锁")
+              }
+              active={vaultUnlocked}
+              onClick={() => {
+                if (vaultUnlocked) {
+                  void lockVault();
+                } else {
+                  setPinErr(null);
+                  setPinInput("");
+                  setPinOpen(true);
+                }
+              }}
+            >
+              {vaultUnlocked ? <LockOpen size={16} /> : <Lock size={16} />}
+            </Md3IconBtn>
+          </div>
+
+          <Md3Menu
+            width={220}
+            className="hud-desktop-only"
+            trigger={(open, toggle) => (
+              <button
+                type="button"
+                onClick={toggle}
+                aria-label={t("Account & System", "账号与系统")}
+                aria-expanded={open}
+                className="state md3-avatar-trigger"
+              >
+                {initials}
+              </button>
+            )}
           >
-            {vaultUnlocked ? <LockOpen size={13} /> : <Lock size={13} />}
-          </button>
+            {(close) => (
+              <>
+                <div className="md3-account-head">
+                  <p className="md3-account-name">{username || t("Local Admin", "本地管理员")}</p>
+                  <p className="md3-account-sub">
+                    {engineOnline ? t("Engine ready · Connected", "引擎在线 · 已连接") : t("Local instance", "本地实例")}
+                  </p>
+                </div>
+                <div style={{ paddingTop: 4 }}>
+                  <Md3MenuItem
+                    icon={<SlidersHorizontal size={14} />}
+                    onClick={() => {
+                      close();
+                      setTourOpen(true);
+                    }}
+                  >
+                    {t("Setup wizard", "初始化向导")}
+                  </Md3MenuItem>
+                  <Md3MenuItem
+                    icon={<Question size={14} />}
+                    onClick={() => {
+                      close();
+                      setShortcutsOpen(true);
+                    }}
+                  >
+                    {t("Keyboard shortcuts (?)", "快捷键速查 (?)")}
+                  </Md3MenuItem>
+                  <Md3MenuItem
+                    icon={<Info size={14} />}
+                    onClick={() => {
+                      close();
+                      setAboutOpen(true);
+                    }}
+                  >
+                    {t("About CineVec", "关于系统")}
+                  </Md3MenuItem>
+                  <Md3MenuItem
+                    icon={<ShieldCheck size={14} />}
+                    onClick={() => {
+                      close();
+                      navigate("/settings?tab=security");
+                    }}
+                  >
+                    {t("Privacy & Security", "隐私与安全")}
+                  </Md3MenuItem>
+                  {auth?.enabled && username ? (
+                    <Md3MenuItem
+                      icon={<SignOut size={14} />}
+                      danger
+                      onClick={() => {
+                        close();
+                        logout();
+                      }}
+                    >
+                      {t("Sign out", "退出登录")}
+                    </Md3MenuItem>
+                  ) : null}
+                </div>
+              </>
+            )}
+          </Md3Menu>
 
           <button
             type="button"
-            className={`cinema-about-btn hud-desktop-only${shortcutsOpen ? " active" : ""}`}
-            onClick={() => setShortcutsOpen(true)}
-            title={t("Keyboard shortcuts (?)", "快捷键速查 (?)")}
-          >
-            ?
-          </button>
-
-          <button
-            type="button"
-            className={`cinema-about-btn hud-desktop-only${tourOpen ? " active" : ""}`}
-            onClick={() => setTourOpen(true)}
-            title={t("Open onboarding guide", "打开新手引导")}
-          >
-            {t("GUIDE", "引导")}
-          </button>
-
-          <button
-            type="button"
-            className={`cinema-about-btn hud-desktop-only${aboutOpen ? " active" : ""}`}
-            onClick={() => setAboutOpen(true)}
-          >
-            {t("ABOUT", "关于")}
-          </button>
-
-          <button
-            type="button"
-            className={`cinema-about-btn mobile-menu-btn${mobileMenuOpen || blurEnabled || incognito || vaultUnlocked ? " active" : ""}`}
+            className={`cinema-about-btn mobile-menu-btn state${mobileMenuOpen || blurEnabled || incognito || vaultUnlocked ? " active" : ""}`}
             onClick={() => setMobileMenuOpen((v) => !v)}
             aria-label={t("More controls", "更多菜单")}
             aria-expanded={mobileMenuOpen}
@@ -310,6 +457,13 @@ export default function Layout() {
           </button>
         </div>
       </header>
+
+      {incognito ? (
+        <span className="md3-incognito-badge glass fade">
+          <Detective size={11} />
+          {t("Incognito", "无痕中")}
+        </span>
+      ) : null}
 
       <nav className="cinema-mobile-nav" aria-label={t("Main navigation", "主导航")}>
         {links.map((item) => (
@@ -326,15 +480,12 @@ export default function Layout() {
       </nav>
 
       <main className={isCinemaHome ? "cinema-main-home" : "cinema-main-console"}>
-        <motion.div
-          key={location.pathname}
-          className={isCinemaHome ? "cinema-page-home" : "page cinema-page-console"}
-          initial={{ opacity: 0, y: isCinemaHome ? 0 : 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.22, ease: EASE }}
+        <div
+          key={shownPath}
+          className={`${shownPath === "/" ? "cinema-page-home" : "page cinema-page-console"} ax-${axisPhase}-${axisDirRef.current}`}
         >
-          {outlet}
-        </motion.div>
+          {shownOutlet}
+        </div>
         <RebuildFab />
       </main>
 
@@ -349,13 +500,23 @@ export default function Layout() {
 
       <OnboardingTour open={tourOpen} status={status} onClose={closeTour} />
 
-      {shortcutsOpen ? (
+      {shortcutsPresence.mounted ? (
         <Portal>
-          <div className="shortcuts-backdrop" onClick={() => setShortcutsOpen(false)}>
-            <div role="dialog" aria-modal="true" aria-label={t("Keyboard Shortcuts", "快捷键速查")} className="shortcuts-card" onClick={(e) => e.stopPropagation()}>
+          <div
+            data-state={shortcutsPresence.state}
+            className="scrim shortcuts-backdrop"
+            onClick={() => setShortcutsOpen(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={t("Keyboard Shortcuts", "快捷键速查")}
+              className="dialog shortcuts-card"
+              onClick={(e) => e.stopPropagation()}
+            >
               <div className="shortcuts-head">
                 <strong>{t("Keyboard Shortcuts", "快捷键速查")}</strong>
-                <button type="button" className="dock-icon-btn" onClick={() => setShortcutsOpen(false)} aria-label="Close">
+                <button type="button" className="dock-icon-btn state" onClick={() => setShortcutsOpen(false)} aria-label="Close">
                   ×
                 </button>
               </div>
@@ -378,20 +539,24 @@ export default function Layout() {
         </Portal>
       ) : null}
 
-      {pinOpen ? (
+      {pinPresence.mounted ? (
         <Portal>
-          <div className="modal-backdrop" onClick={() => setPinOpen(false)}>
+          <div
+            data-state={pinPresence.state}
+            className="scrim modal-backdrop"
+            onClick={() => setPinOpen(false)}
+          >
             <form
               role="dialog"
               aria-modal="true"
               aria-label={pinConfigured ? t("Unlock Protected Space", "解锁私密空间") : t("Set Protected Space PIN", "设置私密空间密码")}
-              className="modal-card pin-modal"
+              className="dialog modal-card pin-modal"
               onClick={(e) => e.stopPropagation()}
               onSubmit={(e) => void submitPin(e)}
             >
               <header className="modal-head">
                 <strong>{pinConfigured ? t("Unlock Protected Space", "解锁私密空间") : t("Set Protected Space PIN", "设置私密空间密码")}</strong>
-                <button type="button" className="dock-icon-btn" onClick={() => setPinOpen(false)} aria-label="Close">
+                <button type="button" className="dock-icon-btn state" onClick={() => setPinOpen(false)} aria-label="Close">
                   ×
                 </button>
               </header>
@@ -404,7 +569,7 @@ export default function Layout() {
                 type="password"
                 inputMode="numeric"
                 autoFocus
-                className="input"
+                className="input tc"
                 placeholder={t("4–12 digit PIN...", "输入 4～12 位 PIN 码...")}
                 value={pinInput}
                 onChange={(e) => setPinInput(e.target.value)}
@@ -425,10 +590,11 @@ export default function Layout() {
 
       <FirstRunSetupGate />
 
-      {mobileMenuOpen ? (
+      {mobilePresence.mounted ? (
         <Portal>
           <div
-            className="mobile-sheet-backdrop"
+            data-state={mobilePresence.state}
+            className="scrim mobile-sheet-backdrop"
             onClick={(e) => {
               if (e.target === e.currentTarget) setMobileMenuOpen(false);
             }}
@@ -437,14 +603,14 @@ export default function Layout() {
               role="dialog"
               aria-modal="true"
               aria-label={t("More controls", "更多功能")}
-              className="mobile-sheet-card"
+              className="dialog mobile-sheet-card"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="mobile-sheet-head">
                 <strong>{t("Quick Controls", "快捷控制")}</strong>
                 <button
                   type="button"
-                  className="dock-icon-btn"
+                  className="dock-icon-btn state"
                   onClick={() => setMobileMenuOpen(false)}
                   aria-label={t("Close", "关闭")}
                 >
@@ -470,6 +636,25 @@ export default function Layout() {
                   </div>
                 </div>
               ) : null}
+
+              <div className="mobile-sheet-section">
+                <span className="mobile-sheet-label">{t("Language", "语言")}</span>
+                <div className="mobile-sheet-list" style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                  {SUPPORTED_LANGS.map((item) => (
+                    <button
+                      key={item.code}
+                      type="button"
+                      className={`btn${lang === item.code ? " primary" : " ghost"}`}
+                      onClick={() => {
+                        setLang(item.code as Lang);
+                        setMobileMenuOpen(false);
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               <div className="mobile-sheet-section">
                 <span className="mobile-sheet-label">{t("Privacy & Security", "隐私与安全")}</span>

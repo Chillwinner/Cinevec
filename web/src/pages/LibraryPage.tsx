@@ -27,7 +27,7 @@ import CinemaSelect from "../components/CinemaSelect";
 import { ClipsWallPanel, TagManagerPanel } from "../components/LibraryPanels";
 import { Banner, Empty, PageHead, Pill, Portal, Segmented } from "../components/ui";
 import { formatScrubTime, useVideoScrub } from "../components/useVideoScrub";
-import { EASE, spring } from "../motion";
+import { boxOf, EASE, spring, useCardTilt, type Box } from "../motion";
 import { formatDuration } from "../utils/formatDuration";
 import type { Asset, DuplicateGroup, MediaCollection, SmartCollectionItem } from "../types";
 
@@ -49,7 +49,7 @@ function titleOf(asset: Asset) {
   return asset.display_name || asset.object_key.split("/").pop() || asset.object_key;
 }
 
-function assetToScreening(asset: Asset, startSeconds?: number | null): ScreeningTarget {
+function assetToScreening(asset: Asset, startSeconds?: number | null, fromBox?: Box | null): ScreeningTarget {
   return {
     assetId: asset.id,
     kind: asset.kind,
@@ -70,6 +70,7 @@ function assetToScreening(asset: Asset, startSeconds?: number | null): Screening
     indexState: asset.index_state,
     durationSeconds: asset.duration_seconds ?? null,
     lastPositionSeconds: asset.last_position_seconds ?? null,
+    fromBox: fromBox ?? null,
     series: asset.series ?? null,
     attributes: asset.attributes ?? null,
     rating: asset.rating ?? 0,
@@ -88,7 +89,7 @@ function LibraryTile({
   asset: Asset;
   checked: boolean;
   onToggleCheck: (shiftKey: boolean) => void;
-  onOpen: () => void;
+  onOpen: (fromBox?: Box) => void;
   onExpandStack?: (stackId: string) => void;
   onToggleFavorite: () => void;
   onHoverChange: (asset: Asset | null) => void;
@@ -97,6 +98,7 @@ function LibraryTile({
   const isVideo = asset.kind === "video";
   const durLabel = isVideo ? formatDuration(asset.duration_seconds) : null;
   const scrub = useVideoScrub(asset.id, isVideo, asset.duration_seconds);
+  const tilt = useCardTilt(5);
   const baseCover = asset.cover_locator ? authorizedMediaUrl(asset.cover_locator) : null;
   const shownCover = scrub.activeSrc || baseCover;
   const stackCount = Number(asset.stack_count ?? 1);
@@ -104,16 +106,21 @@ function LibraryTile({
   return (
     <motion.article
       layout
-      className={`lib-tile${checked ? " checked" : ""}`}
-      initial={{ opacity: 0, y: 10 }}
+      className={`lib-tile tilt-card${checked ? " checked" : ""}`}
+      initial={{ opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, ease: EASE }}
+      transition={{ duration: 0.42, ease: EASE }}
       onMouseEnter={() => onHoverChange(asset)}
-      onMouseLeave={() => onHoverChange(null)}
+      onMouseMove={tilt.onMouseMove}
+      onMouseLeave={(e) => {
+        tilt.onMouseLeave(e);
+        onHoverChange(null);
+      }}
     >
       <div
-        className="lib-thumb-wrap"
-        onClick={onOpen}
+        data-morph={asset.id}
+        className="lib-thumb-wrap state"
+        onClick={(e) => onOpen(boxOf(e.currentTarget))}
         onMouseEnter={scrub.onMouseEnter}
         onMouseMove={scrub.onMouseMove}
         onMouseLeave={scrub.onMouseLeave}
@@ -435,8 +442,8 @@ export default function LibraryPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [assets, screening, quickPeekAsset, quickClassifyOpen, selectedIds]);
 
-  function openAsset(asset: Asset, startSeconds?: number | null) {
-    setScreening(assetToScreening(asset, startSeconds));
+  function openAsset(asset: Asset, startSeconds?: number | null, fromBox?: Box | null) {
+    setScreening(assetToScreening(asset, startSeconds, fromBox));
   }
 
   function closeScreening() {
@@ -1050,7 +1057,7 @@ export default function LibraryPage() {
                 asset={asset}
                 checked={selectedIds.includes(asset.id)}
                 onToggleCheck={(shift) => toggleSelect(asset.id, shift)}
-                onOpen={() => openAsset(asset)}
+                onOpen={(fromBox) => openAsset(asset, null, fromBox)}
                 onExpandStack={(sid) => setParam({ stack: sid, collapse: "0" })}
                 onToggleFavorite={() => void toggleFavorite(asset)}
                 onHoverChange={(a) => {

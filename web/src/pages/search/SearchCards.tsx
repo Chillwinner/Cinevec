@@ -6,7 +6,7 @@ import { api, authorizedMediaUrl } from "../../api";
 import { useI18n } from "../../i18n";
 import type { ScreeningTarget } from "../../cinema/ScreeningRoom";
 import { formatScrubTime, useVideoScrub } from "../../components/useVideoScrub";
-import { EASE, spring } from "../../motion";
+import { boxOf, EASE, spring, useCardTilt } from "../../motion";
 import { formatDuration } from "../../utils/formatDuration";
 import type { LexicalHit, SearchHit } from "../../types";
 import { assetToTarget, fileName, getSourceLabel, hitToTarget, scoreFill } from "./searchMappers";
@@ -54,24 +54,28 @@ export function LexicalHitCard({
   const tags = item.tags ?? [];
   const durLabel = item.kind === "video" ? formatDuration(item.duration_seconds) : null;
   const scrub = useVideoScrub(item.id, item.kind === "video", item.duration_seconds);
+  const tilt = useCardTilt(5);
 
   return (
     <motion.article
       layout
-      className="hit-card"
-      initial={{ opacity: 0, y: 18 }}
+      className="hit-card tilt-card"
+      onMouseMove={tilt.onMouseMove}
+      onMouseLeave={tilt.onMouseLeave}
+      initial={{ opacity: 0, y: 14 }}
       animate={{
         opacity: 1,
         y: 0,
-        transition: { delay: Math.min(index * 0.035, 0.35), duration: 0.48, ease: EASE },
+        transition: { delay: Math.min(index * 0.028, 0.32), duration: 0.48, ease: EASE },
       }}
       exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.16 } }}
       transition={{ layout: spring }}
     >
       <button
         type="button"
-        className="hit-media"
-        onClick={() => onOpen(assetToTarget(item))}
+        data-morph={item.id}
+        className="hit-media state"
+        onClick={(e) => onOpen({ ...assetToTarget(item), fromBox: boxOf(e.currentTarget) })}
         onMouseEnter={scrub.onMouseEnter}
         onMouseMove={scrub.onMouseMove}
         onMouseLeave={scrub.onMouseLeave}
@@ -149,6 +153,7 @@ export function SearchHitCard({
   const [starred, setStarred] = useState(Boolean(item.is_favorite));
   const [hoveredTick, setHoveredTick] = useState<{ locator: string; timeSeconds: number } | null>(null);
   const scrub = useVideoScrub(item.asset_id, item.kind === "video", item.duration_seconds);
+  const tilt = useCardTilt(5);
   const excerptText = item.plot_excerpt || item.subtitle_excerpt;
   const maxPreviewSec = useMemo(
     () => Math.max(...item.previews.map((p) => Number(p.time_seconds ?? 0)), 1),
@@ -174,20 +179,23 @@ export function SearchHitCard({
   return (
     <motion.article
       layout
-      className="hit-card"
-      initial={{ opacity: 0, y: 18 }}
+      className="hit-card tilt-card"
+      onMouseMove={tilt.onMouseMove}
+      onMouseLeave={tilt.onMouseLeave}
+      initial={{ opacity: 0, y: 14 }}
       animate={{
         opacity: 1,
         y: 0,
-        transition: { delay: Math.min(index * 0.035, 0.35), duration: 0.48, ease: EASE },
+        transition: { delay: Math.min(index * 0.028, 0.32), duration: 0.48, ease: EASE },
       }}
       exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.16 } }}
       transition={{ layout: spring }}
     >
       <button
         type="button"
-        className="hit-media"
-        onClick={() => onOpen(hitToTarget(item))}
+        data-morph={item.asset_id}
+        className="hit-media state"
+        onClick={(e) => onOpen({ ...hitToTarget(item), fromBox: boxOf(e.currentTarget) })}
         onMouseEnter={scrub.onMouseEnter}
         onMouseMove={scrub.onMouseMove}
         onMouseLeave={scrub.onMouseLeave}

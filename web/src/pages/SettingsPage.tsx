@@ -22,7 +22,7 @@ import AddFlow from "../components/AddFlow";
 import ConnectDrive, { probeLabel } from "../components/ConnectDrive";
 import { ArchiveHealthSummaryPanel, WatchedFoldersPanel } from "../components/LibraryPanels";
 import PluginCenterPanel from "../components/PluginCenterPanel";
-import { Banner, Empty, PageHead, Pill, Segmented } from "../components/ui";
+import { Banner, Empty, Md3Tabs, PageHead, Pill } from "../components/ui";
 import { EASE, softSpring } from "../motion";
 import type { AppSettings, SampleSettings, Source, SystemStatus } from "../types";
 import {
@@ -206,29 +206,32 @@ export default function SettingsPage() {
   }
 
   return (
-    <div>
+    <div className="settings-layout">
       <PageHead
-        eyebrow="SETTINGS"
+        eyebrow="PREFERENCES"
         title={t("Settings", "设置")}
         desc={t("Cleanly grouped into everyday presets, local watched folders, plugins, storage, security, and maintenance.", "常用预设、本地目录监控、插件、网盘、登录与高级体检已分组收纳，按需切换。")}
       />
 
-      <div style={{ marginBottom: 18 }}>
-        <Segmented
-          id="settings-tabs"
-          ariaLabel={t("Settings categories", "设置分类")}
-          value={activeTab}
-          onChange={setActiveTab}
-          options={[
-            { value: "general", label: t("General", "常用") },
-            { value: "watch", label: t("Watched Folders", "本地文件夹同步") },
-            { value: "plugins", label: t("Plugins & Tokens", "插件与密钥") },
-            { value: "storage", label: t("Storage", "网盘存储") },
-            { value: "security", label: t("Security", "安全登录") },
-            { value: "maintenance", label: t("Health & Advanced", "维护与高级") },
-          ]}
-        />
-      </div>
+      <div className="md3-settings-grid">
+        <nav className="md3-settings-nav no-bar" aria-label={t("Settings categories", "设置分类")}>
+          <Md3Tabs
+            vertical
+            ariaLabel={t("Settings categories", "设置分类")}
+            value={activeTab}
+            onChange={setActiveTab}
+            items={[
+              { id: "general", label: t("General & Model", "常规与模型") },
+              { id: "watch", label: t("Watched Folders", "本地目录监控") },
+              { id: "plugins", label: t("Plugin Center", "插件中心") },
+              { id: "storage", label: t("Storage & Import", "存储与导入") },
+              { id: "security", label: t("Privacy & Security", "隐私与安全") },
+              { id: "maintenance", label: t("Health & Maintenance", "健康与维护") },
+            ]}
+          />
+        </nav>
+
+        <div key={activeTab} className="md3-settings-content rise">
 
       <AnimatePresence>
         {error ? (
@@ -1049,6 +1052,8 @@ export default function SettingsPage() {
             ) : null}
           </div>
       ) : null}
+        </div>
+      </div>
 
       <AnimatePresence>
         {connectOpen ? (

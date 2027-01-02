@@ -37,8 +37,8 @@ import CinemaCarousel, { type CinemaCarouselHandle, type CinemaSlideItem } from 
 import SemanticGalaxy from "../cinema/SemanticGalaxy";
 import ScreeningRoom, { type ScreeningTarget } from "../cinema/ScreeningRoom";
 import AddFlow from "../components/AddFlow";
-import { AnimatedNumber, Banner, Empty, Segmented } from "../components/ui";
-import { EASE } from "../motion";
+import { AnimatedNumber, Banner, Empty, Md3Tabs, Segmented } from "../components/ui";
+import { EASE, type Box } from "../motion";
 import type { Asset, DetectedFaceChoice, GalaxyNode, GalaxyResponse, LexicalHit, PersonSummary, PopularTag, SearchResponse, SystemStatus } from "../types";
 import {
   assetToTarget,
@@ -567,9 +567,9 @@ export default function SearchPage() {
   }, [result, visibleHits, lexicalItems, showcaseAssets, lang, t]);
 
   const openSlideById = useCallback(
-    (assetId: string) => {
+    (assetId: string, fromBox?: Box | null) => {
       const target = screeningMap.get(assetId);
-      if (target) setScreening(target);
+      if (target) setScreening(fromBox ? { ...target, fromBox } : target);
     },
     [screeningMap],
   );
@@ -577,7 +577,7 @@ export default function SearchPage() {
   const openActiveSlide = useCallback(() => {
     if (!slides.length) return;
     const item = slides[((activeIndex % slides.length) + slides.length) % slides.length];
-    if (item) openSlideById(item.assetId);
+    if (item) openSlideById(item.assetId, carouselRef.current?.getActiveBox() ?? null);
   }, [slides, activeIndex, openSlideById]);
 
   const galaxyHighlightIds = useMemo(() => {
@@ -852,31 +852,42 @@ export default function SearchPage() {
               <span>{t("Shuffle", "换一批")}</span>
             </button>
           ) : null}
-          <div className="view-mode-switch" data-tour="view-toggle" role="group" aria-label={t("View mode", "视图切换")}>
-            <button
-              type="button"
-              className={viewMode === "cinema" ? "active" : ""}
-              onClick={() => setViewMode("cinema")}
-            >
-              <Cube size={14} weight={viewMode === "cinema" ? "fill" : "regular"} />
-              <span>{t("3D Cinema", "3D 影院")}</span>
-            </button>
-            <button
-              type="button"
-              className={viewMode === "galaxy" ? "active" : ""}
-              onClick={() => setViewMode("galaxy")}
-            >
-              <Sparkle size={14} weight={viewMode === "galaxy" ? "fill" : "regular"} />
-              <span>{t("Galaxy", "星海")}</span>
-            </button>
-            <button
-              type="button"
-              className={viewMode === "grid" ? "active" : ""}
-              onClick={() => setViewMode("grid")}
-            >
-              <SquaresFour size={14} weight={viewMode === "grid" ? "fill" : "regular"} />
-              <span>{t("Film Grid", "网格视图")}</span>
-            </button>
+          <div className="view-mode-switch hair" data-tour="view-toggle" style={{ borderRadius: 999, padding: 2, background: "rgba(17,17,21,0.8)" }}>
+            <Md3Tabs
+              small
+              ariaLabel={t("View mode", "视图切换")}
+              value={viewMode}
+              onChange={setViewMode}
+              items={[
+                {
+                  id: "cinema",
+                  label: (
+                    <>
+                      <Cube size={14} weight={viewMode === "cinema" ? "fill" : "regular"} />
+                      <span>{t("3D Cinema", "3D 影院")}</span>
+                    </>
+                  ),
+                },
+                {
+                  id: "galaxy",
+                  label: (
+                    <>
+                      <Sparkle size={14} weight={viewMode === "galaxy" ? "fill" : "regular"} />
+                      <span>{t("Galaxy", "语义星海")}</span>
+                    </>
+                  ),
+                },
+                {
+                  id: "grid",
+                  label: (
+                    <>
+                      <SquaresFour size={14} weight={viewMode === "grid" ? "fill" : "regular"} />
+                      <span>{t("Film Grid", "胶片网格")}</span>
+                    </>
+                  ),
+                },
+              ]}
+            />
           </div>
         </div>
       </div>
@@ -914,7 +925,7 @@ export default function SearchPage() {
                   setActiveIndex(idx);
                   setScrollFloat(flt);
                 }}
-                onSelect={(item) => openSlideById(item.assetId)}
+                onSelect={(item, _idx, fromBox) => openSlideById(item.assetId, fromBox)}
               />
               <div className="stage-arc-slot">
                 <ArcIndicator
