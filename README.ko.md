@@ -106,6 +106,13 @@
 
 **필수 환경변수 0개.** SQLite, Milvus Lite, 로컬 디스크 저장(MinIO 불필요), EmbeddingGemma 2, 3D UI가 바로 실행됩니다(MinIO는 `--profile minio`로 선택 사용).
 
+### 🖥️ 방법 0: 데스크톱 바이너리 (Windows / macOS Apple Silicon / Linux · Docker 불필요)
+
+GitHub Releases에서 OS에 맞는 패키지를 내려받아 바로 실행할 수 있습니다:
+- **Windows (`x64`)**: `CineVec-Windows-Portable.zip` 압축 해제 후 `CineVec.exe` 실행
+- **macOS (`arm64`)**: `CineVec-macOS-arm64.dmg`에서 `CineVec.app` 설치
+- **Linux (`x64`)**: `CineVec-Linux-x64-Portable.tar.gz` 압축 해제 후 `./launch.sh` 실행
+
 ### ⚡ 방법 A: GHCR 사전 빌드 이미지로 즉시 실행 (가장 빠름)
 
 ```bash

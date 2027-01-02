@@ -106,12 +106,13 @@ Describe a scene in plain English (or 100+ languages), paste a screenshot with `
 
 **Zero required environment variables.** Everything runs out of the box with embedded **SQLite**, **Milvus Lite**, **Pure Local Disk Storage (no MinIO required)**, **EmbeddingGemma 2**, and the **3D Cinema UI** (MinIO remains optional via `--profile minio`).
 
-### 🪟 Option 0: Windows Portable Desktop App (No Docker — Double-Click `CineVec.exe`!)
+### 🖥️ Option 0: Portable Desktop App (Windows / macOS Apple Silicon / Linux — Zero Docker!)
 
-For Windows PC users without a NAS or Docker Desktop:
-1. Download and unzip **`CineVec-Windows-Portable.zip`** from GitHub Releases (or build locally with `python desktop/build_portable.py`);
-2. Double-click **`CineVec.exe`** to open the native dark-titlebar WebView2 desktop window (100% identical 3D Cinema UI). Closing the window gracefully stops the backend and all plugin daemons;
-3. All SQLite metadata, local media files, and the zero-daemon `LocalNumpyVectorIndex` stay inside the portable `data/` folder right beside `CineVec.exe`.
+For desktop users without a NAS or Docker Desktop (pure local SQLite + `LocalNumpyVectorIndex`, identical 3D Cinema UI):
+- **Windows (`x64`)**: Download & unzip **`CineVec-Windows-Portable.zip`** from GitHub Releases and double-click **`CineVec.exe`** (all data stays in the portable `data/` folder beside the executable).
+- **macOS (`Apple Silicon arm64`)**: Download **`CineVec-macOS-arm64.dmg`**, drag **`CineVec.app`** to Applications (first launch: right-click → Open, or `xattr -cr /Applications/CineVec.app`). User data is stored in `~/Library/Application Support/CineVec/`.
+- **Linux (`x64`)**: Download & extract **`CineVec-Linux-x64-Portable.tar.gz`** and run `./launch.sh` (optional `./install-desktop-entry.sh` for app menu integration; falls back to system browser automatically if WebKitGTK is absent).
+- Local build command on any platform: `python desktop/build_portable.py`.
 
 ### ⚡ Option A: Pre-Built Images via GHCR (Fastest — No Local Build!)
 

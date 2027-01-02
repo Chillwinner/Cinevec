@@ -1,7 +1,9 @@
-"""Generate CineVec web, README, and Windows Desktop icon assets from the master logo image."""
+"""Generate CineVec web, README, and cross-platform Desktop icon assets from the master logo image."""
 
 from __future__ import annotations
 
+import io
+import struct
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageEnhance
 
@@ -63,6 +65,19 @@ def _make_rounded_badge(
     return out.resize((size, size), Image.Resampling.LANCZOS)
 
 
+def _save_icns(path: Path, entries: list[tuple[bytes, Image.Image]]) -> None:
+    """Write a standard Apple .icns container with PNG-compressed icon chunks."""
+    chunks: list[bytes] = []
+    for ostype, img in entries:
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True)
+        payload = buf.getvalue()
+        chunks.append(ostype + struct.pack(">I", 8 + len(payload)) + payload)
+    body = b"".join(chunks)
+    header = b"icns" + struct.pack(">I", 8 + len(body))
+    path.write_bytes(header + body)
+
+
 def main() -> int:
     if not SRC.is_file():
         raise FileNotFoundError(f"Master logo source not found: {SRC}")
@@ -96,6 +111,38 @@ def main() -> int:
         sizes=[(s, s) for s in ico_sizes],
         append_images=ico_frames[:-1],
     )
+
+    # 1b. Linux desktop PNG icon (512x512) & macOS multi-size .icns
+    desktop_png = _make_rounded_badge(crop_std, 512, border_alpha=72, border_width_ratio=0.009)
+    desktop_png.save(DESKTOP_DIR / "cinevec.png", format="PNG")
+
+    icns_specs: list[tuple[bytes, int]] = [
+        (b"icp4", 16),    # 16x16
+        (b"icp5", 32),    # 32x32 / 16x16@2x
+        (b"icp6", 64),    # 64x64 / 32x32@2x
+        (b"ic07", 128),   # 128x128
+        (b"ic11", 64),    # 32x32@2x
+        (b"ic12", 128),   # 64x64@2x
+        (b"ic08", 256),   # 256x256
+        (b"ic13", 512),   # 256x256@2x
+        (b"ic09", 512),   # 512x512
+        (b"ic14", 1024),  # 512x512@2x
+        (b"ic10", 1024),  # 1024x1024
+    ]
+    size_cache: dict[int, Image.Image] = {}
+    icns_entries: list[tuple[bytes, Image.Image]] = []
+    for ostype, s in icns_specs:
+        if s not in size_cache:
+            size_cache[s] = _make_rounded_badge(
+                crop_tight if s <= 48 else crop_std,
+                s,
+                radius_ratio=0.22,
+                border_alpha=88 if s <= 48 else 72,
+                border_width_ratio=0.025 if s <= 32 else (0.012 if s <= 256 else 0.009),
+                boost_small=(s <= 48),
+            )
+        icns_entries.append((ostype, size_cache[s]))
+    _save_icns(DESKTOP_DIR / "cinevec.icns", icns_entries)
 
     # 2. Browser favicons & PWA icons
     ico_frames[-1].save(
@@ -132,6 +179,8 @@ def main() -> int:
     print("Generated icons successfully:")
     for p in (
         DESKTOP_DIR / "cinevec.ico",
+        DESKTOP_DIR / "cinevec.png",
+        DESKTOP_DIR / "cinevec.icns",
         WEB_PUBLIC / "favicon.ico",
         WEB_PUBLIC / "favicon-16x16.png",
         WEB_PUBLIC / "favicon-32x32.png",

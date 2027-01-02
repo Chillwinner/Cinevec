@@ -106,12 +106,13 @@
 
 **0 必填环境变量，开箱即用。** 默认内置 **SQLite + Milvus Lite + 纯本地磁盘存储（免 MinIO）+ EmbeddingGemma 2 + 3D 影院前端**（如需 MinIO 可加 `--profile minio` 启用）。
 
-### 🪟 方式零：Windows 绿色便携桌面版（免 Docker，双击 `CineVec.exe` 即用！）
+### 🖥️ 方式零：桌面二进制版（Windows / macOS Apple Silicon / Linux，免 Docker！）
 
-适合没有 NAS / 软路由、不想折腾 Docker 的 Windows PC 用户：
-1. 从 GitHub Releases（或 Actions 产物）下载 **`CineVec-Windows-Portable.zip`** 并解压；
-2. 双击文件夹里的 **`CineVec.exe`**，即刻弹出暗金深色标题栏原生桌面窗口（与 Web 端 100% 一致的 3D 影院界面），关闭窗口自动退出后台进程并释放全部内存；
-3. 数据库、本地媒体库与便携向量索引（`LocalNumpyVectorIndex`）全存在同级 `data/` 目录，拷走即可完整备份。本地构建命令：`python desktop/build_portable.py`。
+适合没有 NAS / 软路由、不想折腾 Docker 的桌面端用户（内置 SQLite + `LocalNumpyVectorIndex`，与 Web 端 100% 一致的 3D 影院界面）：
+- **Windows (`x64`)**：从 GitHub Releases 下载 **`CineVec-Windows-Portable.zip`** 解压，双击 **`CineVec.exe`** 即用（所有数据存放在同级 `data/` 目录，拷走即可完整备份）。
+- **macOS (`Apple Silicon arm64`)**：下载 **`CineVec-macOS-arm64.dmg`**，将 **`CineVec.app`** 拖入应用程序目录（首次打开请右键选择“打开”，或执行一次 `xattr -cr /Applications/CineVec.app`）；数据默认存放在 `~/Library/Application Support/CineVec/`。
+- **Linux (`x64`)**：下载 **`CineVec-Linux-x64-Portable.tar.gz`** 解压后运行 `./launch.sh`（可选运行 `./install-desktop-entry.sh` 创建桌面菜单图标；若系统未安装 WebKitGTK 会自动回退到系统浏览器运行）。
+- 本机源码打包命令：`python desktop/build_portable.py`。
 
 ### ⚡ 方式一：直接拉取 GHCR 预构建镜像（最快，免本地编译！）
 

@@ -106,6 +106,13 @@ Describe una escena en lenguaje natural (más de 100 idiomas), pega una captura 
 
 **Cero variables de entorno obligatorias.** Todo funciona listo para usar con SQLite, Milvus Lite, almacenamiento local en disco (sin MinIO), EmbeddingGemma 2 y la interfaz 3D (MinIO opcional con `--profile minio`).
 
+### 🖥️ Opción 0: Aplicación de Escritorio (Windows / macOS Apple Silicon / Linux — Sin Docker)
+
+Descarga el paquete para tu sistema desde GitHub Releases y ejecútalo directamente:
+- **Windows (`x64`)**: descomprime `CineVec-Windows-Portable.zip` y abre `CineVec.exe`
+- **macOS (`arm64`)**: abre `CineVec-macOS-arm64.dmg` y arrastra `CineVec.app` a Aplicaciones
+- **Linux (`x64`)**: extrae `CineVec-Linux-x64-Portable.tar.gz` y ejecuta `./launch.sh`
+
 ### ⚡ Opción A: Imágenes Precompiladas en GHCR (Más Rápido)
 
 ```bash

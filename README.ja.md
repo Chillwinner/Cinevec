@@ -106,6 +106,13 @@
 
 **必須の環境変数はゼロ。** SQLite・Milvus Lite・純ローカルディスク保存（MinIO 不要）・EmbeddingGemma 2・3D UI がそのまま起動します（MinIO は `--profile minio` で任意起動）。
 
+### 🖥️ 方法 0：デスクトップ版バイナリ（Windows / macOS Apple Silicon / Linux・Docker 不要）
+
+GitHub Releases からお使いの環境向けパッケージをダウンロードしてそのまま起動できます：
+- **Windows (`x64`)**：`CineVec-Windows-Portable.zip` を解凍して `CineVec.exe` を実行
+- **macOS (`arm64`)**：`CineVec-macOS-arm64.dmg` から `CineVec.app` をインストール
+- **Linux (`x64`)**：`CineVec-Linux-x64-Portable.tar.gz` を展開して `./launch.sh` を実行
+
 ### ⚡ 方法 A：ビルド済み GHCR イメージで即起動（最速）
 
 ```bash

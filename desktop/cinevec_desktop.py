@@ -1,22 +1,25 @@
-"""CineVec Windows Portable Desktop Launcher.
+"""CineVec Cross-Platform Desktop Launcher (Windows / macOS / Linux).
 
-Double-click CineVec.exe to start the embedded FastAPI backend (pure local disk +
-SQLite + zero-daemon LocalNumpyVectorIndex) and open the native dark-titlebar
-WebView2 desktop window rendering the exact CineVec 3D Cinema UI. Closing the
-window gracefully stops the backend and all plugin daemons with zero orphan processes.
+Launch CineVec to start the embedded FastAPI backend (pure local disk + SQLite +
+zero-daemon LocalNumpyVectorIndex) and open the native WebView desktop window
+rendering the exact CineVec 3D Cinema UI. Closing the window gracefully stops
+the backend and all plugin daemons with zero orphan processes.
 """
 
 from __future__ import annotations
 
 import argparse
 import ctypes
+import inspect
 import os
+import signal
 import socket
 import subprocess
 import sys
 import threading
 import time
 import urllib.request
+import webbrowser
 from pathlib import Path
 
 if sys.platform == "win32":
@@ -82,11 +85,73 @@ def _pick_free_port(preferred: int = 8008) -> int:
     return preferred
 
 
-def _configure_environment(app_root: Path, bundle_root: Path, port: int) -> Path:
-    # Load optional user overrides from cinevec.env beside CineVec.exe
-    _load_optional_env_file(app_root / "cinevec.env")
+def _is_macos_app_bundle(app_root: Path, *, platform: str | None = None, frozen: bool | None = None) -> bool:
+    plat = platform or sys.platform
+    is_frozen = _is_frozen() if frozen is None else frozen
+    return (
+        plat == "darwin"
+        and is_frozen
+        and app_root.name == "MacOS"
+        and app_root.parent.name == "Contents"
+        and app_root.parent.parent.suffix == ".app"
+    )
 
-    data_dir = (app_root / "data").resolve()
+
+def _is_dir_writable(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".cinevec_write_test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def _resolve_data_dir(app_root: Path, *, platform: str | None = None, frozen: bool | None = None) -> Path:
+    """Resolve user data directory per platform.
+
+    - CINEVEC_DATA_DIR always takes precedence.
+    - Windows & Linux portable: <app_root>/data (Linux falls back to ~/.local/share/CineVec if read-only).
+    - macOS .app bundle: ~/Library/Application Support/CineVec (since .app bundles are read-only / translocated).
+    """
+    override = os.environ.get("CINEVEC_DATA_DIR", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+
+    plat = platform or sys.platform
+    is_frozen = _is_frozen() if frozen is None else frozen
+
+    if plat == "darwin" and is_frozen:
+        return (Path.home() / "Library" / "Application Support" / "CineVec").resolve()
+
+    portable_data = (app_root / "data").resolve()
+    if plat.startswith("linux") and is_frozen and not _is_dir_writable(portable_data):
+        xdg_data = os.environ.get("XDG_DATA_HOME", "").strip()
+        base = Path(xdg_data).expanduser() if xdg_data else (Path.home() / ".local" / "share")
+        return (base / "CineVec").resolve()
+
+    return portable_data
+
+
+def _load_platform_env_files(app_root: Path, data_dir: Path | None = None) -> None:
+    candidates: list[Path] = []
+    if _is_macos_app_bundle(app_root):
+        if data_dir is not None:
+            candidates.append(data_dir / "cinevec.env")
+        candidates.append(app_root.parents[2] / "cinevec.env")
+    else:
+        candidates.append(app_root / "cinevec.env")
+        if data_dir is not None:
+            candidates.append(data_dir / "cinevec.env")
+    for env_file in candidates:
+        _load_optional_env_file(env_file)
+
+
+def _configure_environment(app_root: Path, bundle_root: Path, port: int, data_dir: Path) -> Path:
+    # Load any remaining user overrides from cinevec.env
+    _load_platform_env_files(app_root, data_dir)
+
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "store").mkdir(parents=True, exist_ok=True)
     (data_dir / "work").mkdir(parents=True, exist_ok=True)
@@ -96,6 +161,7 @@ def _configure_environment(app_root: Path, bundle_root: Path, port: int) -> Path
     static_candidates = [
         bundle_root / "web_dist",
         app_root / "web_dist",
+        app_root.parent / "Resources" / "web_dist",
         app_root / "web" / "dist",
     ]
     static_dir = next((p for p in static_candidates if (p / "index.html").is_file()), None)
@@ -200,18 +266,52 @@ def _ensure_stdio(log_path: Path) -> None:
             sys.stderr = fh  # type: ignore[assignment]
 
 
+def _run_browser_fallback(base_url: str, server: object, server_thread: threading.Thread) -> int:
+    """Fallback mode: open system browser and keep embedded backend alive until terminated."""
+    stop_event = threading.Event()
+
+    def _handle_stop(_signum: int, _frame: object) -> None:
+        stop_event.set()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            signal.signal(sig, _handle_stop)
+        except Exception:
+            pass
+
+    print(f"[CineVec] Running in browser mode at {base_url} (press Ctrl+C to quit)")
+    try:
+        webbrowser.open(base_url)
+    except Exception:
+        pass
+
+    try:
+        while not stop_event.is_set() and server_thread.is_alive():
+            stop_event.wait(0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        setattr(server, "should_exit", True)
+        server_thread.join(timeout=8.0)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="CineVec Portable Desktop")
     parser.add_argument("--port", type=int, default=8008, help="Preferred local port")
+    parser.add_argument("--browser", action="store_true", help="Open in system browser instead of native WebView")
     parser.add_argument("--headless-smoke", action="store_true", help="Start server, verify endpoints, and exit")
-    parser.add_argument("--gui-smoke", action="store_true", help="Open real WebView2 window, wait for load, then exit")
+    parser.add_argument("--gui-smoke", action="store_true", help="Open real WebView window, wait for load, then exit")
     args = parser.parse_args()
 
     app_root = _app_dir()
     bundle_root = _bundle_dir()
-    _ensure_stdio(app_root / "data" / "desktop.log")
+    # Pre-load env file so CINEVEC_DATA_DIR overrides apply before opening desktop.log
+    _load_platform_env_files(app_root)
+    data_dir = _resolve_data_dir(app_root)
+    _ensure_stdio(data_dir / "desktop.log")
     port = _pick_free_port(args.port)
-    _configure_environment(app_root, bundle_root, port)
+    _configure_environment(app_root, bundle_root, port, data_dir)
 
     import uvicorn
     from app.main import create_app
@@ -254,7 +354,14 @@ def main() -> int:
             server_thread.join(timeout=8.0)
         return exit_code
 
-    import webview
+    if args.browser:
+        return _run_browser_fallback(base_url, server, server_thread)
+
+    try:
+        import webview
+    except Exception as exc:
+        print(f"[CineVec] pywebview unavailable ({exc}), falling back to system browser.", file=sys.stderr)
+        return _run_browser_fallback(base_url, server, server_thread)
 
     window_title = "CineVec"
     window = webview.create_window(
@@ -267,17 +374,20 @@ def main() -> int:
         text_select=True,
     )
 
+    icon_name = "cinevec.ico" if sys.platform == "win32" else "cinevec.png"
     icon_candidates = [
-        bundle_root / "cinevec.ico",
-        app_root / "cinevec.ico",
-        app_root / "desktop" / "cinevec.ico",
+        bundle_root / icon_name,
+        app_root / icon_name,
+        app_root.parent / "Resources" / icon_name,
+        app_root / "desktop" / icon_name,
     ]
     icon_path = next((p for p in icon_candidates if p.is_file()), None)
 
-    def _on_shown() -> None:
-        threading.Thread(target=_apply_windows_chrome, args=(window_title, icon_path), daemon=True).start()
+    if sys.platform == "win32":
+        def _on_shown() -> None:
+            threading.Thread(target=_apply_windows_chrome, args=(window_title, icon_path), daemon=True).start()
 
-    window.events.shown += _on_shown
+        window.events.shown += _on_shown
 
     gui_smoke_ok = {"loaded": False}
     if args.gui_smoke:
@@ -293,11 +403,46 @@ def main() -> int:
 
         window.events.loaded += _on_loaded
 
+    start_kwargs: dict[str, object] = {"debug": False}
+    if sys.platform == "win32":
+        start_kwargs["gui"] = "edgechromium"
+    elif sys.platform == "darwin":
+        start_kwargs["gui"] = "cocoa"
+    else:
+        start_kwargs["gui"] = None
+        if icon_path is not None and "icon" in inspect.signature(webview.start).parameters:
+            start_kwargs["icon"] = str(icon_path)
+
+    fallback_browser = False
     try:
-        webview.start(gui="edgechromium" if sys.platform == "win32" else None, debug=False)
-    finally:
-        server.should_exit = True
-        server_thread.join(timeout=8.0)
+        webview.start(**start_kwargs)
+    except Exception as exc:
+        if args.gui_smoke:
+            print(f"[CineVec] GUI smoke test FAILED: {exc}", file=sys.stderr)
+            server.should_exit = True
+            server_thread.join(timeout=8.0)
+            return 1
+        if sys.platform.startswith("linux"):
+            print(
+                f"[CineVec] Native WebView unavailable ({exc}).\n"
+                "  To enable the native window on Linux, install WebKitGTK:\n"
+                "    Ubuntu/Debian: sudo apt install python3-gi gir1.2-webkit2-4.1\n"
+                "    Fedora:        sudo dnf install python3-gobject webkit2gtk4.1\n"
+                "    Arch Linux:    sudo pacman -S python-gobject webkit2gtk-4.1\n"
+                "  Falling back to system browser...",
+                file=sys.stderr,
+            )
+            fallback_browser = True
+        else:
+            server.should_exit = True
+            server_thread.join(timeout=8.0)
+            raise
+
+    if fallback_browser:
+        return _run_browser_fallback(base_url, server, server_thread)
+
+    server.should_exit = True
+    server_thread.join(timeout=8.0)
 
     if args.gui_smoke and not gui_smoke_ok["loaded"]:
         return 1
