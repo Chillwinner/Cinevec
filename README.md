@@ -11,7 +11,6 @@ Describe a scene in plain English (or 100+ languages), paste a screenshot with `
 
 🌐 **English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-gundyr.com%2Fcinevec-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white)](https://gundyr.com/cinevec/)
 [![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=for-the-badge&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
 [![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
 [![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://ai.google.dev/)
@@ -19,8 +18,12 @@ Describe a scene in plain English (or 100+ languages), paste a screenshot with `
 [![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 
-### 🌐 [Try Live Demo Online → `https://gundyr.com/cinevec/`](https://gundyr.com/cinevec/)
-<sub>Read-only online demo powered by <b>EmbeddingGemma 2</b> + CC-BY / Public Domain media — explore 3D Cinema, Semantic Galaxy, Plot Search & Clustered People with zero install.</sub>
+<p align="center">
+  <a href="https://gundyr.com/cinevec/"><img src="https://img.shields.io/badge/Live%20Demo-Try%203D%20Cinema%20Online-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Try CineVec Live Demo" height="36" /></a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/Chillwinner/Cinevec/releases"><img src="https://img.shields.io/badge/Windows%20Portable-Download%20CineVec.exe-1B1B1E?style=for-the-badge&logo=windows&logoColor=D4A853" alt="Download Windows Portable CineVec.exe" height="36" /></a>
+</p>
+<sub>Read-only demo powered by <b>EmbeddingGemma 2</b> + CC-BY / Public Domain media · Also available: <a href="https://github.com/Chillwinner/Cinevec/releases">macOS (arm64)</a> · <a href="https://github.com/Chillwinner/Cinevec/releases">Linux (x64)</a> · <a href="#-quick-deployment-30-seconds">Docker</a></sub>
 
 [🚀 Quickstart](#-quick-deployment-30-seconds) • [✨ Features](#-key-features) • [🖼️ Gallery](#️-visual-showcase) • [🧩 Plugins](#-extensible-plugin-marketplace) • [🧱 Architecture](#-lego-block-architecture) • [⌨️ Shortcuts](#️-keyboard-shortcuts) • [⚙️ Specs](#️-hardware-specs--why-embeddinggemma-2)
 
@@ -64,7 +67,7 @@ Describe a scene in plain English (or 100+ languages), paste a screenshot with `
     </td>
     <td width="50%" valign="top">
       <h3>🛡️ Privacy Shield &amp; Zero-Retention</h3>
-      <p>One-click <b>Safe Blur</b> (<code>Alt+B</code>, hover to peek) and <b>Boss Mode</b> (<code>Alt+P</code>). Optional <b>Zero-Retention</b> mode keeps only lightweight previews &amp; vectors without duplicating terabytes of NAS/S3 originals.</p>
+      <p>One-click <b>Safe Blur</b> (<code>Alt+B</code>, hover to preview) and <b>Quick Hide</b> (<code>Alt+P</code>). Optional <b>Zero-Retention</b> mode keeps only lightweight previews &amp; vectors without duplicating terabytes of NAS/S3 originals.</p>
     </td>
   </tr>
 </table>
@@ -106,9 +109,9 @@ Describe a scene in plain English (or 100+ languages), paste a screenshot with `
 
 **Zero required environment variables.** Everything runs out of the box with embedded **SQLite**, **Milvus Lite**, **Pure Local Disk Storage (no MinIO required)**, **EmbeddingGemma 2**, and the **3D Cinema UI** (MinIO remains optional via `--profile minio`).
 
-### 🖥️ Option 0: Portable Desktop App (Windows / macOS Apple Silicon / Linux — Zero Docker!)
+### 🖥️ Desktop Portable App (Windows / macOS Apple Silicon / Linux — Zero Docker)
 
-For desktop users without a NAS or Docker Desktop (pure local SQLite + `LocalNumpyVectorIndex`, identical 3D Cinema UI):
+For desktop users without a NAS or Docker Desktop (pure local SQLite + `LocalNumpyVectorIndex`, identical 3D Cinema UI). Download directly from [GitHub Releases](https://github.com/Chillwinner/Cinevec/releases):
 - **Windows (`x64`)**: Download & unzip **`CineVec-Windows-Portable.zip`** from GitHub Releases and double-click **`CineVec.exe`** (all data stays in the portable `data/` folder beside the executable).
 - **macOS (`Apple Silicon arm64`)**: Download **`CineVec-macOS-arm64.dmg`**, drag **`CineVec.app`** to Applications (first launch: right-click → Open, or `xattr -cr /Applications/CineVec.app`). User data is stored in `~/Library/Application Support/CineVec/`.
 - **Linux (`x64`)**: Download & extract **`CineVec-Linux-x64-Portable.tar.gz`** and run `./launch.sh` (optional `./install-desktop-entry.sh` for app menu integration; falls back to system browser automatically if WebKitGTK is absent).
@@ -216,8 +219,8 @@ CineVec Core remains **100% clean, neutral, and self-contained** — external co
 | Shortcut | Action |
 | :--- | :--- |
 | `Ctrl+V` | Paste an image from clipboard anywhere to run Image-to-Frame search |
-| `Alt+B` | Toggle **Safe Blur** privacy shield (hover cards to peek) |
-| `Alt+P` | Toggle **Boss Mode** decoy screen (pauses media) |
+| `Alt+B` | Toggle **Safe Blur** privacy shield (hover cards to preview) |
+| `Alt+P` | Toggle **Quick Hide** privacy overlay (pauses media) |
 | `?` | Open global keyboard shortcuts cheat sheet |
 | `D` / `\` | Toggle Screening Room `Details` inspector drawer |
 | `T` / `F` | Toggle Theater / Fullscreen mode in Screening Room |

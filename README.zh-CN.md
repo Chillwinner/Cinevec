@@ -11,7 +11,6 @@
 
 🌐 [English](README.md) · **简体中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
 
-[![在线演示](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E6%BC%94%E7%A4%BA-gundyr.com%2Fcinevec-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white)](https://gundyr.com/cinevec/)
 [![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=for-the-badge&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
 [![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
 [![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://ai.google.dev/)
@@ -19,8 +18,12 @@
 [![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 
-### 🌐 [立即体验在线演示 → `https://gundyr.com/cinevec/`](https://gundyr.com/cinevec/)
-<sub>免部署只读体验版，搭载 <b>EmbeddingGemma 2</b> 与开源/公有领域素材，直接体验 3D 影院、语义星海、剧情检索与人物聚类。</sub>
+<p align="center">
+  <a href="https://gundyr.com/cinevec/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E4%BD%93%E9%AA%8C-3D%20%E5%BD%B1%E9%99%A2%E5%8F%AA%E8%AF%BB%E6%BC%94%E7%A4%BA-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white" alt="在线体验 CineVec" height="36" /></a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/Chillwinner/Cinevec/releases"><img src="https://img.shields.io/badge/Windows%20%E4%BE%BF%E6%90%BA%E7%89%88-%E4%B8%8B%E8%BD%BD%20CineVec.exe-1B1B1E?style=for-the-badge&logo=windows&logoColor=D4A853" alt="下载 Windows 便携版 CineVec.exe" height="36" /></a>
+</p>
+<sub>免部署只读演示（<b>EmbeddingGemma 2</b> + 开源/公有领域素材） · 其他桌面版：<a href="https://github.com/Chillwinner/Cinevec/releases">macOS (arm64)</a> · <a href="https://github.com/Chillwinner/Cinevec/releases">Linux (x64)</a> · <a href="#-30-秒快速部署">Docker 部署</a></sub>
 
 [🚀 30 秒部署](#-30-秒快速部署) • [✨ 核心功能](#-核心功能) • [🖼️ 界面预览](#️-界面预览) • [🧩 插件市场](#-可扩展插件市场) • [🧱 系统架构](#-乐高积木式架构) • [⌨️ 快捷键](#️-常用快捷键) • [⚙️ 硬件需求](#️-推荐配置与-embeddinggemma-2)
 
@@ -64,7 +67,7 @@
     </td>
     <td width="50%" valign="top">
       <h3>🛡️ 一键隐私保护 &amp; 零留存模式</h3>
-      <p>一键开启<b>隐私模糊护盾</b>（<code>Alt+B</code>，悬停局部偷看）与<b>老板模式</b>（<code>Alt+P</code>）。可选<b>零留存模式</b>，仅存轻量预览图与向量，不重复复制数 TB 源文件。</p>
+      <p>一键开启<b>隐私模糊护盾</b>（<code>Alt+B</code>，悬停局部预览）与<b>快速隐藏</b>（<code>Alt+P</code>，自动暂停播放）。可选<b>零留存模式</b>，仅存轻量预览图与向量，不重复复制数 TB 源文件。</p>
     </td>
   </tr>
 </table>
@@ -106,9 +109,9 @@
 
 **0 必填环境变量，开箱即用。** 默认内置 **SQLite + Milvus Lite + 纯本地磁盘存储（免 MinIO）+ EmbeddingGemma 2 + 3D 影院前端**（如需 MinIO 可加 `--profile minio` 启用）。
 
-### 🖥️ 方式零：桌面二进制版（Windows / macOS Apple Silicon / Linux，免 Docker！）
+### 🖥️ 桌面便携版（Windows / macOS Apple Silicon / Linux，免 Docker）
 
-适合没有 NAS / 软路由、不想折腾 Docker 的桌面端用户（内置 SQLite + `LocalNumpyVectorIndex`，与 Web 端 100% 一致的 3D 影院界面）：
+适合没有 NAS / 软路由、不想折腾 Docker 的桌面端用户（内置 SQLite + `LocalNumpyVectorIndex`，与 Web 端一致的 3D 影院界面），前往 [GitHub Releases](https://github.com/Chillwinner/Cinevec/releases) 下载：
 - **Windows (`x64`)**：从 GitHub Releases 下载 **`CineVec-Windows-Portable.zip`** 解压，双击 **`CineVec.exe`** 即用（所有数据存放在同级 `data/` 目录，拷走即可完整备份）。
 - **macOS (`Apple Silicon arm64`)**：下载 **`CineVec-macOS-arm64.dmg`**，将 **`CineVec.app`** 拖入应用程序目录（首次打开请右键选择“打开”，或执行一次 `xattr -cr /Applications/CineVec.app`）；数据默认存放在 `~/Library/Application Support/CineVec/`。
 - **Linux (`x64`)**：下载 **`CineVec-Linux-x64-Portable.tar.gz`** 解压后运行 `./launch.sh`（可选运行 `./install-desktop-entry.sh` 创建桌面菜单图标；若系统未安装 WebKitGTK 会自动回退到系统浏览器运行）。
@@ -216,8 +219,8 @@ CineVec 本体保持 **100% 纯净、轻量化、无绑定外部源** —— 所
 | 快捷键 | 功能 |
 | :--- | :--- |
 | `Ctrl+V` | 全局剪贴板贴图，立刻以图搜帧 |
-| `Alt+B` | 开启 / 关闭 **隐私模糊护盾**（悬停卡片可局部查看） |
-| `Alt+P` | 开启 / 关闭 **老板模式** 伪装界面（自动暂停媒体） |
+| `Alt+B` | 开启 / 关闭 **隐私模糊护盾**（悬停卡片局部预览） |
+| `Alt+P` | 开启 / 关闭 **快速隐藏** 遮罩界面（自动暂停媒体） |
 | `?` | 打开全局快捷键速查弹窗 |
 | `D` / `\` | 在放映室展开 / 收起右侧 `Details` 详情面板 |
 | `T` / `F` | 放映室切换剧场模式 / 全屏模式 |
@@ -284,7 +287,7 @@ CineVec 本体保持 **100% 纯净、轻量化、无绑定外部源** —— 所
 
 ### 2026/12/22（`v1.4`）
 - **新增按剧情/简介语义查询（`[综合 | 画面 | 剧情]`）**：零新增模型，100% 复用 `google/embeddinggemma-2` 将剧情简介、系列、属性、标签与人物写入独立 `meta` 向量集合；支持双路 RRF 融合排序、编辑剧情后毫秒级**删旧导新**重算（无需重抽帧），以及 `POST /api/meta/backfill` 存量补全。
-- **补全开放导入 API 通用字段**：`POST /api/v1/imports` 与 `PATCH /api/v1/assets/{id}` 新增 `series`（系列）、`attributes`（通用键值扩展属性）、`is_private` / `is_favorite` 以及 `people[].avatar_base64`（一步传演员头像与姓名）。
+- **补全开放导入 API 通用字段**：`POST /api/v1/imports` 与 `PATCH /api/v1/assets/{id}` 新增 `series`（系列）、`attributes`（通用键值扩展属性）、`is_private` / `is_favorite` 以及 `people[].avatar_base64`（一步传人物头像与姓名）。
 - **导入流程零损提速约 3 倍 + 长片自适应抽帧**：上线 FFmpeg 4 路并发分段抽帧、GPU 批量图像推理（`/api/v1/embed/images`）、SQLite 单事务批量关联写库，并新增 **长片自适应采样** 模式（≤15 分每 5 秒、15–45 分每 10 秒、>45 分每 15 秒上限 360 帧）。
 - **全站暗金影院 UI 深度精修与动效升级**：彻底消除切页黑屏闪烁，封装全局暗金圆角毛玻璃下拉框 `<CinemaSelect />` 消灭原生直角下拉框，统一全站弹窗为 `20px` 大圆角磨砂卡片与充裕内边距，升级 CineChat 微信/QQ 丝滑滑动药丸切换。
 

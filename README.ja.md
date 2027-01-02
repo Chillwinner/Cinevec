@@ -11,7 +11,6 @@
 
 🌐 [English](README.md) · [简体中文](README.zh-CN.md) · **日本語** · [한국어](README.ko.md) · [Español](README.es.md)
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-gundyr.com%2Fcinevec-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white)](https://gundyr.com/cinevec/)
 [![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=for-the-badge&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
 [![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
 [![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://ai.google.dev/)
@@ -19,8 +18,12 @@
 [![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 
-### 🌐 [オンラインデモを試す → `https://gundyr.com/cinevec/`](https://gundyr.com/cinevec/)
-<sub>インストール不要の閲覧専用デモ（<b>EmbeddingGemma 2</b> + オープン素材）。3D シネマ、セマンティック銀河、あらすじ検索、人物クラスタリングをそのまま体験できます。</sub>
+<p align="center">
+  <a href="https://gundyr.com/cinevec/"><img src="https://img.shields.io/badge/%E3%82%AA%E3%83%B3%E3%83%A9%E3%82%A4%E3%83%B3%E3%83%87%E3%83%A2-3D%20%E3%82%B7%E3%83%8D%E3%83%9E%E3%82%92%E8%A9%A6%E3%81%99-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white" alt="オンラインデモを試す" height="36" /></a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/Chillwinner/Cinevec/releases"><img src="https://img.shields.io/badge/Windows%20%E3%83%9D%E3%83%BC%E3%82%BF%E3%83%96%E3%83%AB-CineVec.exe-1B1B1E?style=for-the-badge&logo=windows&logoColor=D4A853" alt="Windows 版をダウンロード" height="36" /></a>
+</p>
+<sub>インストール不要の閲覧専用デモ（<b>EmbeddingGemma 2</b> + オープン素材） · その他：<a href="https://github.com/Chillwinner/Cinevec/releases">macOS (arm64)</a> · <a href="https://github.com/Chillwinner/Cinevec/releases">Linux (x64)</a> · <a href="#-30秒クイックデプロイ">Docker</a></sub>
 
 [🚀 30秒デプロイ](#-30秒クイックデプロイ) • [✨ 主な機能](#-主な機能) • [🖼️ ギャラリー](#️-ビジュアルショーケース) • [🧩 プラグイン](#-拡張プラグインマーケットプレイス) • [⚙️ 推奨スペック](#️-推奨スペックと-embeddinggemma-2)
 
@@ -64,7 +67,7 @@
     </td>
     <td width="50%" valign="top">
       <h3>🛡️ プライバシー保護 &amp; ゼロリテンション</h3>
-      <p>ワンクリックの<b>セーフブラー</b>（<code>Alt+B</code>）と<b>ボスモード</b>（<code>Alt+P</code>）。オプションの<b>ゼロリテンションモード</b>では軽量なプレビューとベクトルのみを保持します。</p>
+      <p>ワンクリックの<b>セーフブラー</b>（<code>Alt+B</code>）と<b>クイック非表示</b>（<code>Alt+P</code>）。オプションの<b>ゼロリテンションモード</b>では軽量なプレビューとベクトルのみを保持します。</p>
     </td>
   </tr>
 </table>
@@ -106,9 +109,9 @@
 
 **必須の環境変数はゼロ。** SQLite・Milvus Lite・純ローカルディスク保存（MinIO 不要）・EmbeddingGemma 2・3D UI がそのまま起動します（MinIO は `--profile minio` で任意起動）。
 
-### 🖥️ 方法 0：デスクトップ版バイナリ（Windows / macOS Apple Silicon / Linux・Docker 不要）
+### 🖥️ デスクトップ版バイナリ（Windows / macOS Apple Silicon / Linux・Docker 不要）
 
-GitHub Releases からお使いの環境向けパッケージをダウンロードしてそのまま起動できます：
+[GitHub Releases](https://github.com/Chillwinner/Cinevec/releases) からお使いの環境向けパッケージをダウンロードしてそのまま起動できます：
 - **Windows (`x64`)**：`CineVec-Windows-Portable.zip` を解凍して `CineVec.exe` を実行
 - **macOS (`arm64`)**：`CineVec-macOS-arm64.dmg` から `CineVec.app` をインストール
 - **Linux (`x64`)**：`CineVec-Linux-x64-Portable.tar.gz` を展開して `./launch.sh` を実行

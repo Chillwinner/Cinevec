@@ -11,7 +11,6 @@ Describe una escena en lenguaje natural (más de 100 idiomas), pega una captura 
 
 🌐 [English](README.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Español**
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-gundyr.com%2Fcinevec-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white)](https://gundyr.com/cinevec/)
 [![GitHub Stars](https://img.shields.io/github/stars/Chillwinner/Cinevec?style=for-the-badge&logo=github&color=D4A853)](https://github.com/Chillwinner/Cinevec/stargazers)
 [![Docker Publish](https://img.shields.io/github/actions/workflow/status/Chillwinner/Cinevec/docker-publish.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=GHCR%20Build)](https://github.com/Chillwinner/Cinevec/actions)
 [![EmbeddingGemma 2](https://img.shields.io/badge/Embedding-Gemma%202%20(768d)-4285F4?style=for-the-badge&logo=google&logoColor=white)](https://ai.google.dev/)
@@ -19,8 +18,12 @@ Describe una escena en lenguaje natural (más de 100 idiomas), pega una captura 
 [![React + Three.js](https://img.shields.io/badge/UI-React%2019%20%2B%20Three.js-111111?style=for-the-badge&logo=threedotjs&logoColor=white)](https://threejs.org/)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%2B%20SQLite-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 
-### 🌐 [Probar Demo en Vivo → `https://gundyr.com/cinevec/`](https://gundyr.com/cinevec/)
-<sub>Demo pública de solo lectura impulsada por <b>EmbeddingGemma 2</b> y multimedia libre de derechos — explora Cine 3D, Galaxia Semántica, búsqueda por trama y rostros agrupados sin instalar nada.</sub>
+<p align="center">
+  <a href="https://gundyr.com/cinevec/"><img src="https://img.shields.io/badge/Demo%20en%20Vivo-Probar%20Cine%203D-D4A853?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Probar Demo en Vivo" height="36" /></a>
+  &nbsp;&nbsp;
+  <a href="https://github.com/Chillwinner/Cinevec/releases"><img src="https://img.shields.io/badge/Windows%20Port%C3%A1til-Descargar%20CineVec.exe-1B1B1E?style=for-the-badge&logo=windows&logoColor=D4A853" alt="Descargar CineVec.exe" height="36" /></a>
+</p>
+<sub>Demo de solo lectura impulsada por <b>EmbeddingGemma 2</b> + multimedia libre · También disponible: <a href="https://github.com/Chillwinner/Cinevec/releases">macOS (arm64)</a> · <a href="https://github.com/Chillwinner/Cinevec/releases">Linux (x64)</a> · <a href="#-despliegue-rápido-en-30-segundos">Docker</a></sub>
 
 [🚀 Despliegue en 30s](#-despliegue-rápido-en-30-segundos) • [✨ Funciones](#-características-principales) • [🖼️ Galería](#️-galería-visual) • [🧩 Plugins](#-marketplace-de-plugins-extensible) • [⚙️ Requisitos](#️-especificaciones-y-embeddinggemma-2)
 
@@ -64,7 +67,7 @@ Describe una escena en lenguaje natural (más de 100 idiomas), pega una captura 
     </td>
     <td width="50%" valign="top">
       <h3>🛡️ Escudo de Privacidad y Cero Retención</h3>
-      <p><b>Desenfoque seguro</b> en un clic (<code>Alt+B</code>) y <b>Modo Jefe</b> (<code>Alt+P</code>). El modo opcional <b>Zero-Retention</b> guarda solo vistas previas ligeras y vectores sin duplicar terabytes de originales.</p>
+      <p><b>Desenfoque seguro</b> en un clic (<code>Alt+B</code>) y <b>Ocultación rápida</b> (<code>Alt+P</code>). El modo opcional <b>Zero-Retention</b> guarda solo vistas previas ligeras y vectores sin duplicar terabytes de originales.</p>
     </td>
   </tr>
 </table>
@@ -106,9 +109,9 @@ Describe una escena en lenguaje natural (más de 100 idiomas), pega una captura 
 
 **Cero variables de entorno obligatorias.** Todo funciona listo para usar con SQLite, Milvus Lite, almacenamiento local en disco (sin MinIO), EmbeddingGemma 2 y la interfaz 3D (MinIO opcional con `--profile minio`).
 
-### 🖥️ Opción 0: Aplicación de Escritorio (Windows / macOS Apple Silicon / Linux — Sin Docker)
+### 🖥️ Aplicación de Escritorio (Windows / macOS Apple Silicon / Linux — Sin Docker)
 
-Descarga el paquete para tu sistema desde GitHub Releases y ejecútalo directamente:
+Descarga el paquete para tu sistema desde [GitHub Releases](https://github.com/Chillwinner/Cinevec/releases) y ejecútalo directamente:
 - **Windows (`x64`)**: descomprime `CineVec-Windows-Portable.zip` y abre `CineVec.exe`
 - **macOS (`arm64`)**: abre `CineVec-macOS-arm64.dmg` y arrastra `CineVec.app` a Aplicaciones
 - **Linux (`x64`)**: extrae `CineVec-Linux-x64-Portable.tar.gz` y ejecuta `./launch.sh`
