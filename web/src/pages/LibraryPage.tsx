@@ -640,12 +640,19 @@ export default function LibraryPage() {
         eyebrow="ARCHIVE CATALOG"
         title={t("Media Library", "资料库")}
         desc={
-          filter === "duplicates"
-            ? t(`${total} near-duplicate groups found`, `共发现 ${total} 组重复文件`)
-            : t(
-                `${total} items · Shift+Click range · Space quick peek · Ctrl+K jump`,
-                `共 ${total} 项 · Shift 连选 · 空格预览 · Ctrl+K 快捷搜索`,
-              )
+          filter === "duplicates" ? (
+            t(`${total} near-duplicate groups found`, `共发现 ${total} 组重复文件`)
+          ) : (
+            <>
+              {t(`${total} items`, `共 ${total} 项`)}
+              <span className="desktop-only-hint">
+                {t(
+                  " · Shift+Click range · Space quick peek · Ctrl+K jump",
+                  " · Shift 连选 · 空格预览 · Ctrl+K 快捷搜索",
+                )}
+              </span>
+            </>
+          )
         }
         actions={
           !isSpecialPanel ? (
@@ -1187,7 +1194,7 @@ export default function LibraryPage() {
           className="cinema-modal-backdrop"
           onClick={() => setQuickPeekAsset(null)}
         >
-          <div className="cinema-modal-card" style={{ maxWidth: "78vw", maxHeight: "82vh", padding: 14, borderRadius: 20, position: "relative" }} onClick={(e) => e.stopPropagation()}>
+          <div className="cinema-modal-card" style={{ maxWidth: "min(94vw, 960px)", maxHeight: "82vh", padding: 14, borderRadius: 20, position: "relative" }} onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
               className="dock-icon-btn"
@@ -1203,13 +1210,13 @@ export default function LibraryPage() {
                 muted
                 loop
                 controls
-                style={{ maxWidth: "74vw", maxHeight: "70vh", borderRadius: 12, display: "block" }}
+                style={{ maxWidth: "100%", maxHeight: "70vh", borderRadius: 12, display: "block" }}
               />
             ) : (
               <img
                 src={authorizedMediaUrl(quickPeekAsset.cover_locator || `/api/assets/${quickPeekAsset.id}/media`)}
                 alt={titleOf(quickPeekAsset)}
-                style={{ maxWidth: "74vw", maxHeight: "70vh", borderRadius: 12, display: "block", objectFit: "contain" }}
+                style={{ maxWidth: "100%", maxHeight: "70vh", borderRadius: 12, display: "block", objectFit: "contain" }}
               />
             )}
             <div style={{ marginTop: 8, display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13 }}>

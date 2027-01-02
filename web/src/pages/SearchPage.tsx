@@ -774,13 +774,13 @@ export default function SearchPage() {
       <div className="cinema-stage-hud">
         <div className="stage-hud-left">
           {result ? (
-            <div className="stage-status-chip">
+            <div className="stage-status-chip is-searched">
               <span className="status-tag">{result.kind === "face" ? "FACE MATCH" : "SEMANTIC CUT"}</span>
               <strong>{visibleHits.length}</strong>
               <span>{t("matching frames", "个相近画面")}</span>
             </div>
           ) : lexicalItems ? (
-            <div className="stage-status-chip">
+            <div className="stage-status-chip is-searched">
               <span className="status-tag">LEXICAL MATCH</span>
               <strong>{lexicalItems.length}</strong>
               <span>{t("matching assets", "条结果")}</span>
@@ -824,7 +824,7 @@ export default function SearchPage() {
           {viewMode === "grid" ? (
             <button
               type="button"
-              className={`stage-reset-btn${denseGrid ? " active" : ""}`}
+              className={`stage-reset-btn stage-desktop-only${denseGrid ? " active" : ""}`}
               onClick={() => {
                 setDenseGrid((cur) => {
                   const next = !cur;
@@ -1517,45 +1517,6 @@ export default function SearchPage() {
               </button>
             </div>
           ) : null}
-          <div className="dock-mode-tabs" data-tour="search-modes" role="tablist" aria-label={t("Search mode", "检索模式")}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "semantic"}
-              className={mode === "semantic" ? "active" : ""}
-              onClick={() => {
-                setMode("semantic");
-                setError(null);
-              }}
-            >
-              {t("Semantic", "智能搜索")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "face"}
-              className={mode === "face" ? "active" : ""}
-              onClick={() => {
-                setMode("face");
-                setError(null);
-              }}
-            >
-              {t("Face", "按脸搜人")}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "lexical"}
-              className={mode === "lexical" ? "active" : ""}
-              onClick={() => {
-                setMode("lexical");
-                setError(null);
-              }}
-            >
-              {t("Name / Tag", "关键词")}
-            </button>
-          </div>
-
           <div className="dock-divider" />
 
           {mode === "face" ? (
@@ -1585,98 +1546,86 @@ export default function SearchPage() {
                   <X size={14} />
                 </button>
               ) : null}
+              <button type="submit" className="dock-submit-btn dock-submit-mobile" disabled={busy || !canSubmit} aria-label={t("Search", "搜索")}>
+                {busy ? <SpinnerGap size={16} className="spin" /> : <ArrowRight size={16} weight="bold" />}
+              </button>
             </div>
           ) : mode === "semantic" ? (
-            <div className="dock-input-area" data-tour="search-input">
-              {imagePreview ? (
-                <img className="dock-query-thumb" src={imagePreview} alt="" />
-              ) : (
-                <span className="dock-query-icon">
-                  <MagnifyingGlass size={17} />
-                </span>
-              )}
-              <div className="dock-text-slot">
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={
-                    imageFile
-                      ? t("Optional: add text to refine...", "可选：补充文字描述...")
-                      : selectedPeople.length === 1
-                        ? t(`What is ${selectedPeople[0].display_name} doing?`, `输入「${selectedPeople[0].display_name}」在做什么...`)
-                        : selectedPeople.length > 1
-                          ? t(`Searching across ${selectedPeople.length} selected people...`, `已选 ${selectedPeople.length} 个人物（并集），输入画面描述...`)
-                          : undefined
-                  }
-                  aria-label={t("Visual or plot description", "画面或剧情语义描述")}
-                />
-                {!query && !imageFile && selectedPeople.length === 0 ? (
-                  <RotatingPlaceholder
-                    examples={searchScope === "plot" ? SEARCH_EXAMPLES[lang].plot : SEARCH_EXAMPLES[lang].text}
+            <>
+              <div className="dock-input-area" data-tour="search-input">
+                {imagePreview ? (
+                  <img className="dock-query-thumb" src={imagePreview} alt="" />
+                ) : (
+                  <span className="dock-query-icon">
+                    <MagnifyingGlass size={17} />
+                  </span>
+                )}
+                <div className="dock-text-slot">
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder={
+                      imageFile
+                        ? t("Optional: add text to refine...", "可选：补充文字描述...")
+                        : selectedPeople.length === 1
+                          ? t(`What is ${selectedPeople[0].display_name} doing?`, `输入「${selectedPeople[0].display_name}」在做什么...`)
+                          : selectedPeople.length > 1
+                            ? t(`Searching across ${selectedPeople.length} selected people...`, `已选 ${selectedPeople.length} 个人物（并集），输入画面描述...`)
+                            : undefined
+                    }
+                    aria-label={t("Visual or plot description", "画面或剧情语义描述")}
                   />
-                ) : null}
-              </div>
-              {!imageFile ? (
-                <div className="dock-scope-switch" role="group" aria-label={t("Search scope", "搜索范围")}>
-                  {(
-                    [
-                      { key: "all", label: t("All", "综合") },
-                      { key: "visual", label: t("Visual", "画面") },
-                      { key: "plot", label: t("Plot", "剧情") },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      className={searchScope === opt.key ? "active" : ""}
-                      onClick={() => setSearchScope(opt.key)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                  {!query && !imageFile && selectedPeople.length === 0 ? (
+                    <RotatingPlaceholder
+                      examples={searchScope === "plot" ? SEARCH_EXAMPLES[lang].plot : SEARCH_EXAMPLES[lang].text}
+                    />
+                  ) : null}
                 </div>
-              ) : null}
-              {query ? (
-                <button
-                  type="button"
-                  className="dock-icon-btn"
-                  onClick={() => setQuery("")}
-                  aria-label={t("Clear input", "清空输入")}
-                >
-                  <X size={14} />
-                </button>
-              ) : null}
-              {imageFile ? (
-                <>
+                {query ? (
                   <button
                     type="button"
                     className="dock-icon-btn"
-                    onClick={() => setCropOpen(true)}
-                    title={t("Crop search region", "框选搜图")}
-                    aria-label={t("Crop search region", "框选搜图")}
-                  >
-                    <Crop size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="dock-icon-btn"
-                    onClick={() => setPickedImage(null)}
-                    title={t("Clear image", "清除图片")}
-                    aria-label={t("Clear image", "清除图片")}
+                    onClick={() => setQuery("")}
+                    aria-label={t("Clear input", "清空输入")}
                   >
                     <X size={14} />
                   </button>
-                </>
-              ) : null}
-              <label
-                className="dock-icon-btn dock-attach-btn"
-                title={t("Attach reference image", "以图搜图")}
-                aria-label={t("Attach reference image", "以图搜图")}
-              >
-                <ImageSquare size={16} />
-                <input type="file" accept="image/*" hidden disabled={busy} onChange={onPickImage} />
-              </label>
-            </div>
+                ) : null}
+                {imageFile ? (
+                  <>
+                    <button
+                      type="button"
+                      className="dock-icon-btn"
+                      onClick={() => setCropOpen(true)}
+                      title={t("Crop search region", "框选搜图")}
+                      aria-label={t("Crop search region", "框选搜图")}
+                    >
+                      <Crop size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="dock-icon-btn"
+                      onClick={() => setPickedImage(null)}
+                      title={t("Clear image", "清除图片")}
+                      aria-label={t("Clear image", "清除图片")}
+                    >
+                      <X size={14} />
+                    </button>
+                  </>
+                ) : null}
+                <label
+                  className="dock-icon-btn dock-attach-btn"
+                  title={t("Attach reference image", "以图搜图")}
+                  aria-label={t("Attach reference image", "以图搜图")}
+                >
+                  <ImageSquare size={16} />
+                  <input type="file" accept="image/*" hidden disabled={busy} onChange={onPickImage} />
+                </label>
+                <button type="submit" className="dock-submit-btn dock-submit-mobile" disabled={busy || !canSubmit} aria-label={t("Search", "搜索")}>
+                  {busy ? <SpinnerGap size={16} className="spin" /> : <ArrowRight size={16} weight="bold" />}
+                </button>
+              </div>
+            </>
           ) : (
             <div className="dock-input-area" data-tour="search-input">
               <span className="dock-query-icon">
@@ -1705,10 +1654,74 @@ export default function SearchPage() {
                   <X size={14} />
                 </button>
               )}
+              <button type="submit" className="dock-submit-btn dock-submit-mobile" disabled={busy || !canSubmit} aria-label={t("Search", "搜索")}>
+                {busy ? <SpinnerGap size={16} className="spin" /> : <ArrowRight size={16} weight="bold" />}
+              </button>
             </div>
           )}
 
-          <div className="dock-actions">
+          <div className="dock-row2">
+            <div className="dock-mode-tabs" data-tour="search-modes" role="tablist" aria-label={t("Search mode", "检索模式")}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "semantic"}
+                className={mode === "semantic" ? "active" : ""}
+                onClick={() => {
+                  setMode("semantic");
+                  setError(null);
+                }}
+              >
+                {t("Semantic", "智能搜索")}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "face"}
+                className={mode === "face" ? "active" : ""}
+                onClick={() => {
+                  setMode("face");
+                  setError(null);
+                }}
+              >
+                {t("Face", "按脸搜人")}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "lexical"}
+                className={mode === "lexical" ? "active" : ""}
+                onClick={() => {
+                  setMode("lexical");
+                  setError(null);
+                }}
+              >
+                {t("Name / Tag", "关键词")}
+              </button>
+            </div>
+
+            {mode === "semantic" && !imageFile ? (
+              <div className="dock-scope-switch" role="group" aria-label={t("Search scope", "搜索范围")}>
+                {(
+                  [
+                    { key: "all", label: t("All", "综合") },
+                    { key: "visual", label: t("Visual", "画面") },
+                    { key: "plot", label: t("Plot", "剧情") },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    className={searchScope === opt.key ? "active" : ""}
+                    onClick={() => setSearchScope(opt.key)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="dock-actions">
             {!incognito && !vaultUnlocked && searchHistory.length > 0 ? (
               <button
                 type="button"
@@ -1774,6 +1787,7 @@ export default function SearchPage() {
               {busy ? <SpinnerGap size={16} className="spin" /> : <ArrowRight size={16} weight="bold" />}
               <span>{busy ? t("Searching", "检索中") : t("Search", "搜索")}</span>
             </button>
+            </div>
           </div>
         </form>
       </div>

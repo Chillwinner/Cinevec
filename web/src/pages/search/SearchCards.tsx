@@ -107,7 +107,7 @@ export function LexicalHitCard({
         </span>
       </button>
 
-      <div className="hit-body">
+      <div className="hit-body" onClick={() => onOpen(assetToTarget(item))} style={{ cursor: "pointer" }}>
         <strong className="hit-name">{fileName(item)}</strong>
         <p className="hit-meta">
           <span>{item.lifecycle_label || item.status}</span>
@@ -275,10 +275,10 @@ export function SearchHitCard({
         </span>
       </button>
 
-      <div className="hit-body">
+      <div className="hit-body" onClick={() => onOpen(hitToTarget(item))} style={{ cursor: "pointer" }}>
         {item.person_name || item.matched_face_crop_locator ? (
           item.person_id ? (
-            <Link className="hit-person-badge" to={`/people?id=${item.person_id}`}>
+            <Link className="hit-person-badge" to={`/people?id=${item.person_id}`} onClick={(e) => e.stopPropagation()}>
               {item.matched_face_crop_locator ? (
                 <img src={authorizedMediaUrl(item.matched_face_crop_locator)} alt="" />
               ) : null}
@@ -313,7 +313,10 @@ export function SearchHitCard({
                 key={`${item.asset_id}-tp-${idx}`}
                 type="button"
                 className="hit-time-pill"
-                onClick={() => onOpen({ ...hitToTarget(item), startSeconds: sec })}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpen({ ...hitToTarget(item), startSeconds: sec });
+                }}
               >
                 ▶ {formatScrubTime(sec)}
               </button>

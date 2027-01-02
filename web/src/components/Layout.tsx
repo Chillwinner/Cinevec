@@ -1,7 +1,26 @@
 import { useEffect, useState } from "react";
 import { NavLink, useLocation, useOutlet } from "react-router-dom";
 import { motion } from "motion/react";
-import { Detective, Eye, EyeSlash, Lock, LockOpen, ShieldCheck, SignOut } from "@phosphor-icons/react";
+import {
+  BookOpen,
+  Compass,
+  Detective,
+  DotsThree,
+  Eye,
+  EyeSlash,
+  FilmSlate,
+  GearSix,
+  Info,
+  Lock,
+  LockOpen,
+  Plug,
+  Pulse,
+  Question,
+  ShieldCheck,
+  SignOut,
+  Users,
+  X,
+} from "@phosphor-icons/react";
 import { useAuth } from "../AuthContext";
 import { usePrivacy } from "../PrivacyContext";
 import { api } from "../api";
@@ -25,16 +44,17 @@ export default function Layout() {
   const { lang, setLang, t } = useI18n();
 
   const links = [
-    { to: "/", label: t("Explore", "首页"), end: true, tour: "nav-explore" },
-    { to: "/library", label: t("Library", "资料库"), end: false, tour: "nav-library" },
-    { to: "/people", label: t("People", "人物"), end: false, tour: "nav-people" },
-    { to: "/activity", label: t("Activity", "任务"), end: false, tour: "nav-activity" },
-    { to: "/settings", label: t("Settings", "设置"), end: false, tour: "nav-settings" },
+    { to: "/", label: t("Explore", "首页"), end: true, tour: "nav-explore", icon: <Compass size={20} /> },
+    { to: "/library", label: t("Library", "资料库"), end: false, tour: "nav-library", icon: <FilmSlate size={20} /> },
+    { to: "/people", label: t("People", "人物"), end: false, tour: "nav-people", icon: <Users size={20} /> },
+    { to: "/activity", label: t("Activity", "任务"), end: false, tour: "nav-activity", icon: <Pulse size={20} /> },
+    { to: "/settings", label: t("Settings", "设置"), end: false, tour: "nav-settings", icon: <GearSix size={20} /> },
   ];
 
   const [aboutOpen, setAboutOpen] = useState(false);
   const [tourOpen, setTourOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [pinOpen, setPinOpen] = useState(false);
   const [pluginPages, setPluginPages] = useState<PluginNavPage[]>([]);
   const [pinInput, setPinInput] = useState("");
@@ -156,7 +176,8 @@ export default function Layout() {
               data-tour={item.tour}
               className={({ isActive }) => `cinema-nav-link${isActive ? " active" : ""}`}
             >
-              {item.label}
+              <span className="cinema-nav-icon" aria-hidden="true">{item.icon}</span>
+              <span className="cinema-nav-label">{item.label}</span>
             </NavLink>
           ))}
           {pluginPages.map((pg) => (
@@ -166,7 +187,8 @@ export default function Layout() {
               className={({ isActive }) => `cinema-nav-link plugin-nav-link${isActive ? " active" : ""}`}
               title={pg.name}
             >
-              {pg.label}
+              <span className="cinema-nav-icon" aria-hidden="true"><Plug size={20} /></span>
+              <span className="cinema-nav-label">{pg.label}</span>
             </NavLink>
           ))}
         </nav>
@@ -175,7 +197,7 @@ export default function Layout() {
           {auth?.enabled && username ? (
             <button
               type="button"
-              className="cinema-hud-user"
+              className="cinema-hud-user hud-desktop-only"
               onClick={logout}
               title={t(`Signed in as: ${username} (click to sign out)`, `当前账户: ${username}（点击退出）`)}
             >
@@ -196,7 +218,7 @@ export default function Layout() {
 
           <button
             type="button"
-            className={`cinema-about-btn${blurEnabled ? " active" : ""}`}
+            className={`cinema-about-btn hud-desktop-only${blurEnabled ? " active" : ""}`}
             onClick={toggleBlur}
             title={t("Privacy Safe Blur (Alt+B · Hover card to peek)", "防窥模糊 (Alt+B · 悬停单卡临时清晰)")}
             aria-label={t("Privacy Safe Blur", "防窥模糊")}
@@ -208,7 +230,7 @@ export default function Layout() {
 
           <button
             type="button"
-            className={`cinema-about-btn${incognito ? " active" : ""}`}
+            className={`cinema-about-btn hud-desktop-only${incognito ? " active" : ""}`}
             onClick={toggleIncognito}
             title={t("Incognito mode (don't save search history)", "无痕模式（不记录搜索历史）")}
             aria-label={t("Incognito mode", "无痕模式")}
@@ -219,7 +241,7 @@ export default function Layout() {
 
           <button
             type="button"
-            className="cinema-about-btn"
+            className="cinema-about-btn hud-desktop-only"
             onClick={enterBossMode}
             title={t("Boss Key / Instant Decoy Screen (Alt+P)", "老板键（一键伪装）(Alt+P)")}
             aria-label={t("Boss Key", "老板键")}
@@ -230,7 +252,7 @@ export default function Layout() {
 
           <button
             type="button"
-            className={`cinema-about-btn${vaultUnlocked ? " active" : ""}`}
+            className={`cinema-about-btn hud-desktop-only${vaultUnlocked ? " active" : ""}`}
             onClick={() => {
               if (vaultUnlocked) {
                 void lockVault();
@@ -253,7 +275,7 @@ export default function Layout() {
 
           <button
             type="button"
-            className={`cinema-about-btn${shortcutsOpen ? " active" : ""}`}
+            className={`cinema-about-btn hud-desktop-only${shortcutsOpen ? " active" : ""}`}
             onClick={() => setShortcutsOpen(true)}
             title={t("Keyboard shortcuts (?)", "快捷键速查 (?)")}
           >
@@ -262,7 +284,7 @@ export default function Layout() {
 
           <button
             type="button"
-            className={`cinema-about-btn${tourOpen ? " active" : ""}`}
+            className={`cinema-about-btn hud-desktop-only${tourOpen ? " active" : ""}`}
             onClick={() => setTourOpen(true)}
             title={t("Open onboarding guide", "打开新手引导")}
           >
@@ -271,13 +293,37 @@ export default function Layout() {
 
           <button
             type="button"
-            className={`cinema-about-btn${aboutOpen ? " active" : ""}`}
+            className={`cinema-about-btn hud-desktop-only${aboutOpen ? " active" : ""}`}
             onClick={() => setAboutOpen(true)}
           >
             {t("ABOUT", "关于")}
           </button>
+
+          <button
+            type="button"
+            className={`cinema-about-btn mobile-menu-btn${mobileMenuOpen || blurEnabled || incognito || vaultUnlocked ? " active" : ""}`}
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            aria-label={t("More controls", "更多菜单")}
+            aria-expanded={mobileMenuOpen}
+          >
+            <DotsThree size={18} weight="bold" />
+          </button>
         </div>
       </header>
+
+      <nav className="cinema-mobile-nav" aria-label={t("Main navigation", "主导航")}>
+        {links.map((item) => (
+          <NavLink
+            key={`m-${item.to}`}
+            to={item.to}
+            end={item.end}
+            className={({ isActive }) => `cinema-mobile-nav-link${isActive ? " active" : ""}`}
+          >
+            <span className="cinema-mobile-nav-icon" aria-hidden="true">{item.icon}</span>
+            <span className="cinema-mobile-nav-label">{item.label}</span>
+          </NavLink>
+        ))}
+      </nav>
 
       <main className={isCinemaHome ? "cinema-main-home" : "cinema-main-console"}>
         <motion.div
@@ -378,6 +424,164 @@ export default function Layout() {
       ) : null}
 
       <FirstRunSetupGate />
+
+      {mobileMenuOpen ? (
+        <Portal>
+          <div
+            className="mobile-sheet-backdrop"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setMobileMenuOpen(false);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={t("More controls", "更多功能")}
+              className="mobile-sheet-card"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mobile-sheet-head">
+                <strong>{t("Quick Controls", "快捷控制")}</strong>
+                <button
+                  type="button"
+                  className="dock-icon-btn"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label={t("Close", "关闭")}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              {pluginPages.length > 0 ? (
+                <div className="mobile-sheet-section">
+                  <span className="mobile-sheet-label">{t("Plugins", "插件工作台")}</span>
+                  <div className="mobile-sheet-list">
+                    {pluginPages.map((pg) => (
+                      <NavLink
+                        key={pg.id}
+                        to={`/plugins/${pg.id}`}
+                        className={({ isActive }) => `mobile-sheet-item${isActive ? " active" : ""}`}
+                        onClick={() => setMobileMenuOpen(false)}
+                      >
+                        <Plug size={17} />
+                        <span>{pg.label}</span>
+                      </NavLink>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="mobile-sheet-section">
+                <span className="mobile-sheet-label">{t("Privacy & Security", "隐私与安全")}</span>
+                <div className="mobile-sheet-list">
+                  <button
+                    type="button"
+                    className={`mobile-sheet-item${blurEnabled ? " active" : ""}`}
+                    onClick={() => {
+                      toggleBlur();
+                      setMobileMenuOpen(false);
+                    }}
+                  >
+                    {blurEnabled ? <EyeSlash size={17} /> : <Eye size={17} />}
+                    <span>{blurEnabled ? t("Privacy Safe Blur: ON", "防窥模糊：已开启") : t("Privacy Safe Blur", "防窥模糊")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`mobile-sheet-item${incognito ? " active" : ""}`}
+                    onClick={() => {
+                      toggleIncognito();
+                      setMobileMenuOpen(false);
+                    }}
+                  >
+                    <Detective size={17} />
+                    <span>{incognito ? t("Incognito Mode: ON", "无痕模式：已开启") : t("Incognito Mode", "无痕模式")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mobile-sheet-item"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      enterBossMode();
+                    }}
+                  >
+                    <ShieldCheck size={17} />
+                    <span>{t("Boss Key Decoy", "老板键一键伪装")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`mobile-sheet-item${vaultUnlocked ? " active" : ""}`}
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      if (vaultUnlocked) {
+                        void lockVault();
+                      } else {
+                        setPinErr(null);
+                        setPinInput("");
+                        setPinOpen(true);
+                      }
+                    }}
+                  >
+                    {vaultUnlocked ? <LockOpen size={17} /> : <Lock size={17} />}
+                    <span>{vaultUnlocked ? t("Lock Protected Space", "锁定私密空间") : t("Protected Space PIN", "私密空间 PIN 锁")}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="mobile-sheet-section">
+                <span className="mobile-sheet-label">{t("System", "系统")}</span>
+                <div className="mobile-sheet-list">
+                  <button
+                    type="button"
+                    className="mobile-sheet-item"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setAboutOpen(true);
+                    }}
+                  >
+                    <Info size={17} />
+                    <span>{t("About CineVec", "关于系统")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mobile-sheet-item"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setTourOpen(true);
+                    }}
+                  >
+                    <BookOpen size={17} />
+                    <span>{t("Onboarding Guide", "新手引导")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="mobile-sheet-item"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setShortcutsOpen(true);
+                    }}
+                  >
+                    <Question size={17} />
+                    <span>{t("Keyboard Shortcuts", "快捷键速查")}</span>
+                  </button>
+                  {auth?.enabled && username ? (
+                    <button
+                      type="button"
+                      className="mobile-sheet-item danger"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        logout();
+                      }}
+                    >
+                      <SignOut size={17} />
+                      <span>{t(`Sign out (${username})`, `退出登录 (${username})`)}</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          </div>
+        </Portal>
+      ) : null}
     </div>
   );
 }

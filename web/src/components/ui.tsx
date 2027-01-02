@@ -36,7 +36,7 @@ export function PageHead({
 }: {
   eyebrow?: string;
   title: string;
-  desc?: string;
+  desc?: ReactNode;
   actions?: ReactNode;
 }) {
   return (

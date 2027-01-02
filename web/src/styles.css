@@ -4280,11 +4280,33 @@ select.input {
   }
 
   .gauges {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .gauge-card {
+    padding: 12px 10px;
   }
 
   .gauge-card:last-child {
     grid-column: auto;
+  }
+
+  .topology-track {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    overflow: visible;
+    padding: 6px 0;
+  }
+
+  .topology-segment {
+    min-width: 0;
+    justify-content: center;
+  }
+
+  .topology-connector {
+    display: none;
   }
 
   .queue-board {
@@ -4315,6 +4337,7 @@ select.input {
 
   .seg {
     width: 100%;
+    flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -4324,7 +4347,8 @@ select.input {
   }
 
   .seg button {
-    flex: 1;
+    flex: 0 0 auto;
+    white-space: nowrap;
   }
 
   .browser-toolbar .field {
@@ -4441,6 +4465,27 @@ select.input {
 
   .sample-row .field {
     width: 100%;
+  }
+
+  .person-rename-form {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .person-rename-form .input {
+    flex: 0 0 auto;
+    width: 100%;
+    height: 42px;
+    min-height: 42px;
+    max-width: none;
+    font-size: 16px;
+  }
+
+  .person-rename-form .btn {
+    width: 100%;
+    min-height: 42px;
   }
 }
 

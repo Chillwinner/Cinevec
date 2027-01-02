@@ -171,6 +171,7 @@ export default function ScreeningRoom({
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const inspectorRef = useRef<HTMLElement | null>(null);
   const lastProgressSentRef = useRef<number>(0);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -182,6 +183,7 @@ export default function ScreeningRoom({
   const [storyboardOk, setStoryboardOk] = useState<boolean | null>(null);
 
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 768) return false;
     try {
       const saved = window.localStorage.getItem(INSPECTOR_STORAGE_KEY);
       return saved === null ? false : saved === "1";
@@ -289,6 +291,11 @@ export default function ScreeningRoom({
         window.localStorage.setItem(INSPECTOR_STORAGE_KEY, next ? "1" : "0");
       } catch {
         // ignore
+      }
+      if (next && typeof window !== "undefined" && window.innerWidth < 768) {
+        requestAnimationFrame(() => {
+          inspectorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
       }
       return next;
     });
@@ -1433,7 +1440,7 @@ export default function ScreeningRoom({
             <div className="screening-actions">
               {target.sourceUrl ? (
                 <a
-                  className="screening-action-btn screening-source-shortcut"
+                  className="screening-action-btn screening-source-shortcut screening-desktop-only"
                   href={target.sourceUrl}
                   target="_blank"
                   rel="noreferrer"
@@ -1456,7 +1463,7 @@ export default function ScreeningRoom({
               {target.kind === "video" ? (
                 <button
                   type="button"
-                  className={`screening-action-btn${bmDrawerOpen ? " active" : ""}`}
+                  className={`screening-action-btn screening-desktop-only${bmDrawerOpen ? " active" : ""}`}
                   onClick={() => setBmDrawerOpen((v) => !v)}
                   title={t("Bookmark timestamp (M)", "标记片段 (M)")}
                 >
@@ -1467,7 +1474,7 @@ export default function ScreeningRoom({
               {onSearchSimilar ? (
                 <button
                   type="button"
-                  className="screening-action-btn primary"
+                  className="screening-action-btn primary screening-desktop-only"
                   disabled={similarBusy}
                   onClick={() => void handleSearchSimilar()}
                   title={target.kind === "video" ? t("Search similar using current video frame", "用当前暂停帧搜相似画面") : undefined}
@@ -1478,7 +1485,7 @@ export default function ScreeningRoom({
               ) : null}
               <button
                 type="button"
-                className={`screening-action-btn${theaterMode ? " active" : ""}`}
+                className={`screening-action-btn screening-desktop-only${theaterMode ? " active" : ""}`}
                 onClick={() => setTheaterMode((v) => !v)}
                 title={t("Theater mode (T)", "影院模式 (T)")}
               >
@@ -1497,7 +1504,7 @@ export default function ScreeningRoom({
                 <>
                   <button
                     type="button"
-                    className="screening-action-btn"
+                    className="screening-action-btn screening-desktop-only"
                     disabled={actionBusy}
                     onClick={() => void handleExcludeOrRestore()}
                     title={t("Restore from Recycle Bin", "从回收站还原")}
@@ -1507,7 +1514,7 @@ export default function ScreeningRoom({
                   </button>
                   <button
                     type="button"
-                    className="screening-action-btn danger"
+                    className="screening-action-btn danger screening-desktop-only"
                     disabled={actionBusy}
                     onClick={() => void handlePermanentDelete()}
                     title={t("Permanently Delete", "彻底删除")}
@@ -1519,7 +1526,7 @@ export default function ScreeningRoom({
               ) : (
                 <button
                   type="button"
-                  className="screening-action-btn danger"
+                  className="screening-action-btn danger screening-desktop-only"
                   disabled={actionBusy}
                   onClick={() => void handleExcludeOrRestore()}
                   title={t("Move to Recycle Bin", "移入回收站")}
@@ -1528,8 +1535,10 @@ export default function ScreeningRoom({
                   <span>{t("Delete", "删除")}</span>
                 </button>
               )}
-              {showVideo || timelineItems.length > 1 || vaultUnlocked ? (
-                <div className="screening-more-wrap" ref={moreMenuRef}>
+              <div
+                className={`screening-more-wrap${!(showVideo || timelineItems.length > 1 || vaultUnlocked) ? " screening-mobile-only" : ""}`}
+                ref={moreMenuRef}
+              >
                 <button
                   type="button"
                   className={`screening-action-btn${moreMenuOpen ? " active" : ""}`}
@@ -1541,6 +1550,49 @@ export default function ScreeningRoom({
                 </button>
                 {moreMenuOpen ? (
                   <div className="screening-more-menu" role="menu">
+                    {onSearchSimilar ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="screening-more-item screening-mobile-only"
+                        disabled={similarBusy}
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          void handleSearchSimilar();
+                        }}
+                      >
+                        <MagnifyingGlass size={14} weight="bold" />
+                        <span>{similarBusy ? t("Sampling...", "采样中...") : t("Find Similar", "搜相似")}</span>
+                      </button>
+                    ) : null}
+                    {target.kind === "video" ? (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className={`screening-more-item screening-mobile-only${bmDrawerOpen ? " active" : ""}`}
+                        onClick={() => {
+                          setBmDrawerOpen((v) => !v);
+                          setMoreMenuOpen(false);
+                        }}
+                      >
+                        <BookmarkSimple size={14} />
+                        <span>{t("Mark Clip", "标记片段")}</span>
+                      </button>
+                    ) : null}
+                    {target.sourceUrl ? (
+                      <a
+                        role="menuitem"
+                        className="screening-more-item screening-mobile-only"
+                        href={target.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={() => setMoreMenuOpen(false)}
+                        style={{ textDecoration: "none" }}
+                      >
+                        <ArrowUpRight size={14} />
+                        <span>{t("Open Source", "打开源位置")}</span>
+                      </a>
+                    ) : null}
                     {showVideo && hasQueue ? (
                       <button
                         type="button"
@@ -1614,10 +1666,53 @@ export default function ScreeningRoom({
                         <span>{isPrivate ? t("Remove Protection", "移出私密空间") : t("Move to Protected", "移入私密空间")}</span>
                       </button>
                     ) : null}
+                    {isExcluded ? (
+                      <>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="screening-more-item screening-mobile-only"
+                          disabled={actionBusy}
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            void handleExcludeOrRestore();
+                          }}
+                        >
+                          <ArrowCounterClockwise size={14} />
+                          <span>{t("Restore", "还原")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="screening-more-item danger screening-mobile-only"
+                          disabled={actionBusy}
+                          onClick={() => {
+                            setMoreMenuOpen(false);
+                            void handlePermanentDelete();
+                          }}
+                        >
+                          <Trash size={14} />
+                          <span>{t("Delete Forever", "彻底删除")}</span>
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="screening-more-item danger screening-mobile-only"
+                        disabled={actionBusy}
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          void handleExcludeOrRestore();
+                        }}
+                      >
+                        <Trash size={14} />
+                        <span>{t("Delete", "删除")}</span>
+                      </button>
+                    )}
                   </div>
                 ) : null}
               </div>
-              ) : null}
               <button type="button" className="screening-close-btn" onClick={onClose} aria-label={t("Close Screening Room", "关闭")}>
                 <X size={16} weight="bold" />
               </button>
@@ -2126,7 +2221,7 @@ export default function ScreeningRoom({
                           </button>
                         </span>
                       ) : null}
-                      <span>{t("J/K/L · H Next Hit · I/O A-B · M Mark", "J/K/L 播控 · H 下一命中 · I/O 循环 · M 标记")}</span>
+                      <span className="screening-kbd-hint">{t("J/K/L · H Next Hit · I/O A-B · M Mark", "J/K/L 播控 · H 下一命中 · I/O 循环 · M 标记")}</span>
                     </div>
                   </div>
                   {bookmarks.length > 0 ? (
@@ -2166,7 +2261,7 @@ export default function ScreeningRoom({
                       >
                         {contactSheetOpen ? t("Strip View", "时间轴") : t("Contact Sheet", "分镜一览")}
                       </button>
-                      <span>{t("Click a frame to seek directly · D Details · T Theater", "点击帧跳转 · D 详情 · T 剧场")}</span>
+                      <span className="screening-kbd-hint">{t("Click a frame to seek directly · D Details · T Theater", "点击帧跳转 · D 详情 · T 剧场")}</span>
                     </div>
                   </div>
                   <div className={contactSheetOpen ? "screening-contact-sheet" : "screening-strip-track"}>
@@ -2196,7 +2291,7 @@ export default function ScreeningRoom({
             </div>
 
             {/* 可折叠右侧检视信息面板（分基础/更多两档） */}
-            <aside className="screening-inspector" aria-hidden={!inspectorOpen}>
+            <aside ref={inspectorRef} className="screening-inspector" aria-hidden={!inspectorOpen}>
               <div className="screening-inspector-head">
                 <div className="inspector-tabs" role="tablist">
                   <button

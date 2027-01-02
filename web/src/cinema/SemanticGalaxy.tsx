@@ -202,7 +202,7 @@ export default function SemanticGalaxy({
     scene.fog = new THREE.FogExp2(0x060607, 0.085);
 
     const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 40);
-    const defaultRadius = 5.45;
+    const defaultRadius = width < 768 ? 6.4 : 5.45;
     camera.position.set(0, 0.55, defaultRadius);
 
     // Soft central volumetric amber nebula glow
@@ -419,21 +419,55 @@ export default function SemanticGalaxy({
     };
 
     const dom = renderer.domElement;
+    const activePointers = new Map<number, { x: number; y: number }>();
+    let pinchStartDist = 0;
+    let pinchStartRadius = defaultRadius;
+    let wasPinching = false;
+
+    const getPinchDistance = () => {
+      const pts = Array.from(activePointers.values());
+      if (pts.length < 2) return 0;
+      return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    };
 
     const onPointerDown = (e: PointerEvent) => {
-      orbit.dragging = true;
-      orbit.movedDist = 0;
-      orbit.lastX = e.clientX;
-      orbit.lastY = e.clientY;
-      dom.style.cursor = "grabbing";
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try {
         dom.setPointerCapture(e.pointerId);
       } catch {
         // ignore
       }
+      if (activePointers.size >= 2) {
+        orbit.dragging = false;
+        wasPinching = true;
+        pinchStartDist = getPinchDistance();
+        pinchStartRadius = orbit.targetRadius;
+        dom.style.cursor = "grab";
+        return;
+      }
+      orbit.dragging = true;
+      orbit.movedDist = 0;
+      orbit.lastX = e.clientX;
+      orbit.lastY = e.clientY;
+      dom.style.cursor = "grabbing";
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (activePointers.has(e.pointerId)) {
+        activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      }
+      if (activePointers.size >= 2) {
+        const dist = getPinchDistance();
+        if (pinchStartDist > 10 && dist > 10) {
+          orbit.targetRadius = Math.max(2.15, Math.min(8.8, pinchStartRadius * (pinchStartDist / dist)));
+          if (!orbitedReported) {
+            orbitedReported = true;
+            setOrbited(true);
+          }
+        }
+        return;
+      }
+
       const rect = dom.getBoundingClientRect();
       pointer.x = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1;
       pointer.y = -((e.clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1;
@@ -456,15 +490,29 @@ export default function SemanticGalaxy({
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      const wasClick = orbit.dragging && orbit.movedDist < 6;
-      orbit.dragging = false;
-      dom.style.cursor = activeHover != null ? "pointer" : "grab";
+      const wasClick = orbit.dragging && orbit.movedDist < 6 && !wasPinching;
+      activePointers.delete(e.pointerId);
+      if (activePointers.size < 2) {
+        pinchStartDist = 0;
+      }
+      if (activePointers.size === 0) {
+        orbit.dragging = false;
+        wasPinching = false;
+        dom.style.cursor = activeHover != null ? "pointer" : "grab";
+      } else if (activePointers.size === 1) {
+        const remaining = Array.from(activePointers.values())[0];
+        orbit.lastX = remaining.x;
+        orbit.lastY = remaining.y;
+      }
       try {
         dom.releasePointerCapture(e.pointerId);
       } catch {
         // ignore
       }
-      if (wasClick) {
+      if (wasClick && activePointers.size === 0) {
+        const rect = dom.getBoundingClientRect();
+        pointer.x = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 2 - 1;
+        pointer.y = -((e.clientY - rect.top) / Math.max(rect.height, 1)) * 2 + 1;
         raycaster.setFromCamera(pointer, camera);
         const hits = raycaster.intersectObjects(meshes, false);
         if (hits.length > 0) {
@@ -472,6 +520,16 @@ export default function SemanticGalaxy({
           const node = nodes[hitIdx];
           if (node) onSelectRef.current(node);
         }
+      }
+    };
+
+    const onPointerCancel = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size === 0) {
+        orbit.dragging = false;
+        wasPinching = false;
+        pinchStartDist = 0;
+        dom.style.cursor = "grab";
       }
     };
 
@@ -504,6 +562,7 @@ export default function SemanticGalaxy({
     dom.addEventListener("pointerdown", onPointerDown);
     dom.addEventListener("pointermove", onPointerMove);
     dom.addEventListener("pointerup", onPointerUp);
+    dom.addEventListener("pointercancel", onPointerCancel);
     dom.addEventListener("pointerleave", onPointerLeave);
     dom.addEventListener("wheel", onWheel, { passive: false });
     dom.addEventListener("dblclick", onDoubleClick);
@@ -656,6 +715,7 @@ export default function SemanticGalaxy({
       dom.removeEventListener("pointerdown", onPointerDown);
       dom.removeEventListener("pointermove", onPointerMove);
       dom.removeEventListener("pointerup", onPointerUp);
+      dom.removeEventListener("pointercancel", onPointerCancel);
       dom.removeEventListener("pointerleave", onPointerLeave);
       dom.removeEventListener("wheel", onWheel);
       dom.removeEventListener("dblclick", onDoubleClick);
@@ -716,7 +776,7 @@ export default function SemanticGalaxy({
         ) : (
           <div className="galaxy-caption is-idle">
             <Sparkle size={12} weight="fill" style={{ color: "#e5c17b", flexShrink: 0 }} />
-            <span>
+            <span className="galaxy-hint-desktop">
               {semanticReady
                 ? t(
                     `Semantic Galaxy · ${nodes.length} stars · ${links.length} constellations · Drag to orbit · Hover to illuminate`,
@@ -726,6 +786,9 @@ export default function SemanticGalaxy({
                     `Archive Nebula · ${nodes.length} stars · Build indexes for semantic clustering · Drag to orbit`,
                     `档案星云 · ${nodes.length} 颗星 · 建索引后自动按语义聚成星团 · 拖拽环绕`,
                   )}
+            </span>
+            <span className="galaxy-hint-mobile">
+              {t("Drag · Pinch · Tap", "拖动旋转 · 双指缩放 · 点按星体")}
             </span>
           </div>
         )}

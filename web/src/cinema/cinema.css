@@ -112,12 +112,14 @@ body {
    ========================================================= */
 .cinema-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   background: #080808;
   color: #f7f7f7;
 }
 
 .cinema-shell.is-home {
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -295,6 +297,7 @@ body {
 .cinema-main-home {
   width: 100%;
   height: 100vh;
+  height: 100dvh;
   position: relative;
 }
 
@@ -321,16 +324,19 @@ body {
   position: relative;
   width: 100%;
   min-height: 100vh;
+  min-height: 100dvh;
   background: #080808;
 }
 
 .cinema-explore-root.mode-cinema {
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
 }
 
 .cinema-explore-root.mode-grid {
   height: 100vh;
+  height: 100dvh;
   box-sizing: border-box;
   padding-top: 126px;
   padding-bottom: 220px;
@@ -449,6 +455,7 @@ body {
   position: relative;
   width: 100%;
   height: 100vh;
+  height: 100dvh;
   background:
     radial-gradient(ellipse 70% 54% at 50% 42%, rgba(255, 255, 255, 0.045) 0%, rgba(8, 8, 8, 0) 70%),
     #080808;
@@ -1563,7 +1570,7 @@ body {
 .hit-fav-btn {
   position: absolute;
   bottom: 10px;
-  right: 10px;
+  left: 10px;
   z-index: 6;
   width: 26px;
   height: 26px;
@@ -5068,6 +5075,7 @@ select.input option,
   position: relative;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   min-height: 520px;
   overflow: hidden;
   background: radial-gradient(ellipse 68% 58% at 50% 48%, rgba(212, 168, 83, 0.085) 0%, rgba(18, 16, 14, 0.92) 52%, #060607 100%);
@@ -5085,6 +5093,7 @@ select.input option,
   position: absolute;
   inset: 0;
   z-index: 1;
+  touch-action: none;
 }
 
 .galaxy-canvas-host canvas {
@@ -5092,6 +5101,7 @@ select.input option,
   width: 100%;
   height: 100%;
   outline: none;
+  touch-action: none;
 }
 
 .galaxy-reset-btn {
@@ -7261,4 +7271,841 @@ select.input option,
   gap: 12px;
   font-size: 13px;
   color: #f7f4ec;
+}
+
+/* ==========================================================================
+   MOBILE RESPONSIVE ADAPTATIONS (<768px & <640px & Touch)
+   Zero regressions on desktop (>= 768px)
+   ========================================================================== */
+
+.cinema-nav-icon,
+.cinema-mobile-nav,
+.mobile-menu-btn,
+.dock-submit-mobile,
+.screening-mobile-only,
+.galaxy-hint-mobile {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .dock-row2 {
+    display: contents;
+  }
+
+  .director-dock .dock-mode-tabs {
+    order: 1;
+  }
+
+  .director-dock .dock-divider {
+    order: 2;
+  }
+
+  .director-dock .dock-input-area {
+    order: 3;
+  }
+
+  .director-dock .dock-scope-switch {
+    order: 4;
+  }
+
+  .director-dock .dock-actions {
+    order: 5;
+  }
+}
+
+.mobile-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1150;
+  pointer-events: auto;
+  background: rgba(4, 4, 8, 0.74);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+}
+
+.mobile-sheet-card {
+  width: 100%;
+  max-width: 480px;
+  max-height: 78dvh;
+  overflow-y: auto;
+  border-radius: 22px;
+  border: 1px solid rgba(212, 168, 83, 0.24);
+  background: rgba(14, 14, 18, 0.96);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  padding: 16px 16px 18px;
+  color: #f7f7f7;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.mobile-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(247, 247, 247, 0.08);
+}
+
+.mobile-sheet-head strong {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #e5c17b;
+}
+
+.mobile-sheet-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mobile-sheet-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(247, 247, 247, 0.42);
+  padding: 0 4px;
+}
+
+.mobile-sheet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mobile-sheet-item {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(247, 247, 247, 0.06);
+  background: rgba(255, 255, 255, 0.03);
+  color: rgba(247, 247, 247, 0.88);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.mobile-sheet-item.active {
+  background: rgba(212, 168, 83, 0.16);
+  border-color: rgba(212, 168, 83, 0.45);
+  color: #f3d796;
+}
+
+.mobile-sheet-item.danger {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.22);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+@media (hover: none) {
+  .hit-fav-btn {
+    opacity: 0.88;
+    width: 32px;
+    height: 32px;
+    top: auto;
+    right: auto;
+    bottom: 8px;
+    left: 8px;
+  }
+
+  .lib-fav-btn {
+    opacity: 0.88;
+    width: 30px;
+    height: 30px;
+    top: 8px;
+    left: 40px;
+  }
+
+  .screening-nav-arrow {
+    opacity: 0.72;
+    width: 38px;
+    height: 54px;
+  }
+
+  .screening-scrubber-thumb {
+    transform: translate(-50%, -50%) scale(1);
+    width: 14px;
+    height: 14px;
+  }
+}
+
+@media (max-width: 767px) {
+  /* ---- P0: Global Shell & Navigation ---- */
+  .cinema-hud-bar {
+    height: 52px;
+    padding: 0 12px;
+    gap: 8px;
+  }
+
+  .cinema-brand-sub,
+  .hud-desktop-only,
+  .desktop-only-hint,
+  .stage-desktop-only,
+  .screening-desktop-only,
+  .screening-kbd-hint {
+    display: none !important;
+  }
+
+  .cinema-brand-name {
+    font-size: 13px;
+    letter-spacing: 0.12em;
+  }
+
+  .cinema-hud-right {
+    gap: 6px;
+  }
+
+  .mobile-menu-btn {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+  }
+
+  /* Hide desktop nav inside <header> so backdrop-filter never traps fixed bottom bar */
+  .cinema-nav {
+    display: none !important;
+  }
+
+  /* Dedicated fixed bottom tab bar (direct sibling of <header> inside .cinema-shell) */
+  .cinema-mobile-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    height: calc(56px + env(safe-area-inset-bottom));
+    padding: 4px 6px env(safe-area-inset-bottom);
+    border-top: 1px solid rgba(247, 247, 247, 0.1);
+    background: rgba(10, 10, 13, 0.94);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+    gap: 2px;
+    box-sizing: border-box;
+  }
+
+  .cinema-mobile-nav-link {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 4px 2px;
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    text-decoration: none;
+    color: rgba(247, 247, 247, 0.56);
+    background: transparent;
+    transition: color 0.18s ease, background 0.18s ease;
+  }
+
+  .cinema-mobile-nav-link.active {
+    background: rgba(212, 168, 83, 0.14);
+    color: #f3d796;
+  }
+
+  .cinema-mobile-nav-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+  }
+
+  .cinema-mobile-nav-label {
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+
+  .cinema-main-console {
+    padding-top: 56px;
+  }
+
+  .cinema-page-console {
+    padding: 16px 14px calc(88px + env(safe-area-inset-bottom));
+  }
+
+  /* ---- P0: SearchPage Stage HUD, Director Dock, ArcIndicator & Grid ---- */
+  .cinema-stage-hud {
+    top: 56px;
+    left: 10px;
+    right: 10px;
+    padding: 0;
+    gap: 6px;
+    justify-content: safe center;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    pointer-events: auto;
+  }
+
+  .cinema-stage-hud::-webkit-scrollbar {
+    display: none;
+  }
+
+  .stage-hud-left,
+  .stage-hud-right {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    gap: 6px;
+  }
+
+  .stage-hud-left:not(:has(.is-searched)) {
+    display: none;
+  }
+
+  .stage-status-chip:not(.is-searched) {
+    display: none;
+  }
+
+  .stage-status-chip.is-searched {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .stage-status-chip .status-tag {
+    display: none;
+  }
+
+  .stage-reset-btn {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+
+  .view-mode-switch button {
+    height: 26px;
+    padding: 0 9px;
+    font-size: 11.5px;
+    gap: 4px;
+  }
+
+  .cinema-explore-root.mode-grid {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .cinema-grid-stage {
+    padding: 100px 12px calc(220px + env(safe-area-inset-bottom));
+  }
+
+  .stage-arc-slot {
+    bottom: calc(214px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 24px);
+  }
+
+  .arc-svg-holder {
+    display: none;
+  }
+
+  .arc-title-bar {
+    width: min(360px, calc(100vw - 24px));
+    padding: 3px 6px;
+  }
+
+  .director-dock-wrap {
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    left: 10px;
+    right: 10px;
+    width: auto;
+    max-width: none;
+    transform: none;
+  }
+
+  .director-dock {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    height: auto;
+    border-radius: 20px;
+    padding: 6px 8px;
+    gap: 5px;
+  }
+
+  .dock-divider {
+    display: none;
+  }
+
+  .dock-input-area {
+    order: 1;
+    width: 100%;
+    height: 38px;
+    min-height: 38px;
+    gap: 6px;
+  }
+
+  .dock-input-area input {
+    font-size: 16px;
+  }
+
+  .dock-input-area .ghost-placeholder {
+    font-size: 13px;
+  }
+
+  .dock-submit-mobile {
+    display: inline-flex !important;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .dock-actions .dock-submit-btn {
+    display: none;
+  }
+
+  .dock-row2 {
+    order: 2;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .dock-row2::-webkit-scrollbar {
+    display: none;
+  }
+
+  .dock-mode-tabs {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 2px;
+  }
+
+  .dock-mode-tabs button {
+    height: 28px;
+    padding: 4px 8px;
+    font-size: 11px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .dock-scope-switch {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .dock-actions {
+    margin-left: auto;
+    gap: 3px;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .dock-icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+
+  .dock-add-btn {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .dock-add-btn span {
+    display: none;
+  }
+
+  .director-tune-popover,
+  .person-picker-popover {
+    width: 100%;
+    max-height: 52dvh;
+    overflow-y: auto;
+    border-radius: 18px;
+    padding: 12px;
+    gap: 10px;
+    box-sizing: border-box;
+  }
+
+  .person-picker-head {
+    flex-wrap: wrap;
+  }
+
+  .person-picker-search {
+    min-width: 100%;
+  }
+
+  .person-picker-search input {
+    font-size: 16px;
+  }
+
+  .person-picker-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-height: 36dvh;
+  }
+
+  /* ---- P0: ScreeningRoom Mobile Fullscreen ---- */
+  .screening-backdrop {
+    padding: 0;
+  }
+
+  .screening-shell {
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+    border: 0;
+  }
+
+  .screening-topbar {
+    min-height: 48px;
+    height: 48px;
+    padding: 4px 10px;
+    gap: 6px;
+  }
+
+  .screening-title-group {
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .screening-badge,
+  .screening-tc {
+    display: none;
+  }
+
+  .screening-title {
+    font-size: 13.5px;
+  }
+
+  .screening-actions {
+    gap: 4px;
+  }
+
+  .screening-topbar .screening-action-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .screening-topbar .screening-action-btn span {
+    display: none;
+  }
+
+  .screening-close-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .screening-more-wrap.screening-mobile-only {
+    display: inline-flex;
+  }
+
+  .screening-more-item.screening-mobile-only {
+    display: flex;
+  }
+
+  .screening-shell .screening-body,
+  .screening-shell.inspector-closed .screening-body {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    grid-template-columns: none;
+  }
+
+  .screening-stage {
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+
+  .screening-viewport {
+    min-height: 34dvh;
+    max-height: 46dvh;
+    padding: 4px;
+  }
+
+  .screening-media {
+    max-height: 44dvh;
+  }
+
+  .screening-shell.inspector-closed .screening-stage {
+    flex: 1 1 auto;
+  }
+
+  .screening-shell.inspector-closed .screening-viewport {
+    max-height: none;
+  }
+
+  .screening-shell.inspector-closed .screening-media {
+    max-height: 100%;
+  }
+
+  .screening-shell .screening-inspector {
+    width: 100%;
+    max-height: none;
+    flex: 1 0 auto;
+    border-left: 0;
+    border-top: 1px solid rgba(247, 247, 247, 0.1);
+    padding: 0 14px calc(24px + env(safe-area-inset-bottom));
+    overflow-y: visible;
+  }
+
+  .screening-shell.inspector-closed .screening-inspector {
+    display: none;
+  }
+
+  .screening-inspector-head {
+    margin: 0 -14px;
+    padding: 12px 14px 10px;
+  }
+
+  .screening-vol-slider {
+    display: none;
+  }
+
+  .screening-scrubber {
+    height: 30px;
+  }
+
+  .screening-ctrl-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .screening-strip-track {
+    scroll-snap-type: x proximity;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .screening-thumb {
+    scroll-snap-align: start;
+  }
+
+  /* ---- P1: 3D Semantic Galaxy HUD ---- */
+  .galaxy-hud {
+    top: 100px;
+    bottom: auto;
+    max-width: calc(100vw - 24px);
+  }
+
+  .galaxy-reset-btn {
+    top: 100px;
+    right: 10px;
+  }
+
+  .galaxy-hint-desktop {
+    display: none;
+  }
+
+  .galaxy-hint-mobile {
+    display: inline;
+  }
+
+  /* ---- P1: Library Mobile Ergonomics ---- */
+  .lib-toolbar-controls {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .lib-search-box {
+    order: -1;
+    flex: 1 1 100%;
+    width: 100%;
+    height: 40px;
+    box-sizing: border-box;
+  }
+
+  .lib-search-box input {
+    width: 100%;
+    height: 40px;
+    font-size: 16px;
+  }
+
+  .lib-filter-row {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+    padding-bottom: 4px;
+    margin-bottom: 12px;
+  }
+
+  .lib-filter-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .lib-filter-row > * {
+    flex-shrink: 0;
+    scroll-snap-align: start;
+  }
+
+  .batch-bar {
+    bottom: calc(64px + env(safe-area-inset-bottom));
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+    padding: 8px 10px;
+    border-radius: 16px;
+  }
+
+  .batch-bar-row {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 6px;
+  }
+
+  .batch-bar-row::-webkit-scrollbar {
+    display: none;
+  }
+
+  .batch-bar-row > * {
+    flex-shrink: 0;
+  }
+
+  /* ---- P1: People Mobile Ergonomics ---- */
+  .people-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .people-search-form {
+    max-width: none;
+    flex: 1 1 auto;
+  }
+
+  .people-search-box input {
+    font-size: 16px;
+  }
+
+  .people-toolbar-right {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+
+  .people-toolbar-right::-webkit-scrollbar {
+    display: none;
+  }
+
+  .people-toolbar-right > * {
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .shortcuts-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cinema-grid-stage .hit-grid,
+  .hit-grid.dense {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .library-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .people-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .person-card {
+    padding: 14px 10px;
+    gap: 8px;
+  }
+
+  .person-avatar {
+    width: 64px;
+    height: 64px;
+  }
+
+  .person-detail-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+    padding: 16px;
+  }
+
+  .person-rename-form {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .person-rename-form .input {
+    flex: 0 0 auto;
+    max-width: none;
+    width: 100%;
+    font-size: 16px;
+    height: 42px;
+    min-height: 42px;
+  }
+
+  .person-rename-form .btn {
+    width: 100%;
+    min-height: 42px;
+    justify-content: center;
+  }
+
+  .people-detail .hit-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cloud-toolbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 4px;
+  }
+
+  .cloud-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .login-panel .input {
+    font-size: 16px;
+    height: 44px;
+  }
 }
